@@ -679,6 +679,11 @@ export function SessionPane() {
     setWorkshopOpen(true);
   };
   const workshopTabOn = browser.host && browser.workshop && browser.activeId === "workshop";
+  const openBrowser = () => {
+    if (!browser.host) return;
+    const showing = browser.activeId === "workshop" ? browser.workshop : browser.pages.some((page) => page.id === browser.activeId);
+    selectBrowserPage(showing ? browser.activeId : "workshop");
+  };
   const toggleWorkshopPane = () => {
     if (browser.host) {
       if (workshopTabOn) closeBrowserPage("workshop");
@@ -760,38 +765,14 @@ export function SessionPane() {
           </div>
         </div>
         <div className="session-header-tools">
-          {project ? (
-            <>
-              <button className="tiny" type="button" disabled={!cwd} onClick={reviewChanges}>
-                Review
-              </button>
-              <button
-                className={`tiny${terminalInBrowser && browser.activeId === "terminal" ? " active-kind" : !browser.host && terminalOpen ? " active-kind" : ""}`}
-                type="button"
-                disabled={!cwd}
-                aria-pressed={terminalInBrowser ? browser.activeId === "terminal" : terminalOpen}
-                onClick={openTerminalTab}
-              >
-                Terminal
-              </button>
-            </>
-          ) : null}
           <button
-            className={`tiny${previewInBrowser && browser.activeId === "preview" ? " active-kind" : !browser.host && viewerOpen ? " active-kind" : ""}`}
+            className={`tiny${browser.host ? " active-kind" : ""}`}
             type="button"
-            aria-pressed={previewInBrowser ? browser.activeId === "preview" : viewerOpen}
-            onClick={openPreviewTab}
+            aria-pressed={browser.host}
+            title="Open the browser. Review, Terminal, 3D, and Blender are tabs inside it."
+            onClick={openBrowser}
           >
-            3D
-          </button>
-          <button
-            className={`tiny${browser.activeId === "blender" || blenderOn ? " active-kind" : ""}`}
-            type="button"
-            aria-pressed={blenderOn}
-            title="On hands Blender to the next turn. Off leaves it closed."
-            onClick={openBlenderTab}
-          >
-            Blender
+            Browser
           </button>
           <button
             ref={workshopToggle}

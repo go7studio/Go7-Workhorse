@@ -1023,6 +1023,12 @@
   border-radius: var(--radius-sm);
   background: var(--bg-solid);
 }
+.workshop-settings .workshop-empty-on {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+}
 .workshop-empty-on .workshop-active-empty { margin: 0; flex: 1 1 16rem; }
 .workshop-settings .pack-row.pack-card {
   padding: 10px 12px;
@@ -1043,6 +1049,39 @@
   max-width: 22rem;
   margin: 0 0 10px;
 }
+.workshop-catalog-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.workshop-catalog-tools .workshop-catalog-search {
+  max-width: 28rem;
+  margin: 0;
+}
+.workshop-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.workshop-filter[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--bg-active);
+}
+.workshop-catalog-count { margin: 0 0 0 4px; }
+.workshop-card-facts {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  white-space: normal;
+}
+.workshop-invite-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
 .workshop-settings .pack-card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr));
@@ -1053,6 +1092,9 @@
   margin: 0;
   min-height: 9.5rem;
   height: 100%;
+}
+.workshop-settings .pack-card-grid > .pack-row.pack-card {
+  min-height: 0;
 }
 .workshop-pack-status {
   font-size: var(--text-11);

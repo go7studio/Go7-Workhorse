@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { APP_VERSION } from "../lib/app-info";
 import {
   fingerprintsForSources,
   packSourceUrls,
+  WORKSHOP_CONTRACT,
   type InstallResult,
   type PackListing,
   type PackSource,
   type WorkshopPackSetting,
 } from "../lib/workshop-pack";
-import type { CatalogViewState } from "../lib/workshop-catalog";
+import type { CatalogEntryView, CatalogViewState } from "../lib/workshop-catalog";
 import { useStore } from "../lib/store";
 
 /**
@@ -146,6 +148,26 @@ function vLabel(version: string): string {
   return version.startsWith("v") ? version : `v${version}`;
 }
 
+type CatalogStatusFilter = "all" | "ready" | "update" | "yanked";
+
+/** Pack version, the contract it was written for, and whether this desk runs it in full. */
+function catalogFacts(entry: Pick<CatalogEntryView, "version" | "contract" | "rail" | "yanked">): string {
+  const fit = entry.yanked
+    ? "Yanked"
+    : entry.contract === WORKSHOP_CONTRACT
+      ? `Full on v${APP_VERSION}`
+      : "Needs a newer Workhorse";
+  return `Pack ${vLabel(entry.version)} · ${entry.rail} · Contract ${entry.contract} · ${fit}`;
+}
+
+function catalogFactsTitle(entry: Pick<CatalogEntryView, "contract" | "yanked">): string {
+  if (entry.yanked) return "Yanked from the catalog. Install stays off.";
+  if (entry.contract === WORKSHOP_CONTRACT) {
+    return `Written for Workshop contract ${entry.contract}. This desk is Workhorse v${APP_VERSION} and speaks that contract, so the pack runs in full.`;
+  }
+  return `Written for Workshop contract ${entry.contract}. This desk is Workhorse v${APP_VERSION} and needs a newer app to run it.`;
+}
+
 /** Catalog rows have id + summary, not pack.json name — title-case the id for Available. */
 function catalogDisplayName(id: string): string {
   return id
@@ -216,6 +238,8 @@ export function WorkshopBlock({
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [grantRefuseId, setGrantRefuseId] = useState<string | null>(null);
   const [catalogQuery, setCatalogQuery] = useState("");
+  const [catalogRail, setCatalogRail] = useState("all");
+  const [catalogStatus, setCatalogStatus] = useState<CatalogStatusFilter>("all");
   const [removeConfirmId, setRemoveConfirmId] = useState<string | null>(null);
   const [hostId, setHostId] = useState("");
   const [checked, setChecked] = useState<string[]>([]);
@@ -619,15 +643,27 @@ export function WorkshopBlock({
     : packs.length === 0
       ? "Install a pack from Available."
       : "Installed packs";
-  const settingsIntro = "Add-ons for this desk. Catalog is shared; installs stay local. Turn one on from a chat's Workshop.";
   const emptyInstalledCopy = enableHere
     ? "None installed. Install from Settings → Workshop."
     : "None installed. Install a pack from Available.";
-  const visibleCatalog = pendingCatalog.filter((entry) =>
-    availableSearchMatch(catalogQuery, [catalogDisplayName(entry.id), entry.id, entry.summary].filter(Boolean).join(" ")),
-  );
-  const catalogNoMatch =
-    Boolean(catalogQuery.trim()) && visibleCatalog.length === 0 && pendingCatalog.length > 0;
+  const catalogRails = Array.from(new Set(pendingCatalog.map((entry) => entry.rail))).sort((a, b) => a.localeCompare(b));
+  const visibleCatalog = pendingCatalog.filter((entry) => {
+    if (catalogRail !== "all" && entry.rail !== catalogRail) return false;
+    const installed = packs.find((pack) => pack.id === entry.id);
+    const needsUpdate = Boolean(installed && installed.version !== entry.version && !entry.yanked);
+    const ready = !entry.yanked && !needsUpdate;
+    if (catalogStatus === "ready" && !ready) return false;
+    if (catalogStatus === "update" && !needsUpdate) return false;
+    if (catalogStatus === "yanked" && !entry.yanked) return false;
+    return availableSearchMatch(
+      catalogQuery,
+      [catalogDisplayName(entry.id), entry.id, entry.summary, entry.rail, entry.version, String(entry.contract), catalogFacts(entry)]
+        .filter(Boolean)
+        .join(" "),
+    );
+  });
+  const catalogFiltered = Boolean(catalogQuery.trim()) || catalogRail !== "all" || catalogStatus !== "all";
+  const catalogNoMatch = catalogFiltered && visibleCatalog.length === 0 && pendingCatalog.length > 0;
   const showCatalogRefresh =
     catalogState != null &&
     catalogState.ok &&
@@ -643,27 +679,22 @@ export function WorkshopBlock({
         <p className="row-meta workshop-blurb workshop-sheet-intro">{sheetIntro}</p>
       ) : (
         <div className="link-head workshop-invite-head">
-          <div>
-            <strong>Workshop</strong>
-            <p className="row-meta">{settingsIntro}</p>
-          </div>
-          {/* Detach is Settings / live-rail only — hidden when surface="sheet" (Manage). */}
-          {packs.some((pack) => pack.on) ? (
-            <button className="tiny" type="button" onClick={() => void window.workhorse?.workshopOpenBreakout?.()}>
-              Detach
-            </button>
-          ) : null}
+          <strong>Workshop</strong>
+          <span className="workshop-invite-actions workshop-manage-toolbar">
+            {/* Detach is Settings / live-rail only — hidden when surface="sheet" (Manage). */}
+            {showCatalogRefresh ? (
+              <button className="tiny" type="button" disabled={busy} onClick={() => reloadCatalog()} title="Refresh catalog">
+                Refresh
+              </button>
+            ) : null}
+            {packs.some((pack) => pack.on) ? (
+              <button className="tiny" type="button" onClick={() => void window.workhorse?.workshopOpenBreakout?.()}>
+                Detach
+              </button>
+            ) : null}
+          </span>
         </div>
       )}
-
-      {/* Settings: Refresh under intro. Sheet: Refresh lives in Manage sheet head (never between rows). */}
-      {!inSheet && !enableHere && showCatalogRefresh ? (
-        <div className="workshop-manage-toolbar">
-          <button className="tiny" type="button" disabled={busy} onClick={() => reloadCatalog()} title="Refresh catalog">
-            Refresh
-          </button>
-        </div>
-      ) : null}
 
       <h3 ref={activeRef} id="workshop-installed" className="workshop-section-title section-label" tabIndex={-1}>
         Installed
@@ -939,15 +970,39 @@ export function WorkshopBlock({
       <h3 ref={pendingRef} id="workshop-available" className="workshop-section-title section-label" tabIndex={-1}>
         Available
       </h3>
-      {pendingCatalog.length > 0 || catalogQuery.trim() ? (
-        <input
-          className="settings-search workshop-catalog-search"
-          type="search"
-          value={catalogQuery}
-          placeholder="Search catalog"
-          aria-label="Search catalog"
-          onChange={(event) => setCatalogQuery(event.target.value)}
-        />
+      {pendingCatalog.length > 0 || catalogFiltered ? (
+        <div className="workshop-catalog-tools">
+          <input
+            className="settings-search workshop-catalog-search"
+            type="search"
+            value={catalogQuery}
+            placeholder="Search name, version, contract, rail"
+            aria-label="Search catalog"
+            onChange={(event) => setCatalogQuery(event.target.value)}
+          />
+          <div className="workshop-filter-row" role="group" aria-label="Filter catalog">
+            <button className="tiny workshop-filter" type="button" aria-pressed={catalogRail === "all" && catalogStatus === "all"} onClick={() => { setCatalogRail("all"); setCatalogStatus("all"); }}>
+              All
+            </button>
+            {catalogRails.map((rail) => (
+              <button key={rail} className="tiny workshop-filter" type="button" aria-pressed={catalogRail === rail} onClick={() => setCatalogRail(rail)}>
+                {rail}
+              </button>
+            ))}
+            <button className="tiny workshop-filter" type="button" aria-pressed={catalogStatus === "ready"} onClick={() => setCatalogStatus("ready")}>
+              Ready
+            </button>
+            <button className="tiny workshop-filter" type="button" aria-pressed={catalogStatus === "update"} onClick={() => setCatalogStatus("update")}>
+              Update
+            </button>
+            <button className="tiny workshop-filter" type="button" aria-pressed={catalogStatus === "yanked"} onClick={() => setCatalogStatus("yanked")}>
+              Yanked
+            </button>
+            <span className="row-meta workshop-catalog-count">
+              {visibleCatalog.length === 1 ? "1 pack" : `${visibleCatalog.length} packs`}
+            </span>
+          </div>
+        </div>
       ) : null}
       {packs.length === 0 && pendingCatalog.length === 0 && catalogState != null && catalogState.ok && !catalogQuery.trim() ? (
         <p className="row-meta workshop-blurb workshop-pending-empty">Nothing available.</p>
@@ -1003,6 +1058,9 @@ export function WorkshopBlock({
                         </span>
                         <span className="workshop-row-copy">
                           <strong className="workshop-row-title">{title}</strong>
+                          <span className="row-meta workshop-card-facts" title={catalogFactsTitle(entry)}>
+                            {catalogFacts(entry)}
+                          </span>
                           {summaryFull ? (
                             <span className="row-meta workshop-row-one-liner" title={summaryFull}>
                               {summaryFull}

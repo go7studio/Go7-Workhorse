@@ -170,11 +170,27 @@ export function buildDeskContext(desk: DeskContext): string {
   return lines.join("\n");
 }
 
+const LIVE_DESK_MARK = "This chat’s live desk limits";
+
 export function capabilityFromPreface(preface: string | undefined): string {
   const text = preface?.trim() ?? "";
   if (!text) return "";
-  const at = text.indexOf("This chat’s live desk limits");
+  const at = text.indexOf(LIVE_DESK_MARK);
   return at >= 0 ? text.slice(at).trim() : "";
+}
+
+/**
+ * Split a custom-bot preface into the stable rules and the live desk map.
+ * The rules stay the cached system prefix. Title, preview, permission, and
+ * the folder sit in the second block, so a preview change does not bust the
+ * cache of the rules. A preface with no live map stays one block.
+ */
+export function splitCachedPreface(preface: string | undefined): { stable: string; live: string } {
+  const text = preface?.trim() ?? "";
+  if (!text) return { stable: "", live: "" };
+  const at = text.indexOf(LIVE_DESK_MARK);
+  if (at <= 0) return { stable: text, live: "" };
+  return { stable: text.slice(0, at).trim(), live: text.slice(at).trim() };
 }
 
 /** Current workspace and desk facts, without opening rules or replay history. */

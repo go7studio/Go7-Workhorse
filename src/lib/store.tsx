@@ -37,7 +37,7 @@ import {
 } from "./environment-presets";
 import { isWorkhorseGoalControl, isWorkhorseGoalIntent, parseGoalInput, parseGrokGoalLine } from "./goal";
 import { nextGoalForSend, planHaltForward, prepareVendorSend, shouldIgnoreRedirectedCancel, vendorTerminalAction } from "./vendor-send";
-import { customReplaySlice } from "./custom-history";
+import { customReplayForSend, customReplaySlice } from "./custom-history";
 import { uid } from "./id";
 import {
   archiveChat,
@@ -3375,10 +3375,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             sessions: latest.sessions.map((item) => {
               if (item.id !== session.id) return item;
               const contextUsed = applyCompactUsage(item.contextUsed, result);
+              // The vendor session stays. This checkpoint is for a later switch:
+              // the new model receives the summary and the recent turns, not the
+              // whole prose. A transcript still on disk must not be summarised
+              // from the tail alone.
+              const checkpoint = transcriptStillOnDisk(item)
+                ? undefined
+                : createPortableCheckpoint(item.messages, note || result.note);
               return {
                 ...item,
                 status: "idle",
                 contextUsed,
+                ...(checkpoint ? { contextCheckpoint: checkpoint } : {}),
                 ledger: recordLiveCompact(item.ledger, {
                   id: uid("msg"),
                   text: formatCompactLine({ ...result, contextUsed, note: note || result.note }),
@@ -3966,14 +3974,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!custom.apiKey?.trim() || !custom.baseUrl?.trim()) {
             throw new Error("Create this bot in Settings first.");
           }
-          const prior = messagesForPortableReplay(working, session.contextCheckpoint).filter(
-            (message) => (message.role === "user" || message.role === "assistant") && !message.kind,
+          const history = customReplayForSend(
+            working,
+            contextWindowFor(
+              "custom",
+              session.model || custom.model,
+              custom.contextWindow,
+              session.customBotId ?? ("id" in custom ? custom.id : undefined),
+              session.contextWindow,
+            ),
+            session.contextCheckpoint,
           );
-          const history = (options?.replaceUserId ? prior.slice(0, -1) : prior).map((message) => ({
-            role: message.role as "user" | "assistant",
-            text: message.text,
-            images: message.images,
-          }));
           const result = await window.workhorse.customPrompt({
             sessionId: session.id,
             projectId: session.projectId ?? undefined,
@@ -4947,6 +4958,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   session.customBotId ?? ("id" in custom ? custom.id : undefined),
                   session.contextWindow,
                 ),
+                session.contextCheckpoint,
               ),
               mcpServers: runtimeMcpServers,
               securityPolicy: session.securityPolicy,
@@ -8552,9 +8564,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           sessions: current.sessions.map((session) => {
             if (session.id !== event.sessionId) return session;
             const contextUsed = applyCompactUsage(session.contextUsed, event);
+            const checkpoint = transcriptStillOnDisk(session)
+              ? undefined
+              : createPortableCheckpoint(session.messages, event.note);
             return {
               ...session,
               contextUsed,
+              ...(checkpoint ? { contextCheckpoint: checkpoint } : {}),
               ledger: recordLiveCompact(session.ledger, {
                 id: uid("msg"),
                 text: formatCompactLine({ ...event, contextUsed }),

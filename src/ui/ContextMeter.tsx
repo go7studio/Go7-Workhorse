@@ -136,7 +136,7 @@ export function ContextMeter({
     if (!session) return null;
     const messages =
       session.provider === "custom"
-        ? customReplaySlice(session.messages, windowSize).map((item) => ({ text: item.text }))
+        ? customReplaySlice(session.messages, windowSize, session.contextCheckpoint).map((item) => ({ text: item.text }))
         : session.messages;
     return estimateChatContext({
       contextUsed: session.contextUsed,

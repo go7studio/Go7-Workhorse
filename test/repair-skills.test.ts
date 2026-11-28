@@ -170,7 +170,7 @@ test("custom history uses the real window and the estimate uses that slice", () 
   assert.match(store, /history: customReplaySlice\(\s*session\.messages/);
   assert.match(store, /contextWindowFor\(\s*"custom"/);
   assert.match(meter, /session\.provider === "custom"/);
-  assert.match(meter, /customReplaySlice\(session\.messages, windowSize\)/);
+  assert.match(meter, /customReplaySlice\(session\.messages, windowSize, session\.contextCheckpoint\)/);
 });
 
 test("a probe omits a context window nobody published", async () => {

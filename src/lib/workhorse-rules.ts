@@ -111,10 +111,12 @@ export const WORKHORSE_SESSION_RULES = (
   DESK_OBJECT_LAW).trim();
 
 /**
- * What a custom HTTP bot opens with. It rides as `system` on EVERY request,
- * not once at session open, so every character here is paid again on every
- * turn. Workspace tools, permissions, files, the vendor boundary — no spawn
- * law; that arrives on a spawn-shaped turn like it does for a vendor CLI.
+ * What a custom HTTP bot opens with. A custom bot has no vendor session, so
+ * this text is on every request. It stays a stable system prefix. The live
+ * desk map is a second block, and a preview change does not bust a prefix
+ * cache of these rules. Workspace tools, permissions, files, the vendor
+ * boundary — no spawn law; that arrives on a spawn-shaped turn like it does
+ * for a vendor CLI.
  */
 export const CUSTOM_HTTP_SESSION_RULES = (
   "You are a custom bot on the Workhorse desk. Workhorse is the desktop shell. You are not the shell and this product is not Workhorse/MiniMax. Built-in vendors are Grok, Claude, Codex, and Cursor. Do not list MiniMax as a built-in vendor. Other bots are custom slots the user added — use this chat’s bot name for yourself. If asked what this desktop shell is, say Workhorse, one window for Grok, Claude, Codex, Cursor, and any custom bots on the desk. " +

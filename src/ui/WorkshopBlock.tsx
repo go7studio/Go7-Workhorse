@@ -659,14 +659,10 @@ export function WorkshopBlock({
       {/* Settings: Refresh under intro. Sheet: Refresh lives in Manage sheet head (never between rows). */}
       {!inSheet && !enableHere && showCatalogRefresh ? (
         <div className="workshop-manage-toolbar">
-          {catalogState?.stale ? <p className="row-meta">Catalog stale — Install disabled until refresh.</p> : null}
           <button className="tiny" type="button" disabled={busy} onClick={() => reloadCatalog()} title="Refresh catalog">
             Refresh
           </button>
         </div>
-      ) : null}
-      {inSheet && showCatalogRefresh && catalogState?.stale ? (
-        <p className="row-meta workshop-sheet-intro">Catalog stale — Install disabled until refresh.</p>
       ) : null}
 
       <h3 ref={activeRef} id="workshop-installed" className="workshop-section-title section-label" tabIndex={-1}>

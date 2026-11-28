@@ -136,7 +136,7 @@ test("pin mismatch refuses Available paint", () => {
   assert.equal(view.packs.length, 0);
 });
 
-test("stale catalog disables Install; yank tombstones stay disabled", () => {
+test("an old catalog still allows Install; yank tombstones stay disabled", () => {
   const raw = JSON.parse(fs.readFileSync(SEED, "utf8"));
   raw.asOf = "2020-01-01T00:00:00.000Z";
   raw.maxAgeMs = 60_000;
@@ -152,10 +152,11 @@ test("stale catalog disables Install; yank tombstones stay disabled", () => {
   });
   assert.equal(view.ok, true);
   assert.equal(view.stale, true);
-  assert.equal(view.installAllowed, false);
-  assert.ok(view.packs.every((pack) => pack.installDisabled));
+  assert.equal(view.installAllowed, true);
   assert.equal(view.packs[0]?.yanked, true);
+  assert.equal(view.packs[0]?.installDisabled, true);
   assert.equal(view.packs[0]?.installDisabledReason, "Yanked from catalog");
+  assert.equal(view.packs[1]?.installDisabled, false);
 });
 
 test("display sanitize refuses NUL/bidi; agent payload omits summary", () => {
@@ -317,7 +318,7 @@ test("catalog install accepts archive scoped to packs/<id>/ only", async () => {
   assert.ok(fs.existsSync(path.join(root, "sample-box", "pack.json")));
 });
 
-test("catalog service entryForInstall blocks stale and yanked", async () => {
+test("catalog service entryForInstall allows an old catalog", async () => {
   const seedDir = fs.mkdtempSync(path.join(os.tmpdir(), "catalog-svc-"));
   const seedPath = path.join(seedDir, "catalog-seed.json");
   // Rebuild bytes must match pin — use real seed for pin ok path.
@@ -327,21 +328,17 @@ test("catalog service entryForInstall blocks stale and yanked", async () => {
     seedPath: () => seedPath,
     cacheDir: () => cacheDir,
     fetchImpl: (async () => new Response("", { status: 404 })) as typeof fetch,
-    now: () => Date.parse("2026-09-05T21:00:00.000Z"),
+    now: () => Date.parse("2026-11-28T05:00:00.000Z"),
   });
   const view = await svc.refresh();
   assert.equal(view.ok, true);
-  assert.equal(view.pinFailed, false);
+  assert.equal(view.stale, true);
+  assert.equal(view.installAllowed, true);
   const first = view.packs[0];
   assert.ok(first);
-  // Force stale by constructing view from mutated doc is covered above; here ensure install path needs live doc.
+  assert.equal(first.installDisabled, false);
   const ok = svc.entryForInstall(first.id);
-  // Seed asOf is within maxAge relative to now above.
-  if (view.stale) {
-    assert.equal(ok.ok, false);
-  } else {
-    assert.equal(ok.ok, true);
-  }
+  assert.equal(ok.ok, true);
 });
 
 test("UI never uses catalog prose as GitHub hero CTA", () => {

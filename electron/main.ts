@@ -2282,7 +2282,6 @@ app.whenReady().then(async () => {
     if (!entry.ok) {
       const fixed =
         entry.reason === "Yanked from catalog" ||
-        entry.reason === "Catalog stale" ||
         entry.reason === "Catalog expired" ||
         entry.reason === "Catalog unreachable" ||
         entry.reason === "catalog pin mismatch" ||

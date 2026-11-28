@@ -251,7 +251,7 @@ export function createCatalogService(options: CatalogServiceOptions): CatalogSer
       if (!doc || !latest.ok) return { ok: false, reason: "Catalog unreachable" };
       if (latest.pinFailed) return { ok: false, reason: "catalog pin mismatch" };
       if (latest.expired) return { ok: false, reason: "Catalog expired" };
-      if (!latest.installAllowed || latest.stale) return { ok: false, reason: "Catalog stale" };
+      if (!latest.installAllowed) return { ok: false, reason: "Catalog unreachable" };
       const ref = findCatalogEntry(doc, id);
       if (!ref) return { ok: false, reason: "Pack not in catalog" };
       if (ref.yanked) return { ok: false, reason: "Yanked from catalog" };

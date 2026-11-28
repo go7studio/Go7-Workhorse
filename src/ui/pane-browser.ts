@@ -18,6 +18,9 @@ type Snap = {
 let snap: Snap = { pages: [], activeId: "workshop", workshop: true, host: false, slot: null, expandTick: 0 };
 const listeners = new Set<() => void>();
 const closeListeners = new Set<(id: string) => void>();
+const addListeners = new Set<(kind: BrowserAdd) => void>();
+
+export type BrowserAdd = "review" | "terminal" | "preview" | "blender" | "workshop";
 
 function emit() {
   for (const listener of listeners) listener();
@@ -75,6 +78,15 @@ export function setBrowserHost(host: boolean) {
 export function setBrowserSlot(slot: HTMLElement | null) {
   if (snap.slot === slot) return;
   replace({ ...snap, slot });
+}
+
+export function requestBrowserAdd(kind: BrowserAdd) {
+  for (const listener of addListeners) listener(kind);
+}
+
+export function subscribeBrowserAdd(listener: (kind: BrowserAdd) => void) {
+  addListeners.add(listener);
+  return () => addListeners.delete(listener);
 }
 
 export function subscribeBrowserClose(listener: (id: string) => void) {

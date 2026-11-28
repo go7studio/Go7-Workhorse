@@ -19,23 +19,28 @@
 .workshop-rail.is-collapsed { width: 76px; }
 .workshop-rail.is-expanded { width: 296px; }
 .workshop-rail.is-browser { width: 560px; }
-.pane-tabs {
+.pane-tabbar {
   display: flex;
   align-items: flex-end;
-  gap: 2px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  gap: 4px;
+  min-width: 0;
   padding: 6px 8px 0;
   flex-shrink: 0;
+  position: relative;
   background: color-mix(in srgb, var(--bg-sidebar) 72%, black);
   border-bottom: 1px solid var(--line);
   -webkit-app-region: no-drag;
 }
-.pane-tabs::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-  display: none;
+.pane-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  background: transparent;
+  border: 0;
 }
 .pane-tab {
   display: flex;
@@ -70,13 +75,30 @@
   white-space: nowrap;
   text-align: left;
 }
-.pane-tab button[aria-label^="Close"] {
-  flex: 0 0 auto;
-  padding: 0 8px 0 2px;
+.pane-tab-close {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
   color: var(--text-tertiary);
   font-size: var(--text-14);
   line-height: 1;
 }
+.pane-tab-add {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  margin: 0 0 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-16);
+  line-height: 1;
+}
+.pane-tab-add:hover,
+.pane-tab-close:hover { background: var(--bg-hover); color: var(--text); }
+.workshop-rail .pane-browser-slot .file-close-x { display: none; }
 .workshop-rail.is-browser .workshop-rail-body {
   display: flex;
   flex-direction: column;

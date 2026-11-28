@@ -5,7 +5,7 @@ import { Chip, Module, PaintWidget, PackCards } from "./workshop-paint";
 import { MediaCreatePanel, packOffersCreate } from "./MediaCreatePanel";
 import { WorkshopBlock } from "./WorkshopBlock";
 import { windowDragProps } from "./window-drag";
-import { closeBrowserPage, selectBrowserPage, setBrowserHost, setBrowserSlot, useBrowserSnap } from "./pane-browser";
+import { closeBrowserPage, requestBrowserAdd, selectBrowserPage, setBrowserHost, setBrowserSlot, useBrowserSnap } from "./pane-browser";
 
 /** Rail view state is local to this window. It is never journaled with the desk. */
 const VIEW_KEY = "workhorse.workshop-rail";
@@ -167,6 +167,8 @@ export function WorkshopRail() {
   const { packs } = useWorkshopLive();
   const [view, setView] = useState<RailView>(readView);
   const [manageOpen, setManageOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const addRef = useRef<HTMLDivElement>(null);
   const [availableFirst, setAvailableFirst] = useState(false);
   const manageOpenerRef = useRef<HTMLButtonElement | null>(null);
   const openManage = useCallback((opts?: { availableFirst?: boolean }) => {
@@ -192,6 +194,21 @@ export function WorkshopRail() {
     if (browser.expandTick === 0) return;
     update({ expanded: true });
   }, [browser.expandTick, update]);
+  useEffect(() => {
+    if (!addOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!addRef.current?.contains(event.target as Node)) setAddOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAddOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [addOpen]);
   const sheet = (
     <ManageSheet open={manageOpen} onClose={closeManage} availableFirst={availableFirst} openerRef={manageOpenerRef} />
   );
@@ -257,24 +274,68 @@ export function WorkshopRail() {
     );
   }
 
+  const paneWidth = tabs.length <= 1 && active === "workshop" ? undefined : Math.min(960, Math.max(520, 120 + tabs.length * 150));
   return (
     <>
-      <aside className={`workshop-rail is-expanded${active !== "workshop" ? " is-browser" : ""}`} aria-label="Workshop rail">
-        <div className="pane-tabs" role="tablist" aria-label="Open panes">
-          {tabs.map((tab) => (
-            <div key={tab.id} className={`pane-tab${tab.id === active ? " is-active" : ""}`}>
-              <button type="button" role="tab" aria-selected={tab.id === active} onClick={() => selectBrowserPage(tab.id)}>
-                {tab.title}
-              </button>
-              <button
-                type="button"
-                aria-label={`Close ${tab.title}`}
-                onClick={() => closeBrowserPage(tab.id)}
-              >
-                ×
-              </button>
+      <aside
+        className={`workshop-rail is-expanded${paneWidth ? " is-browser" : ""}`}
+        style={paneWidth ? { width: paneWidth } : undefined}
+        aria-label="Workshop rail"
+      >
+        <div className="pane-tabbar" ref={addRef}>
+          <div className="pane-tabs" role="tablist" aria-label="Open panes">
+            {tabs.map((tab) => (
+              <div key={tab.id} className={`pane-tab${tab.id === active ? " is-active" : ""}`}>
+                <button type="button" role="tab" aria-selected={tab.id === active} title={tab.title} onClick={() => selectBrowserPage(tab.id)}>
+                  {tab.title}
+                </button>
+                <button
+                  type="button"
+                  className="pane-tab-close"
+                  aria-label={`Close ${tab.title}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    closeBrowserPage(tab.id);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+          <button
+            className="pane-tab-add"
+            type="button"
+            aria-expanded={addOpen}
+            aria-label="New tab"
+            onClick={() => setAddOpen((value) => !value)}
+          >
+            +
+          </button>
+          {addOpen ? (
+            <div className="browser-menu-pop" role="menu">
+              {([
+                ["review", "Review"],
+                ["terminal", "Terminal"],
+                ["preview", "3D"],
+                ["blender", "Blender"],
+                ["workshop", "Workshop"],
+              ] as const).map(([kind, label]) => (
+                <button
+                  key={kind}
+                  className="tiny"
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAddOpen(false);
+                    requestBrowserAdd(kind);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-          ))}
+          ) : null}
         </div>
         {active === "workshop" ? <div className="workshop-rail-head" {...windowDragProps()}>
           <span className="section-label">Workshop</span>

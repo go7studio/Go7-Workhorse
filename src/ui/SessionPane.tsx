@@ -50,7 +50,7 @@ import { UserTurn } from "./UserTurn";
 import { WorkPopout } from "./WorkPopout";
 import { TerminalPane } from "./TerminalPane";
 import { WorkshopPanel } from "./WorkshopPanel";
-import { closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserClose, useBrowserSnap } from "./pane-browser";
+import { closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 import { ViewerPanel } from "./ViewerPanel";
 import { pinNoticesDock } from "../lib/session-dock";
 import { presetOn } from "../lib/environment-presets";
@@ -210,8 +210,7 @@ export function SessionPane() {
   const [setupOpen, setSetupOpen] = useState(false);
   const [open, setOpen] = useState<ProjectEdit | null>(null);
   const [openFiles, setOpenFiles] = useState<ProjectEdit[]>([]);
-  const [browserMenu, setBrowserMenu] = useState(false);
-  const browserMenuRef = useRef<HTMLDivElement>(null);
+  const browserAddRef = useRef<(kind: BrowserAdd) => void>(() => {});
   const [fileOut, setFileOut] = useState(false);
   const [fileWidth, setFileWidth] = useState(() => FILE_PANE.fallback);
   const [extraEdits, setExtraEdits] = useState<ProjectEdit[]>([]);
@@ -367,7 +366,6 @@ export function SessionPane() {
   useEffect(() => {
     setOpen(null);
     setOpenFiles([]);
-    setBrowserMenu(false);
     closeBrowserPages("file:");
     closeBrowserPage("terminal");
     closeBrowserPage("preview");
@@ -561,21 +559,7 @@ export function SessionPane() {
       }),
     [viewer, desk],
   );
-  useEffect(() => {
-    if (!browserMenu) return;
-    const onPointer = (event: PointerEvent) => {
-      if (!browserMenuRef.current?.contains(event.target as Node)) setBrowserMenu(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setBrowserMenu(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [browserMenu]);
+  useEffect(() => subscribeBrowserAdd((kind) => browserAddRef.current(kind)), []);
 
   if (!session) return null;
   const crewNames = crewNamesFromTitles((session.lineup?.rows ?? []).map((row) => row.title));
@@ -715,6 +699,14 @@ export function SessionPane() {
     });
     if (open && sameEditPath(open.path, file.path)) closeFilePane();
   };
+  browserAddRef.current = (kind) => {
+    if (kind === "review") reviewChanges();
+    else if (kind === "terminal") openTerminalTab();
+    else if (kind === "preview") openPreviewTab();
+    else if (kind === "blender") openBlenderTab();
+    else if (browser.host) selectBrowserPage("workshop");
+    else toggleWorkshopPane();
+  };
   const openFile = (file: ProjectEdit) => {
     if (!browser.host && open && sameEditPath(open.path, file.path)) {
       closeFilePane();
@@ -768,36 +760,48 @@ export function SessionPane() {
           </div>
         </div>
         <div className="session-header-tools">
+          {project ? (
+            <>
+              <button className="tiny" type="button" disabled={!cwd} onClick={reviewChanges}>
+                Review
+              </button>
+              <button
+                className={`tiny${terminalInBrowser && browser.activeId === "terminal" ? " active-kind" : !browser.host && terminalOpen ? " active-kind" : ""}`}
+                type="button"
+                disabled={!cwd}
+                aria-pressed={terminalInBrowser ? browser.activeId === "terminal" : terminalOpen}
+                onClick={openTerminalTab}
+              >
+                Terminal
+              </button>
+            </>
+          ) : null}
+          <button
+            className={`tiny${previewInBrowser && browser.activeId === "preview" ? " active-kind" : !browser.host && viewerOpen ? " active-kind" : ""}`}
+            type="button"
+            aria-pressed={previewInBrowser ? browser.activeId === "preview" : viewerOpen}
+            onClick={openPreviewTab}
+          >
+            3D
+          </button>
+          <button
+            className={`tiny${browser.activeId === "blender" || blenderOn ? " active-kind" : ""}`}
+            type="button"
+            aria-pressed={blenderOn}
+            title="On hands Blender to the next turn. Off leaves it closed."
+            onClick={openBlenderTab}
+          >
+            Blender
+          </button>
           <button
             ref={workshopToggle}
-            className={`tiny${browser.host ? " active-kind" : workshopOpen && !workshopOut ? " active-kind" : ""}`}
+            className={`tiny${workshopTabOn || (!browser.host && workshopOpen && !workshopOut) ? " active-kind" : ""}`}
             type="button"
-            aria-pressed={browser.host ? true : workshopOpen && !workshopOut}
-            onClick={() => {
-              if (!browser.host) {
-                toggleWorkshopPane();
-                return;
-              }
-              const showing = browser.activeId === "workshop" ? browser.workshop : browser.pages.some((page) => page.id === browser.activeId);
-              selectBrowserPage(showing ? browser.activeId : "workshop");
-            }}
+            aria-pressed={browser.host ? workshopTabOn : workshopOpen && !workshopOut}
+            onClick={toggleWorkshopPane}
           >
-            Browser
+            Workshop
           </button>
-          <div className="browser-menu" ref={browserMenuRef}>
-            <button className="tiny" type="button" aria-expanded={browserMenu} aria-label="Open in the browser" onClick={() => setBrowserMenu((value) => !value)}>
-              +
-            </button>
-            {browserMenu ? (
-              <div className="browser-menu-pop" role="menu">
-                <button className="tiny" type="button" role="menuitem" disabled={!cwd} onClick={() => { setBrowserMenu(false); reviewChanges(); }}>Review</button>
-                <button className="tiny" type="button" role="menuitem" disabled={!cwd} onClick={() => { setBrowserMenu(false); openTerminalTab(); }}>Terminal</button>
-                <button className="tiny" type="button" role="menuitem" onClick={() => { setBrowserMenu(false); openPreviewTab(); }}>3D</button>
-                <button className="tiny" type="button" role="menuitem" aria-pressed={blenderOn} title="On hands Blender to the next turn. Off leaves it closed." onClick={() => { setBrowserMenu(false); openBlenderTab(); }}>Blender</button>
-                <button className="tiny" type="button" role="menuitem" onClick={() => { setBrowserMenu(false); if (browser.host) selectBrowserPage("workshop"); else toggleWorkshopPane(); }}>Workshop</button>
-              </div>
-            ) : null}
-          </div>
           <ContextMeter />
         </div>
       </header>

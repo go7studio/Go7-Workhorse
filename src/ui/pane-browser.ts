@@ -35,6 +35,17 @@ export function openBrowserPage(page: BrowserPage, focus = true) {
   replace({ ...snap, pages, activeId: focus ? page.id : snap.activeId });
 }
 
+export function closeBrowserPages(prefix: string) {
+  const ids = snap.pages.filter((page) => page.id.startsWith(prefix)).map((page) => page.id);
+  if (ids.length === 0) return;
+  const pages = snap.pages.filter((page) => !page.id.startsWith(prefix));
+  const activeId = ids.includes(snap.activeId) ? "workshop" : snap.activeId;
+  replace({ ...snap, pages, activeId });
+  for (const id of ids) {
+    for (const listener of closeListeners) listener(id);
+  }
+}
+
 export function closeBrowserPage(id: string) {
   if (id === "workshop") {
     const activeId = snap.activeId === "workshop" ? snap.pages[0]?.id ?? "workshop" : snap.activeId;

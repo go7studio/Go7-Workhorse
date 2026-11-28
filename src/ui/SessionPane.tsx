@@ -50,7 +50,7 @@ import { UserTurn } from "./UserTurn";
 import { WorkPopout } from "./WorkPopout";
 import { TerminalPane } from "./TerminalPane";
 import { WorkshopPanel } from "./WorkshopPanel";
-import { closeBrowserPage, openBrowserPage, selectBrowserPage, subscribeBrowserClose, useBrowserSnap } from "./pane-browser";
+import { closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserClose, useBrowserSnap } from "./pane-browser";
 import { ViewerPanel } from "./ViewerPanel";
 import { pinNoticesDock } from "../lib/session-dock";
 import { presetOn } from "../lib/environment-presets";
@@ -200,11 +200,18 @@ const AssistantTurn = memo(function AssistantTurn({
 
 const EMPTY_WORKSHOP_PACKS: string[] = [];
 
+function filePageId(path: string) {
+  return `file:${path}`;
+}
+
 export function SessionPane() {
   const desk = useStoreSelector(selectSessionPaneDesk, sameSessionPaneDesk);
   const session = desk.session;
   const [setupOpen, setSetupOpen] = useState(false);
   const [open, setOpen] = useState<ProjectEdit | null>(null);
+  const [openFiles, setOpenFiles] = useState<ProjectEdit[]>([]);
+  const [browserMenu, setBrowserMenu] = useState(false);
+  const browserMenuRef = useRef<HTMLDivElement>(null);
   const [fileOut, setFileOut] = useState(false);
   const [fileWidth, setFileWidth] = useState(() => FILE_PANE.fallback);
   const [extraEdits, setExtraEdits] = useState<ProjectEdit[]>([]);
@@ -359,6 +366,12 @@ export function SessionPane() {
 
   useEffect(() => {
     setOpen(null);
+    setOpenFiles([]);
+    setBrowserMenu(false);
+    closeBrowserPages("file:");
+    closeBrowserPage("terminal");
+    closeBrowserPage("preview");
+    closeBrowserPage("blender");
     setFileOut(false);
     setExtraEdits([]);
     setTerminalOpen(false);
@@ -512,9 +525,9 @@ export function SessionPane() {
   const previewSeen = useRef(false);
   const terminalSeen = useRef(false);
   useEffect(() => {
-    if (open) openBrowserPage({ id: "file", title: open.name });
-    else closeBrowserPage("file");
-  }, [open]);
+    if (!browser.host) return;
+    for (const file of openFiles) openBrowserPage({ id: filePageId(file.path), title: file.name }, false);
+  }, [browser.host, openFiles]);
   useEffect(() => {
     if (!viewerOpen) {
       closeBrowserPage("preview");
@@ -523,7 +536,7 @@ export function SessionPane() {
     }
     const focus = !previewSeen.current;
     previewSeen.current = true;
-    openBrowserPage({ id: "preview", title: viewer.asset ? previewFileName(viewer.asset.path) : "Preview" }, focus);
+    openBrowserPage({ id: "preview", title: viewer.asset ? previewFileName(viewer.asset.path) : "3D" }, focus);
   }, [viewerOpen, viewer.asset]);
   useEffect(() => {
     if (!terminalOpen) {
@@ -538,21 +551,125 @@ export function SessionPane() {
   useEffect(
     () =>
       subscribeBrowserClose((id) => {
-        if (id === "file") setOpen(null);
+        if (id.startsWith("file:")) {
+          setOpenFiles((current) => current.filter((file) => filePageId(file.path) !== id));
+          setOpen((current) => (current && filePageId(current.path) === id ? null : current));
+        }
         if (id === "preview") viewer.close();
         if (id === "terminal") setTerminalOpen(false);
+        if (id === "blender") desk.setChatPreset("blender", false);
       }),
-    [viewer],
+    [viewer, desk],
   );
+  useEffect(() => {
+    if (!browserMenu) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!browserMenuRef.current?.contains(event.target as Node)) setBrowserMenu(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setBrowserMenu(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [browserMenu]);
 
   if (!session) return null;
   const crewNames = crewNamesFromTitles((session.lineup?.rows ?? []).map((row) => row.title));
-  const fileInBrowser = browser.host && browser.pages.some((page) => page.id === "file");
   const previewInBrowser = browser.host && browser.pages.some((page) => page.id === "preview");
   const terminalInBrowser = browser.host && browser.pages.some((page) => page.id === "terminal");
+  const activeFile = openFiles.find((file) => filePageId(file.path) === browser.activeId) ?? null;
+  const liveActive = activeFile
+    ? (displayEdits.find((item) => sameEditPath(item.path, activeFile.path)) ?? activeFile)
+    : null;
+  const rememberFile = (file: ProjectEdit) => {
+    setOpenFiles((current) => {
+      const known = current.find((item) => sameEditPath(item.path, file.path));
+      if (!known) return [...current, file];
+      return current.map((item) => (sameEditPath(item.path, file.path) ? { ...item, ...file, kind: file.kind ?? item.kind } : item));
+    });
+  };
+  const revealFile = (file: ProjectEdit) => {
+    const id = filePageId(file.path);
+    if (browser.host && browser.activeId === id) {
+      closeBrowserPage(id);
+      return;
+    }
+    setFileOut(false);
+    setOpen(file);
+    if (!browser.host) return;
+    rememberFile(file);
+    openBrowserPage({ id, title: file.name });
+  };
+  const reviewChanges = () => {
+    if (!cwd || !window.workhorse?.listGitChanges) return;
+    void window.workhorse.listGitChanges(cwd).then((changes) => {
+      const found = changes.map<ProjectEdit>((change) => ({
+        path: change.path,
+        name: fileNameFromPath(change.path),
+        folder: fileFolderFromPath(change.path, roots),
+        edits: 1,
+        at: Date.now(),
+        provider: session.provider,
+        customBotId: session.customBotId,
+      }));
+      setExtraEdits((current) => mergeEdits(current, found));
+      if (found.length === 0) return;
+      setFileOut(false);
+      setOpen(found[0]);
+      if (!browser.host) return;
+      setOpenFiles((current) => {
+        const next = [...current];
+        for (const file of found) {
+          const index = next.findIndex((item) => sameEditPath(item.path, file.path));
+          if (index === -1) next.push(file);
+          else next[index] = { ...next[index], ...file };
+        }
+        return next;
+      });
+      found.forEach((file, index) => openBrowserPage({ id: filePageId(file.path), title: file.name }, index === 0));
+    });
+  };
+  const openTerminalTab = () => {
+    if (!cwd) return;
+    if (browser.host) {
+      if (browser.activeId === "terminal") {
+        closeBrowserPage("terminal");
+        return;
+      }
+      if (terminalInBrowser) {
+        selectBrowserPage("terminal");
+        return;
+      }
+    }
+    setTerminalOpen(true);
+  };
+  const openPreviewTab = () => {
+    if (browser.host && browser.activeId === "preview") {
+      closeBrowserPage("preview");
+      return;
+    }
+    if (viewerOpen) selectBrowserPage("preview");
+    else { desk.retainChatPreview(sessionId); viewer.show(); }
+  };
+  const openBlenderTab = () => {
+    if (browser.host && browser.activeId === "blender") {
+      closeBrowserPage("blender");
+      return;
+    }
+    if (!blenderOn) desk.setChatPreset("blender", true);
+    if (browser.host) openBrowserPage({ id: "blender", title: "Blender" });
+  };
   const closeFilePane = () => {
+    if (browser.host && browser.activeId.startsWith("file:")) {
+      closeBrowserPage(browser.activeId);
+      return;
+    }
     if (!open || fileOut) return;
-    if (fileInBrowser || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+    if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setOpen(null);
       setFileOut(false);
       return;
@@ -599,12 +716,11 @@ export function SessionPane() {
     if (open && sameEditPath(open.path, file.path)) closeFilePane();
   };
   const openFile = (file: ProjectEdit) => {
-    if (open && sameEditPath(open.path, file.path)) {
+    if (!browser.host && open && sameEditPath(open.path, file.path)) {
       closeFilePane();
       return;
     }
-    setFileOut(false);
-    setOpen(file);
+    revealFile(file);
   };
   const liveIndex = working ? lastReplyIndex(blocks) : -1;
   const suggestIndex = working ? -1 : lastReplyIndex(blocks);
@@ -620,19 +736,18 @@ export function SessionPane() {
       onOpen={(file) => {
         const known = edits.find((item) => sameEditPath(item.path, file.path));
         const next = known ? { ...file, kind: file.kind ?? known.kind } : file;
-        if (open && sameEditPath(open.path, next.path)) {
+        if (!browser.host && open && sameEditPath(open.path, next.path)) {
           closeFilePane();
           return;
         }
         setWorkshopOpen(false);
         setWorkshopOut(false);
-        setFileOut(false);
-        setOpen(next);
+        revealFile(next);
       }}
     >
     <MediaPaintProvider resetKey={session.id}>
     <section
-      className={`session${open && !fileInBrowser ? " has-file" : ""}${workshopOpen ? " has-workshop" : ""}${viewerOpen && !previewInBrowser ? " has-viewer" : ""}`}
+      className={`session${open && !browser.host ? " has-file" : ""}${workshopOpen ? " has-workshop" : ""}${viewerOpen && !previewInBrowser ? " has-viewer" : ""}`}
       ref={pane}
       style={
         open || workshopOpen
@@ -653,89 +768,36 @@ export function SessionPane() {
           </div>
         </div>
         <div className="session-header-tools">
-          {project ? (
-            <>
-              <button
-                className="tiny"
-                type="button"
-                disabled={!cwd}
-                onClick={() => {
-                  if (!cwd || !window.workhorse?.listGitChanges) return;
-                  void window.workhorse.listGitChanges(cwd).then((changes) => {
-                    const found = changes.map<ProjectEdit>((change) => ({
-                      path: change.path,
-                      name: fileNameFromPath(change.path),
-                      folder: fileFolderFromPath(change.path, roots),
-                      edits: 1,
-                      at: Date.now(),
-                      provider: session.provider,
-                      customBotId: session.customBotId,
-                    }));
-                    setExtraEdits((current) => mergeEdits(current, found));
-                    if (found[0]) {
-                      setWorkshopOpen(false);
-                      setWorkshopOut(false);
-                      setFileOut(false);
-                      setOpen(found[0]);
-                    }
-                  });
-                }}
-              >
-                Review
-              </button>
-              <button
-                className={`tiny${terminalInBrowser ? (browser.activeId === "terminal" ? " active-kind" : "") : terminalOpen ? " active-kind" : ""}`}
-                type="button"
-                disabled={!cwd}
-                aria-pressed={terminalInBrowser ? browser.activeId === "terminal" : terminalOpen}
-                onClick={() => {
-                  if (!cwd) return;
-                  if (browser.host) {
-                    if (browser.activeId === "terminal") {
-                      closeBrowserPage("terminal");
-                      return;
-                    }
-                    if (terminalInBrowser) {
-                      selectBrowserPage("terminal");
-                      return;
-                    }
-                  }
-                  setTerminalOpen((value) => !value);
-                }}
-              >
-                Terminal
-              </button>
-            </>
-          ) : null}
-          <button
-            className={`tiny${viewerOpen ? " active-kind" : ""}`}
-            type="button"
-            aria-pressed={viewerOpen}
-            onClick={() => {
-              if (viewerOpen) viewer.close();
-              else { desk.retainChatPreview(sessionId); viewer.show(); }
-            }}
-          >
-            3D
-          </button>
-          <button
-            className={`tiny${blenderOn ? " active-kind" : ""}`}
-            type="button"
-            aria-pressed={blenderOn}
-            title="Off leaves Blender closed. On hands it to the next turn only."
-            onClick={() => desk.setChatPreset("blender", !blenderOn)}
-          >
-            Blender
-          </button>
           <button
             ref={workshopToggle}
-            className={`tiny${browser.host ? (workshopTabOn ? " active-kind" : "") : workshopOpen && !workshopOut ? " active-kind" : ""}`}
+            className={`tiny${browser.host ? " active-kind" : workshopOpen && !workshopOut ? " active-kind" : ""}`}
             type="button"
-            aria-pressed={browser.host ? workshopTabOn : workshopOpen && !workshopOut}
-            onClick={toggleWorkshopPane}
+            aria-pressed={browser.host ? true : workshopOpen && !workshopOut}
+            onClick={() => {
+              if (!browser.host) {
+                toggleWorkshopPane();
+                return;
+              }
+              const showing = browser.activeId === "workshop" ? browser.workshop : browser.pages.some((page) => page.id === browser.activeId);
+              selectBrowserPage(showing ? browser.activeId : "workshop");
+            }}
           >
-            Workshop
+            Browser
           </button>
+          <div className="browser-menu" ref={browserMenuRef}>
+            <button className="tiny" type="button" aria-expanded={browserMenu} aria-label="Open in the browser" onClick={() => setBrowserMenu((value) => !value)}>
+              +
+            </button>
+            {browserMenu ? (
+              <div className="browser-menu-pop" role="menu">
+                <button className="tiny" type="button" role="menuitem" disabled={!cwd} onClick={() => { setBrowserMenu(false); reviewChanges(); }}>Review</button>
+                <button className="tiny" type="button" role="menuitem" disabled={!cwd} onClick={() => { setBrowserMenu(false); openTerminalTab(); }}>Terminal</button>
+                <button className="tiny" type="button" role="menuitem" onClick={() => { setBrowserMenu(false); openPreviewTab(); }}>3D</button>
+                <button className="tiny" type="button" role="menuitem" aria-pressed={blenderOn} title="On hands Blender to the next turn. Off leaves it closed." onClick={() => { setBrowserMenu(false); openBlenderTab(); }}>Blender</button>
+                <button className="tiny" type="button" role="menuitem" onClick={() => { setBrowserMenu(false); if (browser.host) selectBrowserPage("workshop"); else toggleWorkshopPane(); }}>Workshop</button>
+              </div>
+            ) : null}
+          </div>
           <ContextMeter />
         </div>
       </header>
@@ -883,7 +945,7 @@ export function SessionPane() {
       />
       {project && terminalOpen && cwd && !terminalInBrowser ? <TerminalPane sessionId={session.id} cwd={cwd} onClose={() => setTerminalOpen(false)} /> : null}
       </div>
-      {open && !fileInBrowser ? (
+      {open && !browser.host ? (
         <aside
           className={`session-file${fileOut ? " out" : ""}`}
           style={{ width: fileWidth }}
@@ -941,9 +1003,23 @@ export function SessionPane() {
             browser.slot,
           )
         : null}
-      {fileInBrowser && browser.activeId === "file" && browser.slot && open
+      {liveActive && browser.slot
         ? createPortal(
-            <FileViewer file={liveOpen ?? open} roots={fileRoots} onClose={closeFilePane} />,
+            <FileViewer key={liveActive.path} file={liveActive} roots={fileRoots} onClose={closeFilePane} />,
+            browser.slot,
+          )
+        : null}
+      {browser.host && browser.activeId === "blender" && browser.slot
+        ? createPortal(
+            <section className="blender-page" aria-label="Blender">
+              <header>
+                <strong>Blender</strong>
+                <button className="tiny" type="button" aria-pressed={blenderOn} onClick={() => desk.setChatPreset("blender", !blenderOn)}>
+                  {blenderOn ? "On" : "Off"}
+                </button>
+              </header>
+              <p>On hands Blender to the next turn. Off leaves it closed.</p>
+            </section>,
             browser.slot,
           )
         : null}

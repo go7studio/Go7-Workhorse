@@ -106,7 +106,6 @@
   gap: 8px;
   padding: 22px 16px;
 }
-.browser-start .section-label { margin: 0 0 4px; }
 .browser-start-option {
   display: flex;
   flex-direction: column;

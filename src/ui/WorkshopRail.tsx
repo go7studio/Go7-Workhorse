@@ -133,7 +133,6 @@ const START_OPTIONS: { kind: BrowserAdd; label: string; detail: string }[] = [
 function BrowserStart() {
   return (
     <div className="browser-start">
-      <p className="section-label">New tab</p>
       {START_OPTIONS.map((option) => (
         <button key={option.kind} className="browser-start-option" type="button" onClick={() => requestBrowserAdd(option.kind)}>
           <strong>{option.label}</strong>

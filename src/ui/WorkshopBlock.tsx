@@ -700,7 +700,7 @@ export function WorkshopBlock({
             const expanded = expandedId === pack.id;
             const one = packCollapsedOneLiner(pack, catalogState?.ok ? catalogState.packs : undefined);
             return (
-              <li key={pack.id} className={`pack-row pack-card${expanded ? " is-expanded" : ""}`}>
+              <li key={pack.id} className={`pack-row pack-card is-installed${expanded ? " is-expanded" : ""}`}>
                 <button
                   type="button"
                   className="workshop-row-hit"
@@ -708,8 +708,10 @@ export function WorkshopBlock({
                   onClick={() => toggleExpanded(pack.id)}
                 >
                   <span className="workshop-row-copy">
-                    <strong className="workshop-row-title">{pack.name}</strong>
-                    <span className="row-meta workshop-pack-status">Installed</span>
+                    <span className="workshop-title-line">
+                      <strong className="workshop-row-title">{pack.name}</strong>
+                      <span className="row-meta workshop-pack-status">Installed</span>
+                    </span>
                     {one ? (
                       <span className="row-meta workshop-row-one-liner" title={one.full}>
                         {one.line}
@@ -804,7 +806,7 @@ export function WorkshopBlock({
             const one = packCollapsedOneLiner(pack, catalogState?.ok ? catalogState.packs : undefined);
             const catalogEntry = catalogState?.ok ? catalogState.packs.find((entry) => entry.id === pack.id) : undefined;
             return (
-              <li key={pack.id} className={`pack-row pack-card${expanded ? " is-expanded" : ""}`}>
+              <li key={pack.id} className={`pack-row pack-card is-installed${expanded ? " is-expanded" : ""}`}>
                 <div className="workshop-row-chrome">
                   <button
                     type="button"
@@ -813,8 +815,10 @@ export function WorkshopBlock({
                     onClick={() => toggleExpanded(pack.id)}
                   >
                     <span className="workshop-row-copy">
-                      <strong className="workshop-row-title">{pack.name}</strong>
-                      <span className="row-meta workshop-pack-status">{enableHere ? "Off" : "Installed"}</span>
+                      <span className="workshop-title-line">
+                        <strong className="workshop-row-title">{pack.name}</strong>
+                        <span className="row-meta workshop-pack-status">{enableHere ? "Off" : "Installed"}</span>
+                      </span>
                     </span>
                   </button>
                   <span className="workshop-row-action-slot">
@@ -969,6 +973,7 @@ export function WorkshopBlock({
       {enableHere && packs.length > 0 && onPacks.length === 0 && offPacks.length === 0 ? (
         <p className="row-meta">On in this chat.</p>
       ) : null}
+      {availableNote ? <p className="row-meta workshop-installed-note">{availableNote}</p> : null}
 
       {!enableHere ? (
       <>
@@ -1048,10 +1053,13 @@ export function WorkshopBlock({
                 const title = catalogDisplayName(entry.id);
                 const summaryFull = entry.summary?.trim() || "";
                 return (
-                  <li key={entry.id} className="pack-row pack-card">
+                  <li key={entry.id} className="pack-row pack-card is-available">
                     <div className="workshop-row-chrome">
                       <span className="workshop-row-copy">
-                        <strong className="workshop-row-title">{title}</strong>
+                        <span className="workshop-title-line">
+                          <strong className="workshop-row-title">{title}</strong>
+                          <span className="row-meta workshop-pack-status">Available</span>
+                        </span>
                       </span>
                       <span className="workshop-row-action-slot">
                         <button
@@ -1092,7 +1100,6 @@ export function WorkshopBlock({
               })}
             </ul>
           ) : null}
-          {availableNote ? <p className="row-meta">{availableNote}</p> : null}
         </>
       )}
 

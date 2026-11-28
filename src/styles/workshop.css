@@ -1136,6 +1136,42 @@
   letter-spacing: 0.02em;
   color: var(--text-tertiary);
 }
+.workshop-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.workshop-title-line .workshop-row-title {
+  flex: 0 1 auto;
+}
+.workshop-settings .pack-card .workshop-pack-status {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  background: transparent;
+}
+.workshop-settings .pack-card.is-installed {
+  box-shadow: inset 2px 0 0 var(--text-secondary);
+}
+.workshop-settings .pack-card.is-installed .workshop-pack-status {
+  color: var(--text);
+  background: var(--bg-active);
+  border-color: transparent;
+}
+.workshop-settings .pack-card.is-available {
+  box-shadow: inset 2px 0 0 var(--line);
+}
+.workshop-installed-note {
+  margin: -4px 0 12px;
+}
 .workshop-grant-refuse {
   display: flex;
   flex-wrap: wrap;

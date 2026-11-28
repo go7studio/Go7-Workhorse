@@ -1107,6 +1107,36 @@
 .workshop-settings .pack-card > .workshop-row-one-liner {
   margin-top: 8px;
 }
+.workshop-row-action-slot.workshop-row-actions-pair {
+  flex: 0 0 auto;
+  width: auto;
+  gap: 6px;
+}
+.workshop-detail-toggle.is-open {
+  color: var(--text);
+  background: var(--bg-active);
+}
+.workshop-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.workshop-detail-k {
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+  font-weight: 590;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.workshop-detail p {
+  margin: 0;
+  color: var(--text-secondary);
+  white-space: normal;
+  line-height: 1.45;
+}
 .workshop-invite-actions {
   display: flex;
   align-items: center;

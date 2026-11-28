@@ -181,7 +181,8 @@ test("Workshop manage/rail copy uses packs/modules only — no user-visible skil
   assert.match(block, /workshop-fact-k">Workhorse</);
   assert.match(block, /aria-label="Filter catalog"/);
   assert.doesNotMatch(block, /Add-ons for this desk/);
-  assert.match(block, /None installed/);
+  assert.match(block, /packs\.length > 0/);
+  assert.doesNotMatch(block, /None installed/);
   assert.match(block, /Installed\. Turn it on from a chat's Workshop\./);
   assert.match(block, /workshop-pack-status">\{enableHere \? "Off" : "Installed"\}/);
   assert.match(block, /aria-label="Search catalog"/);

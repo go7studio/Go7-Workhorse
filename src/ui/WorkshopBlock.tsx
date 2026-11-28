@@ -164,13 +164,10 @@ function catalogFactsTitle(entry: Pick<CatalogEntryView, "contract" | "yanked">)
   return `Written for Workshop contract ${entry.contract}. This desk is Workhorse v${APP_VERSION} and needs a newer app to run it.`;
 }
 
-function packBrief(entry: Pick<CatalogEntryView, "contract" | "yanked" | "version" | "rail">): string {
-  const fit = entry.yanked
-    ? "This copy is yanked, so Install stays off."
-    : entry.contract === WORKSHOP_CONTRACT
-      ? `It was written for contract ${entry.contract}. This desk is Workhorse v${APP_VERSION}, which speaks that contract, so the pack runs in full here.`
-      : `It was written for contract ${entry.contract}. This desk is Workhorse v${APP_VERSION} and needs a newer app before the pack can run.`;
-  return `${fit} Install copies it onto this desk and leaves it off. Turn it on from a chat, pick the Local Compute host it reads through, and confirm the addresses, how often it checks, and how big a reply is allowed. The cards then show the current reading only. They keep no history, and they do not start, stop, or change the job.`;
+function deskFitLine(entry: Pick<CatalogEntryView, "contract" | "yanked">): string {
+  if (entry.yanked) return "Yanked. Install stays off.";
+  if (entry.contract === WORKSHOP_CONTRACT) return `Workhorse v${APP_VERSION}, in full`;
+  return "Needs a newer Workhorse";
 }
 
 /** Catalog rows have id + summary, not pack.json name — title-case the id for Available. */
@@ -1075,37 +1072,49 @@ export function WorkshopBlock({
                     ) : null}
                     {expanded ? (
                       <div className="workshop-detail">
-                        <span className="workshop-detail-k">About this pack</span>
-                        {summaryFull ? <p className="workshop-detail-lead">{summaryFull}</p> : null}
-                        <dl className="workshop-detail-rows">
-                          <div>
-                            <dt>Pack</dt>
-                            <dd>{vLabel(entry.version)}</dd>
-                          </div>
-                          <div>
-                            <dt>Group</dt>
-                            <dd>{entry.rail}</dd>
-                          </div>
-                          <div>
-                            <dt>Workhorse</dt>
-                            <dd title={catalogFactsTitle(entry)}>{workhorseFit(entry)}</dd>
-                          </div>
-                          <div>
-                            <dt>Contract</dt>
-                            <dd>{entry.contract}</dd>
-                          </div>
-                        </dl>
-                        <p>{packBrief(entry)}</p>
-                        {entry.homepage ? (
-                          <a className="row-meta" href={entry.homepage} target="_blank" rel="noreferrer">
-                            {entry.homepage.replace(/^https:\/\//, "")}
-                          </a>
-                        ) : null}
-                        {entry.installDisabledReason ? <p className="row-meta">{entry.installDisabledReason}</p> : null}
-                        {needsUpdate ? (
-                          <p className="row-meta">Installed {vLabel(installed!.version)}. Update drops to Off.</p>
-                        ) : null}
-                        <span className="row-meta">{vLabel(entry.version)} · {entry.id}</span>
+                        <div className="workshop-detail-objective">
+                          <span className="workshop-detail-k">What it watches</span>
+                          <p>{summaryFull || "No description was published with this pack."}</p>
+                        </div>
+                        <ul className="workshop-detail-menu">
+                          <li>
+                            <span>Runs on</span>
+                            <span title={catalogFactsTitle(entry)}>{deskFitLine(entry)}</span>
+                          </li>
+                          <li>
+                            <span>Contract</span>
+                            <span>{entry.contract}</span>
+                          </li>
+                          <li>
+                            <span>After install</span>
+                            <span>Stays off until a chat turns it on and you confirm the host and addresses.</span>
+                          </li>
+                          <li>
+                            <span>On the desk</span>
+                            <span>Current reading only. Nothing is started, stopped, or changed.</span>
+                          </li>
+                          {entry.homepage ? (
+                            <li>
+                              <span>Home</span>
+                              <a href={entry.homepage} target="_blank" rel="noreferrer">
+                                {entry.homepage.replace(/^https:\/\//, "")}
+                              </a>
+                            </li>
+                          ) : null}
+                          {entry.installDisabledReason ? (
+                            <li>
+                              <span>Install</span>
+                              <span>{entry.installDisabledReason}</span>
+                            </li>
+                          ) : null}
+                          {needsUpdate ? (
+                            <li>
+                              <span>Update</span>
+                              <span>Installed {vLabel(installed!.version)}. Update drops to Off.</span>
+                            </li>
+                          ) : null}
+                        </ul>
+                        <span className="row-meta workshop-detail-id">{vLabel(entry.version)} · {entry.id}</span>
                       </div>
                     ) : null}
                   </li>

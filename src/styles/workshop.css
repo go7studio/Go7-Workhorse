@@ -1117,45 +1117,56 @@
   background: var(--bg-active);
 }
 .workshop-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
-  padding-top: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(16rem, 0.85fr);
+  gap: 28px 40px;
+  align-items: start;
+  margin-top: 14px;
+  padding: 16px 2px 4px;
   border-top: 1px solid var(--line);
+  text-align: left;
 }
 .workshop-detail-k {
   color: var(--text-tertiary);
   font-size: var(--text-11);
   font-weight: 590;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
-.workshop-detail p {
-  margin: 0;
-  color: var(--text-secondary);
-  white-space: normal;
-  line-height: 1.45;
-}
-.workshop-detail-lead {
+.workshop-detail-objective p {
+  margin: 8px 0 0;
+  max-width: 34rem;
   color: var(--text);
+  font-size: var(--text-13);
+  line-height: 1.45;
+  text-align: left;
 }
-.workshop-detail-rows {
-  display: grid;
-  grid-template-columns: 5.25rem 1fr;
-  gap: 4px 12px;
-  margin: 2px 0 0;
-}
-.workshop-detail-rows div { display: contents; }
-.workshop-detail-rows dt {
+.workshop-detail-menu {
+  list-style: none;
   margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.workshop-detail-menu li {
+  display: grid;
+  grid-template-columns: 6.25rem minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.workshop-detail-menu li > span:first-child {
   color: var(--text-tertiary);
   font-size: var(--text-11);
 }
-.workshop-detail-rows dd {
-  margin: 0;
+.workshop-detail-menu li > :last-child {
   color: var(--text);
   font-size: var(--text-12);
+  line-height: 1.4;
+  text-align: left;
+}
+.workshop-detail-id {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 .workshop-invite-actions {
   display: flex;

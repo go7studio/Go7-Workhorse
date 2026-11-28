@@ -102,6 +102,8 @@ export type PeerAsk = {
   seed?: WorkerSeed;
   handoff?: WorkerHandoff;
   chats?: "keep" | "remove";
+  /** delete-chat: many titles or ids removed in the same desk write. */
+  ids?: string[];
   onlyThis?: boolean;
   scope?: string;
   wait?: boolean;

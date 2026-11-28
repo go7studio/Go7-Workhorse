@@ -54,9 +54,7 @@ import {
   shouldEnqueueInsteadOfLiveSend,
   forkChat,
   lastUserMessage,
-  applyDeleteDeskChat,
-  applyDeleteLooseDeskChats,
-  isLooseDeleteScope,
+  applyDeleteWave,
   applyRenameDeskChat,
   listedChats,
   retainChatPreview as retainPreviewChat,
@@ -75,6 +73,7 @@ import {
 import { userIdsFromMessage } from "./rewind-checkpoint";
 import { settledWorkers, workerJustSettled } from "./worker-settled";
 import { foldersToCount, leftInFolderNote, workerLabel } from "./worker-folders";
+import { createDeleteLane } from "./delete-lane";
 import { deskPersistBodyEqual, hotSavePayload, persistDelayMs } from "./desk-persist";
 import { restoredPanel } from "./restored-panel";
 import { mergeTranscriptRows, normalizeRetentionDays, transcriptFetchPlan, transcriptStillOnDisk, transcriptTailStaysInline } from "./transcript-sidecar";
@@ -4869,6 +4868,68 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!window.workhorse?.onPeerAsk) return;
+    const deleteLane = createDeleteLane(
+      async (
+        jobs: ReadonlyArray<{
+          payload: {
+            chat?: string;
+            name?: string;
+            ids?: string[];
+            scope?: string;
+            chats?: string;
+            fromSessionId?: string;
+            onlyThis?: boolean;
+          };
+          replyAsk: (result: { text?: string; error?: string }) => Promise<void>;
+        }>,
+      ) => {
+        const latest = stateRef.current;
+        const wave = applyDeleteWave(
+          latest.sessions,
+          jobs.map((job) => ({
+            chat: (job.payload.chat || job.payload.name || "").trim(),
+            ids: job.payload.ids,
+            scope: job.payload.scope,
+            chats: job.payload.chats,
+            fromSessionId: job.payload.fromSessionId,
+            onlyThis: job.payload.onlyThis === true,
+          })),
+        );
+        if (wave.sessions !== latest.sessions) {
+          const sessions = wave.sessions;
+          stopDeletedWorkerSessions(latest.sessions, sessions);
+          const leases = releaseDeletedSessionLeases(latest.leases ?? [], latest.sessions, sessions);
+          pathLeasesRef.current = leases;
+          const gone = new Set(
+            latest.sessions.filter((item) => !sessions.some((row) => row.id === item.id)).map((item) => item.id),
+          );
+          setState((current) => ({
+            ...current,
+            sessions,
+            leases,
+            pending: current.pending.filter((item) => !gone.has(item.sessionId)),
+            activeSessionId: current.activeSessionId && gone.has(current.activeSessionId) ? null : current.activeSessionId,
+          }));
+          void window.workhorse
+            ?.saveState({
+              ...latest,
+              sessions: listedChats(sessions),
+              leases,
+              activeSessionId:
+                latest.activeSessionId && gone.has(latest.activeSessionId) ? null : latest.activeSessionId,
+            })
+            .catch(() => undefined);
+        }
+        for (let index = 0; index < jobs.length; index += 1) {
+          const reply = wave.replies[index];
+          if (!reply) continue;
+          if (reply.ok) await jobs[index].replyAsk({ text: reply.text });
+          else await jobs[index].replyAsk({ error: reply.error });
+        }
+        return jobs.map(() => undefined);
+      },
+      75,
+    );
     return window.workhorse.onPeerAsk((payload) => {
       void (async () => {
         const replyAsk = async (result: { text?: string; error?: string }) => {
@@ -5452,103 +5513,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               return;
             }
             if (action === "delete-chat") {
-              if (
-                isLooseDeleteScope({
-                  scope: payload.scope,
-                  chat: payload.chat || payload.name,
-                  chats: payload.chats,
-                })
-              ) {
-                const applied = applyDeleteLooseDeskChats(latest.sessions, {
-                  fromSessionId: payload.fromSessionId,
-                });
-                if (!applied.ok) {
-                  await replyAsk({ error: applied.error });
-                  return;
-                }
-                const sessions = applied.sessions;
-                stopDeletedWorkerSessions(latest.sessions, sessions);
-                const leases = releaseDeletedSessionLeases(latest.leases ?? [], latest.sessions, sessions);
-                pathLeasesRef.current = leases;
-                const gone = new Set(
-                  latest.sessions.filter((item) => !sessions.some((row) => row.id === item.id)).map((item) => item.id),
-                );
-                setState((current) => ({
-                  ...current,
-                  sessions,
-                  leases,
-                  pending: current.pending.filter((item) => !gone.has(item.sessionId)),
-                }));
-                void window.workhorse
-                  ?.saveState({
-                    ...latest,
-                    sessions: listedChats(sessions),
-                    leases,
-                    activeSessionId: latest.activeSessionId,
-                  })
-                  .catch(() => undefined);
-                await replyAsk({
-                  text: JSON.stringify(
-                    {
-                      ok: true,
-                      scope: "loose",
-                      deleted: applied.deleted.map((item) => item.title),
-                      kept: applied.kept?.title ?? null,
-                      howToUse:
-                        applied.deleted.length > 0
-                          ? `Deleted ${applied.deleted.length} loose chat(s). This chat was kept. Chats in a project were not touched.`
-                          : "No other loose chats to delete. This chat was kept.",
-                    },
-                    null,
-                    2,
-                  ),
-                });
-                return;
-              }
-              const applied = applyDeleteDeskChat(latest.sessions, {
-                chat: (payload.chat || payload.name || "").trim(),
-                fromSessionId: payload.fromSessionId,
-                onlyThis: payload.onlyThis === true,
-              });
-              if (!applied.ok) {
-                await replyAsk({ error: applied.error });
-                return;
-              }
-              const sessions = applied.sessions;
-              const session = applied.deleted;
-              stopDeletedWorkerSessions(latest.sessions, sessions);
-              const leases = releaseDeletedSessionLeases(latest.leases ?? [], latest.sessions, sessions);
-              pathLeasesRef.current = leases;
-              const gone = new Set(
-                latest.sessions.filter((item) => !sessions.some((row) => row.id === item.id)).map((item) => item.id),
-              );
-              setState((current) => ({
-                ...current,
-                sessions,
-                leases,
-                pending: current.pending.filter((item) => !gone.has(item.sessionId)),
-                activeSessionId: current.activeSessionId && gone.has(current.activeSessionId) ? null : current.activeSessionId,
-              }));
-              void window.workhorse
-                ?.saveState({
-                  ...latest,
-                  sessions: listedChats(sessions),
-                  leases,
-                  activeSessionId:
-                    latest.activeSessionId && gone.has(latest.activeSessionId) ? null : latest.activeSessionId,
-                })
-                .catch(() => undefined);
-              await replyAsk({
-                text: JSON.stringify(
-                  {
-                    ok: true,
-                    deleted: session.title,
-                    howToUse: `Chat “${session.title}” was deleted.`,
-                  },
-                  null,
-                  2,
-                ),
-              });
+              await deleteLane({ payload, replyAsk });
               return;
             }
             if (action === "delete-project") {

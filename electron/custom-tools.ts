@@ -426,11 +426,16 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
   {
     name: "workhorse_delete_chat",
     description:
-      "Delete another live chat by exact title or id, or delete every loose chat (not in a project) with scope=loose. Never omit chat to delete yourself. A bulk list that includes this title or “this one” must not delete this chat. scope=loose never deletes this chat. onlyThis=true only when the user asked to delete this chat alone.",
+      "Delete another live chat by exact title or id, or delete every loose chat (not in a project) with scope=loose. To delete many chats, pass ids once so the desk removes them in one save. Do not fire one delete per chat; a burst stalls the desk. Never omit chat to delete yourself. A bulk list must not delete this chat even if it says “this one”. scope=loose never deletes this chat. onlyThis=true only when the user asked to delete this chat alone.",
     input_schema: {
       type: "object",
       properties: {
         chat: { type: "string", description: "Exact chat title or id of another chat." },
+        ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "Many chat ids or exact titles. One call deletes them together.",
+        },
         scope: {
           type: "string",
           description: "loose — delete every chat that is not in a project, except this chat. Do not ask which ones.",

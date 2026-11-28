@@ -30,7 +30,7 @@ Move / delete:
 
 - `workhorse_move_chat` with `project` (omit `chat` to move this chat)
 - `workhorse_rename_chat` / `workhorse_rename_project` with the new `name`. If they say rename to X, rename this chat and this project. Do not delete and recreate.
-- `workhorse_delete_chat` with the exact title or id of **another** chat. Never omit chat to delete yourself. `onlyThis=true` only if they asked to delete this chat alone. If they ask to delete all chats not in a project, call it with `scope=loose` now — do not ask which ones.
+- `workhorse_delete_chat` with the exact title or id of **another** chat. To delete many, pass `ids` once. Do not fire one delete per chat. Never omit chat to delete yourself. `onlyThis=true` only if they asked to delete this chat alone. If they ask to delete all chats not in a project, call it with `scope=loose` now — do not ask which ones.
 - `workhorse_delete_project` with `project` (`chats=keep` default, or `remove`)
 
 When they say “create a project” or “allocate” in this app, search then create. Do not invent success. Do not ask them to click New project. After you ask them to pick, stop and wait.

@@ -974,11 +974,16 @@ const TOOLS = [
   {
     name: "workhorse_delete_chat",
     description:
-      "Delete another live chat by exact title or id, or delete every loose chat (not in a project) with scope=loose. Never omit chat to delete yourself. A bulk “kill these” list must not delete this chat even if it says “this one”. scope=loose never deletes this chat and never touches project chats. onlyThis=true only when the user asked to delete this chat alone. Ambiguous titles (two chats named test) fail — pass the id.",
+      "Delete another live chat by exact title or id, or delete every loose chat (not in a project) with scope=loose. To delete many chats, pass ids once so the desk removes them in one save. Do not fire one delete per chat; a burst stalls the desk. Never omit chat to delete yourself. A bulk list must not delete this chat even if it says “this one”. scope=loose never deletes this chat and never touches project chats. onlyThis=true only when the user asked to delete this chat alone. Ambiguous titles fail — pass the id.",
     inputSchema: {
       type: "object",
       properties: {
         chat: { type: "string", description: "Exact chat title or id of another chat." },
+        ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "Many chat ids or exact titles. One call deletes them together.",
+        },
         scope: {
           type: "string",
           description: "loose — delete every chat that is not in a project, except this chat. Do not ask which ones.",
@@ -1846,6 +1851,14 @@ export function resolveExternalSpawnFrom(from?: string): string {
     inboundSessionId: caller ? "" : inboundSessionIdFromState(readState()),
   });
   return "parentId" in hit ? hit.parentId : "";
+}
+
+function deleteChatIds(raw: unknown, chat: string): string[] {
+  const ids = Array.isArray(raw)
+    ? raw.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean)
+    : [];
+  if (chat && !ids.some((item) => item.toLowerCase() === chat.toLowerCase())) ids.push(chat);
+  return [...new Set(ids)];
 }
 
 function botsAsk(
@@ -4049,26 +4062,30 @@ async function callDeskTool(name: string, args: Record<string, unknown>, from?: 
   }
   if (name === "workhorse_delete_chat") {
     const chat = typeof args.chat === "string" ? args.chat.trim() : typeof args.name === "string" ? args.name.trim() : "";
+    const ids = deleteChatIds(args.ids, chat);
     const onlyThis = args.onlyThis === true;
     const scope = typeof args.scope === "string" ? args.scope.trim() : "";
     const loose = scope.toLowerCase() === "loose" || chat.toLowerCase() === "loose" || chat.toLowerCase() === "not in a project";
-    if (!chat && !onlyThis && !loose) {
+    if (ids.length === 0 && !onlyThis && !loose) {
       throw new Error("chat title or id is required. This chat cannot be deleted unless onlyThis=true.");
     }
+    // One bridge call, however many ids. The desk also folds a burst of
+    // single deletes into one save. The wait covers that save on a large desk.
     return postBridge(
       "/bots",
       botsAsk(
         {
           action: "delete-chat",
-          message: loose ? "loose" : chat || "this chat",
-          name: chat || undefined,
-          chat: loose ? "loose" : chat || undefined,
+          message: loose ? "loose" : ids.join("\n") || chat || "this chat",
+          name: ids.length === 1 ? ids[0] : chat || undefined,
+          chat: loose ? "loose" : ids.length === 1 ? ids[0] : undefined,
+          ids: ids.length > 1 ? ids : undefined,
           scope: loose ? "loose" : undefined,
           onlyThis,
         },
         from,
       ),
-      { timeoutMs: 12_000, inbox: false },
+      { timeoutMs: 60_000, inbox: false },
     );
   }
   if (name === "workhorse_delete_project") {

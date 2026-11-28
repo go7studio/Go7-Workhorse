@@ -176,7 +176,7 @@ import {
 import { applyPermissionAnswer, autoAllowPermission, classifyPermissionTool, classifyElevation, deskClampNote, describeElevation, elevationForBlock, enqueuePermission, grantedPolicyAnswer, inboundAccess, isQuietDeskTool, lineageGrant, looksLikeDelegationTool, looksLikeSearchOnly, looksLikeShellTool, looksLikeWriteTool, parseElevationInput, pathOwnerMode, permissionGrantKey, permissionPolicyAnswer, permissionResumeStatus, promptOwner, vendorLaunchMode, workerAccess, workerGrant, workerTightening } from "../src/lib/permissions";
 import { detectClaudeAccessDefaults, detectCursorAccessDefaults, detectGrokAccessDefaults } from "../electron/vendor-access";
 import { normalizePermissionGrants } from "../src/lib/permission-grants";
-import { appendUserMessage, applyComposerDrafts, applyDeleteDeskChat, applyDeleteLooseDeskChats, applyRenameDeskChat, archiveChat, autoRenameChat, canPlaceInProject, deleteChat, deleteChatGuard, deleteWorkerChats, dropDrafts, dropQueuedPrompt, enqueuePrompt, findListedChat, forkChat, omitQueuedUserMessages, forkTitle, formatLastTalked, hasComposerDraft, hiddenProjectChatCount, isDraftChat, isLooseDeleteScope, lastProjectChat, lastTalkedAt, lastUserMessage, listedChats, defaultInboundParentId, messagesThrough, moveChat, openDraft, activeProjectChat, pinnedCollapsedChat, PROJECT_CHAT_LIMIT, renameChat, resolveListedChat, rewindToUserMessage, shiftQueuedPrompt, visibleProjectChats, workersFoldOpen } from "../src/lib/chats";
+import { appendUserMessage, applyComposerDrafts, applyDeleteDeskChat, applyDeleteLooseDeskChats, applyDeleteWave, applyRenameDeskChat, archiveChat, autoRenameChat, canPlaceInProject, deleteChat, deleteChatGuard, deleteWorkerChats, dropDrafts, dropQueuedPrompt, enqueuePrompt, findListedChat, forkChat, omitQueuedUserMessages, forkTitle, formatLastTalked, hasComposerDraft, hiddenProjectChatCount, isDraftChat, isLooseDeleteScope, lastProjectChat, lastTalkedAt, lastUserMessage, listedChats, defaultInboundParentId, messagesThrough, moveChat, openDraft, activeProjectChat, pinnedCollapsedChat, PROJECT_CHAT_LIMIT, renameChat, resolveListedChat, rewindToUserMessage, shiftQueuedPrompt, visibleProjectChats, workersFoldOpen } from "../src/lib/chats";
 import { applyArchiveProject, applyCreateWorkhorseProject, applyDeleteProject, applyProjectChatFate, applyRenameDeskProject, applyReorderProjects, emptyProject, findProjectByQuery, projectForSpawn, renameTookOnDesk, visibleProjectNames } from "../src/lib/project";
 import { agentSystemsFromInboundSelect, applyUpdateStockBot, DEFAULT_SETTINGS, deskInk, deskLabel, firstAttachedChoice, hasAttachedLlm, inboundParentSelectValue, keepVendorAccessDefaults, normalizeDeskAccess, normalizeSettings, vendorAttachedForSession, vendorEnabled, vendorLabel, vendorTint } from "../src/lib/settings";
 import { customBotEnabled } from "../src/lib/custom-bots";
@@ -4036,7 +4036,7 @@ test("delete-chat refuses the calling chat and fails closed on ambiguous titles"
   assert.equal(byId.ok, true);
   if (byId.ok) assert.equal(byId.deleted.id, "sess_codex_test");
   assert.equal(findListedChat(listed, "see the chats"), undefined);
-  assert.match(readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8"), /applyDeleteDeskChat/);
+  assert.match(readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8"), /applyDeleteWave/);
   assert.match(readFileSync(path.join(ROOT, "electron", "workhorse-mcp.ts"), "utf8"), /onlyThis/);
 
   const looseCaller: Session = { ...caller, id: "sess_loose_main", title: "Can you remove allt he chats...", projectId: null };
@@ -4076,9 +4076,39 @@ test("delete-chat refuses the calling chat and fails closed on ambiguous titles"
   assert.match(looseAsk, /Do not offer A\/B\/C/);
   assert.match(WORKHORSE_SESSION_RULES, /scope=loose/);
   assert.match(CUSTOM_HTTP_SESSION_RULES, /scope=loose/);
-  assert.match(readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8"), /applyDeleteLooseDeskChats/);
+  assert.match(readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8"), /createDeleteLane/);
   assert.match(readFileSync(path.join(ROOT, "electron", "workhorse-mcp.ts"), "utf8"), /scope=loose|scope: loose/);
   assert.match(readFileSync(path.join(ROOT, "electron", "custom-host.ts"), "utf8"), /withLooseDeleteHint/);
+
+  const child: Session = { ...caller, id: "sess_child", title: "Wren · Confirm", parentId: other.id, hidden: true };
+  const third: Session = { ...other, id: "sess_third", title: "Keep me" };
+  const waveListed = [caller, other, child, third];
+  const wave = applyDeleteWave(waveListed, [
+    { ids: [other.id, caller.id, "missing"], fromSessionId: caller.id },
+    { chat: third.id, fromSessionId: caller.id },
+  ]);
+  assert.equal(wave.sessions.some((item) => item.id === caller.id), true);
+  assert.equal(wave.sessions.some((item) => item.id === other.id), false);
+  assert.equal(wave.sessions.some((item) => item.id === child.id), false);
+  assert.equal(wave.sessions.some((item) => item.id === third.id), false);
+  assert.equal(wave.replies.length, 2);
+  assert.equal(wave.replies[0]?.ok, true);
+  if (wave.replies[0]?.ok) {
+    const body = JSON.parse(wave.replies[0].text) as { count: number; refused: string[]; missed: string[] };
+    assert.equal(body.count, 1);
+    assert.equal(body.refused.length, 1);
+    assert.equal(body.missed.length, 1);
+  }
+  assert.equal(wave.replies[1]?.ok, true);
+  if (wave.replies[1]?.ok) {
+    const body = JSON.parse(wave.replies[1].text) as { deleted: string };
+    assert.equal(body.deleted, third.title);
+  }
+  const alone = applyDeleteWave(waveListed, [{ chat: caller.title, fromSessionId: caller.id }]);
+  assert.equal(alone.replies[0]?.ok, false);
+  const selfOnly = applyDeleteWave(waveListed, [{ chat: caller.id, fromSessionId: caller.id, onlyThis: true }]);
+  assert.equal(selfOnly.replies[0]?.ok, true);
+  assert.equal(selfOnly.sessions.some((item) => item.id === caller.id), false);
 });
 
 test("rename chat and project in place without delete", () => {

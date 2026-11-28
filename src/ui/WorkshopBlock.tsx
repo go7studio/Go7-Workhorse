@@ -164,13 +164,13 @@ function catalogFactsTitle(entry: Pick<CatalogEntryView, "contract" | "yanked">)
   return `Written for Workshop contract ${entry.contract}. This desk is Workhorse v${APP_VERSION} and needs a newer app to run it.`;
 }
 
-function packObjective(entry: Pick<CatalogEntryView, "contract" | "yanked" | "version" | "rail">): string {
+function packBrief(entry: Pick<CatalogEntryView, "contract" | "yanked" | "version" | "rail">): string {
   const fit = entry.yanked
-    ? "It is yanked, so Install stays off."
+    ? "This copy is yanked, so Install stays off."
     : entry.contract === WORKSHOP_CONTRACT
-      ? `Written for contract ${entry.contract}. Workhorse v${APP_VERSION} runs it in full.`
-      : `Written for contract ${entry.contract}. This desk is Workhorse v${APP_VERSION} and needs a newer app.`;
-  return `Pack ${vLabel(entry.version)}, group ${entry.rail}. ${fit} The cards only read. They do not start, stop, or change the job.`;
+      ? `It was written for contract ${entry.contract}. This desk is Workhorse v${APP_VERSION}, which speaks that contract, so the pack runs in full here.`
+      : `It was written for contract ${entry.contract}. This desk is Workhorse v${APP_VERSION} and needs a newer app before the pack can run.`;
+  return `${fit} Install copies it onto this desk and leaves it off. Turn it on from a chat, pick the Local Compute host it reads through, and confirm the addresses, how often it checks, and how big a reply is allowed. The cards then show the current reading only. They keep no history, and they do not start, stop, or change the job.`;
 }
 
 /** Catalog rows have id + summary, not pack.json name — title-case the id for Available. */
@@ -1068,11 +1068,34 @@ export function WorkshopBlock({
                         <span className="workshop-fact-v">{entry.rail}</span>
                       </span>
                     </div>
+                    {summaryFull ? (
+                      <span className="row-meta workshop-row-one-liner" title={summaryFull}>
+                        {summaryFull}
+                      </span>
+                    ) : null}
                     {expanded ? (
                       <div className="workshop-detail">
-                        <span className="workshop-detail-k">Objective</span>
-                        {summaryFull ? <p>{summaryFull}</p> : null}
-                        <p>{packObjective(entry)}</p>
+                        <span className="workshop-detail-k">About this pack</span>
+                        {summaryFull ? <p className="workshop-detail-lead">{summaryFull}</p> : null}
+                        <dl className="workshop-detail-rows">
+                          <div>
+                            <dt>Pack</dt>
+                            <dd>{vLabel(entry.version)}</dd>
+                          </div>
+                          <div>
+                            <dt>Group</dt>
+                            <dd>{entry.rail}</dd>
+                          </div>
+                          <div>
+                            <dt>Workhorse</dt>
+                            <dd title={catalogFactsTitle(entry)}>{workhorseFit(entry)}</dd>
+                          </div>
+                          <div>
+                            <dt>Contract</dt>
+                            <dd>{entry.contract}</dd>
+                          </div>
+                        </dl>
+                        <p>{packBrief(entry)}</p>
                         {entry.homepage ? (
                           <a className="row-meta" href={entry.homepage} target="_blank" rel="noreferrer">
                             {entry.homepage.replace(/^https:\/\//, "")}

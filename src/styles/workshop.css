@@ -1137,6 +1137,26 @@
   white-space: normal;
   line-height: 1.45;
 }
+.workshop-detail-lead {
+  color: var(--text);
+}
+.workshop-detail-rows {
+  display: grid;
+  grid-template-columns: 5.25rem 1fr;
+  gap: 4px 12px;
+  margin: 2px 0 0;
+}
+.workshop-detail-rows div { display: contents; }
+.workshop-detail-rows dt {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+}
+.workshop-detail-rows dd {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-12);
+}
 .workshop-invite-actions {
   display: flex;
   align-items: center;
@@ -1156,6 +1176,9 @@
 }
 .workshop-settings .pack-card-grid > .pack-row.pack-card {
   min-height: 0;
+}
+.workshop-settings .pack-card-grid > .pack-row.pack-card.is-expanded {
+  grid-column: 1 / -1;
 }
 .workshop-pack-status {
   font-size: var(--text-11);

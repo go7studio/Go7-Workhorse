@@ -821,7 +821,7 @@ export function WorkshopBlock({
                       </button>
                     ) : null}
                     {!enableHere ? (
-                      <button className="tiny" type="button" disabled={busy} onClick={() => void remove(pack.id)}>
+                      <button className="tiny primary" type="button" disabled={busy} onClick={() => void remove(pack.id)}>
                         Uninstall
                       </button>
                     ) : null}

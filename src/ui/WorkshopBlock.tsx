@@ -170,6 +170,31 @@ function deskFitLine(entry: Pick<CatalogEntryView, "contract" | "yanked">): stri
   return "Needs a newer Workhorse";
 }
 
+/** First-party catalog packs are published by Go7. */
+const CATALOG_AUTHOR = "Go7";
+
+function packBenefits(id: string): string[] {
+  if (id === "box-monitor") {
+    return [
+      "GPU load, watts, and whether one writer is running",
+      "The live step, the recent rate, and how long until the floor",
+      "Loaded models, plus a label when the job looks wrong",
+    ];
+  }
+  if (id === "job-log") {
+    return [
+      "The latest lines of the job Box monitor is watching",
+      "That log beside the meters, on the same desk",
+      "A reading only. The card cannot start or stop the job",
+    ];
+  }
+  return [
+    "The current reading, without leaving the desk",
+    "It stays off until you choose the host it may read",
+    "A reading only. The card cannot start or stop anything",
+  ];
+}
+
 /** Catalog rows have id + summary, not pack.json name — title-case the id for Available. */
 function catalogDisplayName(id: string): string {
   return id
@@ -1075,8 +1100,18 @@ export function WorkshopBlock({
                         <div className="workshop-detail-objective">
                           <span className="workshop-detail-k">What it watches</span>
                           <p>{summaryFull || "No description was published with this pack."}</p>
+                          <span className="workshop-detail-k">What you get</span>
+                          <ul className="workshop-detail-benefits">
+                            {packBenefits(entry.id).map((line) => (
+                              <li key={line}>{line}</li>
+                            ))}
+                          </ul>
                         </div>
                         <ul className="workshop-detail-menu">
+                          <li>
+                            <span>Author</span>
+                            <span>{CATALOG_AUTHOR}</span>
+                          </li>
                           <li>
                             <span>Runs on</span>
                             <span title={catalogFactsTitle(entry)}>{deskFitLine(entry)}</span>

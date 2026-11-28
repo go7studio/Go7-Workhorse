@@ -1139,6 +1139,30 @@
   line-height: 1.45;
   text-align: left;
 }
+.workshop-detail-objective .workshop-detail-k + .workshop-detail-k,
+.workshop-detail-benefits + .workshop-detail-k,
+.workshop-detail-objective p + .workshop-detail-k {
+  display: block;
+  margin-top: 18px;
+}
+.workshop-detail-benefits {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-width: 34rem;
+}
+.workshop-detail-benefits li {
+  margin: 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  color: var(--text);
+  font-size: var(--text-13);
+  line-height: 1.4;
+  text-align: left;
+}
+.workshop-detail-benefits li:last-child {
+  border-bottom: 1px solid var(--line);
+}
 .workshop-detail-menu {
   list-style: none;
   margin: 0;

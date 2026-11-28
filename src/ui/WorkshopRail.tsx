@@ -276,8 +276,8 @@ export function WorkshopRail() {
             </div>
           ))}
         </div>
-        <div className="workshop-rail-head" {...windowDragProps()}>
-          <span className="section-label">{active === "workshop" ? "Workshop" : tabs.find((tab) => tab.id === active)?.title}</span>
+        {active === "workshop" ? <div className="workshop-rail-head" {...windowDragProps()}>
+          <span className="section-label">Workshop</span>
           <div className="workshop-rail-head-side">
             {active === "workshop" ? (
               <Chip tone={tone} title={status?.asOf ?? status?.reason}>
@@ -297,7 +297,7 @@ export function WorkshopRail() {
               </button>
             ) : null}
           </div>
-        </div>
+        </div> : null}
 
         <div className="workshop-rail-body">
           {active === "workshop" ? (
@@ -313,7 +313,7 @@ export function WorkshopRail() {
         </div>
 
         {/* Hide Detach while Manage is open so foot chrome does not fight the sheet. */}
-        {!manageOpen ? (
+        {!manageOpen && active === "workshop" ? (
           <div className="workshop-rail-foot">
             <button className="tiny" type="button" onClick={() => void window.workhorse?.workshopOpenBreakout?.()}>
               Detach

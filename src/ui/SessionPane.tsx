@@ -510,6 +510,7 @@ export function SessionPane() {
 
   const browser = useBrowserSnap();
   const previewSeen = useRef(false);
+  const terminalSeen = useRef(false);
   useEffect(() => {
     if (open) openBrowserPage({ id: "file", title: open.name });
     else closeBrowserPage("file");
@@ -524,11 +525,22 @@ export function SessionPane() {
     previewSeen.current = true;
     openBrowserPage({ id: "preview", title: viewer.asset ? previewFileName(viewer.asset.path) : "Preview" }, focus);
   }, [viewerOpen, viewer.asset]);
+  useEffect(() => {
+    if (!terminalOpen) {
+      closeBrowserPage("terminal");
+      terminalSeen.current = false;
+      return;
+    }
+    const focus = !terminalSeen.current;
+    terminalSeen.current = true;
+    openBrowserPage({ id: "terminal", title: "Terminal" }, focus);
+  }, [terminalOpen]);
   useEffect(
     () =>
       subscribeBrowserClose((id) => {
         if (id === "file") setOpen(null);
         if (id === "preview") viewer.close();
+        if (id === "terminal") setTerminalOpen(false);
       }),
     [viewer],
   );
@@ -537,6 +549,7 @@ export function SessionPane() {
   const crewNames = crewNamesFromTitles((session.lineup?.rows ?? []).map((row) => row.title));
   const fileInBrowser = browser.host && browser.pages.some((page) => page.id === "file");
   const previewInBrowser = browser.host && browser.pages.some((page) => page.id === "preview");
+  const terminalInBrowser = browser.host && browser.pages.some((page) => page.id === "terminal");
   const closeFilePane = () => {
     if (!open || fileOut) return;
     if (fileInBrowser || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches)) {
@@ -670,7 +683,26 @@ export function SessionPane() {
               >
                 Review
               </button>
-              <button className={`tiny${terminalOpen ? " active-kind" : ""}`} type="button" disabled={!cwd} onClick={() => setTerminalOpen((value) => !value)}>
+              <button
+                className={`tiny${terminalInBrowser ? (browser.activeId === "terminal" ? " active-kind" : "") : terminalOpen ? " active-kind" : ""}`}
+                type="button"
+                disabled={!cwd}
+                aria-pressed={terminalInBrowser ? browser.activeId === "terminal" : terminalOpen}
+                onClick={() => {
+                  if (!cwd) return;
+                  if (browser.host) {
+                    if (browser.activeId === "terminal") {
+                      closeBrowserPage("terminal");
+                      return;
+                    }
+                    if (terminalInBrowser) {
+                      selectBrowserPage("terminal");
+                      return;
+                    }
+                  }
+                  setTerminalOpen((value) => !value);
+                }}
+              >
                 Terminal
               </button>
             </>
@@ -849,7 +881,7 @@ export function SessionPane() {
         onToggleSetup={toggleSetup}
         stage={chatStage}
       />
-      {project && terminalOpen && cwd ? <TerminalPane sessionId={session.id} cwd={cwd} onClose={() => setTerminalOpen(false)} /> : null}
+      {project && terminalOpen && cwd && !terminalInBrowser ? <TerminalPane sessionId={session.id} cwd={cwd} onClose={() => setTerminalOpen(false)} /> : null}
       </div>
       {open && !fileInBrowser ? (
         <aside
@@ -903,6 +935,12 @@ export function SessionPane() {
           />
         </aside>
       ) : null}
+      {terminalInBrowser && browser.activeId === "terminal" && browser.slot && cwd
+        ? createPortal(
+            <TerminalPane sessionId={session.id} cwd={cwd} onClose={() => closeBrowserPage("terminal")} />,
+            browser.slot,
+          )
+        : null}
       {fileInBrowser && browser.activeId === "file" && browser.slot && open
         ? createPortal(
             <FileViewer file={liveOpen ?? open} roots={fileRoots} onClose={closeFilePane} />,

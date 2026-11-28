@@ -18,28 +18,36 @@
 
 .workshop-rail.is-collapsed { width: 76px; }
 .workshop-rail.is-expanded { width: 296px; }
-.workshop-rail.is-browser { width: 420px; }
+.workshop-rail.is-browser { width: 560px; }
 .pane-tabs {
   display: flex;
-  gap: 6px;
+  align-items: flex-end;
+  gap: 2px;
   overflow: auto;
-  padding: 8px 8px 0;
+  padding: 6px 8px 0;
   flex-shrink: 0;
+  background: color-mix(in srgb, var(--bg-sidebar) 72%, black);
+  border-bottom: 1px solid var(--line);
   -webkit-app-region: no-drag;
 }
 .pane-tab {
   display: flex;
   align-items: center;
-  max-width: 11rem;
-  flex: 0 0 auto;
-  border: 1px solid var(--line);
-  border-radius: 999px;
+  min-width: 0;
+  max-width: 13rem;
+  flex: 1 1 7rem;
+  height: 30px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
   background: transparent;
+  color: var(--text-secondary);
 }
 .pane-tab.is-active {
-  background: var(--bg-active);
+  background: var(--bg-sidebar);
   color: var(--text);
-  border-color: transparent;
+  border-color: var(--line);
+  margin-bottom: -1px;
 }
 .pane-tab button {
   border: 0;
@@ -48,13 +56,16 @@
   font-size: var(--text-12);
 }
 .pane-tab button[role="tab"] {
-  padding: 4px 4px 4px 10px;
+  flex: 1;
   min-width: 0;
+  padding: 0 4px 0 10px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: left;
 }
 .pane-tab button[aria-label^="Close"] {
+  flex: 0 0 auto;
   padding: 0 8px 0 2px;
   color: var(--text-tertiary);
   font-size: var(--text-14);
@@ -75,11 +86,23 @@
   overflow: hidden;
 }
 .workshop-rail .pane-browser-slot .file-review,
-.workshop-rail .pane-browser-slot .viewer-panel {
+.workshop-rail .pane-browser-slot .viewer-panel,
+.workshop-rail .pane-browser-slot .terminal-pane {
   flex: 1;
   width: 100%;
   min-width: 0;
   min-height: 0;
+}
+.workshop-rail .pane-browser-slot .file-review-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+.workshop-rail .pane-browser-slot .terminal-pane {
+  margin: 0;
+  max-height: none;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 /* Head: the word, the feed age, the way out.

@@ -4,6 +4,7 @@ import type { GrokCompactInput, GrokIpcEvent, GrokPromptInput } from "./grok-hos
 import type { CodexPromptInput } from "./codex-host";
 
 contextBridge.exposeInMainWorld("workhorse", {
+  development: ipcRenderer.sendSync("workhorse:development") === true,
   pickFolder: () =>
     ipcRenderer.invoke("folder:pick") as Promise<import("../src/lib/project").PickedFolder | null>,
   pickExportFolder: () =>
@@ -98,6 +99,12 @@ contextBridge.exposeInMainWorld("workhorse", {
   openLocalHtml: (filePath: string) => ipcRenderer.invoke("desk:open-local-html", filePath) as Promise<boolean>,
   fileDiff: (filePath: string, roots: string[] = [], created = false) =>
     ipcRenderer.invoke("project:file-diff", filePath, roots, created),
+  armRewindCheckpoint: (input: { sessionId: string; userMessageId: string }) =>
+    ipcRenderer.invoke("rewind:arm", input) as Promise<void>,
+  captureRewindFile: (sessionId: string, filePath: string) =>
+    ipcRenderer.invoke("rewind:capture", { sessionId, filePath }) as Promise<void>,
+  restoreRewindFiles: (input: { sessionId: string; userMessageIds: string[] }) =>
+    ipcRenderer.invoke("rewind:restore", input) as Promise<string[]>,
   recordFileWrite: (filePath: string, roots: string[] = []) =>
     ipcRenderer.invoke("project:record-write", filePath, roots) as Promise<string>,
   readSourceFile: (filePath: string, roots: string[] = []) =>

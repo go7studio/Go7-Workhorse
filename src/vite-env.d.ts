@@ -174,11 +174,15 @@ type WorkhorseBridge = {
   openExternal?: (href: string) => Promise<boolean>;
   /** Open a local .html/.htm page in the OS handler. Anything else returns false. */
   openLocalHtml?: (filePath: string) => Promise<boolean>;
+  development?: boolean;
   fileDiff: (
     filePath: string,
     roots?: string[],
     created?: boolean,
   ) => Promise<import("./lib/file-diff").FileDiff | null>;
+  armRewindCheckpoint?: (input: { sessionId: string; userMessageId: string }) => Promise<void>;
+  captureRewindFile?: (sessionId: string, filePath: string) => Promise<void>;
+  restoreRewindFiles?: (input: { sessionId: string; userMessageIds: string[] }) => Promise<string[]>;
   recordFileWrite?: (filePath: string, roots?: string[]) => Promise<string>;
   readSourceFile?: (
     filePath: string,

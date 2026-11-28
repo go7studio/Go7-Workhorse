@@ -72,6 +72,7 @@ import {
   shiftQueuedPrompt,
   sidebarKeepsChat,
 } from "./chats";
+import { userIdsFromMessage } from "./rewind-checkpoint";
 import { settledWorkers, workerJustSettled } from "./worker-settled";
 import { foldersToCount, leftInFolderNote, workerLabel } from "./worker-folders";
 import { deskPersistBodyEqual, hotSavePayload, persistDelayMs } from "./desk-persist";
@@ -634,6 +635,7 @@ export type Store = AppState & {
   dropQueued: (id: string) => void;
   steerQueued: (id: string) => void;
   resendFrom: (messageId: string, text: string) => void;
+  rewindTo: (messageId: string) => void;
   editMessageId: string | null;
   requestEditMessage: (messageId: string) => void;
   requestEditLastPrompt: (sessionId?: string) => void;
@@ -3781,7 +3783,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const thoughtQueued = grokThoughtQueue.current[session.id] ?? "";
         delete grokThoughtQueue.current[session.id];
         const live = latest.sessions.find((item) => item.id === session.id);
-        const base = live?.messages ?? working;
+        const base = options?.replaceUserId ? working : (live?.messages ?? working);
         return {
           ...latest,
           sessions: latest.sessions.map((item) =>
@@ -3832,6 +3834,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         };
       });
       void (async () => {
+        const checkpointUserId = options?.replaceUserId ?? userMessageId;
+        if (options?.replaceUserId && window.workhorse?.restoreRewindFiles) {
+          const paths = await window.workhorse.restoreRewindFiles({
+            sessionId: session.id,
+            userMessageIds: userIdsFromMessage(session.messages, options.replaceUserId),
+          });
+          if (paths.length > 0) window.dispatchEvent(new CustomEvent("workhorse-rewind-files", { detail: paths }));
+        }
+        if (checkpointUserId) await window.workhorse?.armRewindCheckpoint?.({ sessionId: session.id, userMessageId: checkpointUserId });
         let promptText = vendorText;
         const assignmentFolder = primaryFolder(project, folderExists)?.path ?? "";
         if (!hideUser && assignmentFolder && deskRoleOf(session) === "orchestrator" && orchestrationEnabled(session.crewModes)) {
@@ -4392,6 +4403,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     [send],
   );
+
+  const rewindTo = useCallback((messageId: string) => {
+    const session = stateRef.current.sessions.find((item) => item.id === stateRef.current.activeSessionId);
+    const current = session?.messages.find((item) => item.id === messageId && item.role === "user");
+    if (!session || !current) return;
+    const next = rewindToUserMessage(session.messages, messageId, current.text);
+    if (!next) return;
+    if (session.status === "running") cancelVendorSession(session);
+    setEditMessageId(null);
+    setState((latest) => ({
+      ...latest,
+      sessions: latest.sessions.map((item) =>
+        item.id === session.id ? { ...item, status: "idle", messages: next, queue: [] } : item,
+      ),
+    }));
+    void window.workhorse?.restoreRewindFiles?.({
+      sessionId: session.id,
+      userMessageIds: userIdsFromMessage(session.messages, messageId),
+    }).then((paths) => {
+      if (paths && paths.length > 0) window.dispatchEvent(new CustomEvent("workhorse-rewind-files", { detail: paths }));
+    });
+  }, []);
 
   const sendRef = useRef(send);
   sendRef.current = send;
@@ -8477,6 +8510,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ),
         }));
         const status = (event.status ?? "").toLowerCase().replaceAll("_", " ");
+        if (!toolIsFinished(event.status) && isWriteToolTitle(event.title)) {
+          const filePath = writePathFromToolEvent(event.title, event.detail, event.toolCallId);
+          if (filePath) void window.workhorse?.captureRewindFile?.(event.sessionId, filePath);
+        }
         if (toolIsFinished(event.status) && status !== "completed" && status !== "complete" && isWriteToolTitle(event.title)) {
           const pending = approvedPathWrites.current.get(event.sessionId) ?? [];
           const reportedPath = writePathFromToolEvent(event.title, event.detail, event.toolCallId);
@@ -10638,6 +10675,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       dropQueued,
       steerQueued,
       resendFrom,
+      rewindTo,
       editMessageId,
       requestEditMessage,
       requestEditLastPrompt,
@@ -10803,6 +10841,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       dropQueued,
       steerQueued,
       resendFrom,
+      rewindTo,
       editMessageId,
       requestEditMessage,
       requestEditLastPrompt,

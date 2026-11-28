@@ -34,6 +34,14 @@ function ActionGlyph({ id, done }: { id: string; done: boolean }) {
       </Icon>
     );
   }
+  if (id === "rewind") {
+    return (
+      <Icon>
+        <path d="M6.2 4.4A4.2 4.2 0 1 1 4.6 10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        <path d="M6.2 2.4v2.4H8.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      </Icon>
+    );
+  }
   if (id === "edit") {
     return (
       <Icon>

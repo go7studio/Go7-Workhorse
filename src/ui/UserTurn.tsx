@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { splitGoalCommand } from "../lib/commands";
 import { attachmentLabel, groupAttachments, imageSrc, isPicture } from "../lib/images";
 import { peerPromptParts } from "../lib/session-bridge";
@@ -53,6 +54,7 @@ type UserTurnStore = {
   clearEditMessage: () => void;
   resendFrom: (id: string, text: string) => void;
   forkFrom: (id: string) => void;
+  rewindTo: (id: string) => void;
 };
 
 const sameUserTurnStore = (left: UserTurnStore, right: UserTurnStore) =>
@@ -60,7 +62,8 @@ const sameUserTurnStore = (left: UserTurnStore, right: UserTurnStore) =>
   left.requestEditMessage === right.requestEditMessage &&
   left.clearEditMessage === right.clearEditMessage &&
   left.resendFrom === right.resendFrom &&
-  left.forkFrom === right.forkFrom;
+  left.forkFrom === right.forkFrom &&
+  left.rewindTo === right.rewindTo;
 
 export const UserTurn = memo(function UserTurn({
   message,
@@ -79,9 +82,11 @@ export const UserTurn = memo(function UserTurn({
     clearEditMessage: desk.clearEditMessage,
     resendFrom: desk.resendFrom,
     forkFrom: desk.forkFrom,
+    rewindTo: desk.rewindTo,
   }), sameUserTurnStore);
   const editing = store.editing;
   const [draft, setDraft] = useState(message.text);
+  const [rewindAsk, setRewindAsk] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -201,9 +206,36 @@ export const UserTurn = memo(function UserTurn({
                 ...(peer ? [] : [{ id: "edit", label: "Edit", run: () => store.requestEditMessage(message.id) }]),
                 { id: "copy", label: "Copy", run: () => copyText(peer?.text ?? message.text) },
                 { id: "fork", label: "Fork", run: () => store.forkFrom(message.id) },
+                { id: "rewind", label: "Rewind", run: () => { setRewindAsk(true); return false; } },
               ]
         }
       />
+      {rewindAsk
+        ? createPortal(
+            <div className="palette-overlay permission-overlay" role="dialog" aria-modal="true" aria-label="Rewind">
+              <div className="permission-card">
+                <strong>Rewind to this prompt?</strong>
+                <span>Later messages are removed, and files those turns changed go back.</span>
+                <div className="actions">
+                  <button className="tiny" type="button" onClick={() => setRewindAsk(false)}>
+                    Cancel
+                  </button>
+                  <button
+                    className="primary"
+                    type="button"
+                    onClick={() => {
+                      setRewindAsk(false);
+                      store.rewindTo(message.id);
+                    }}
+                  >
+                    Rewind
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </article>
   );
 });

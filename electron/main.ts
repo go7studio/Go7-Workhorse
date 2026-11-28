@@ -63,6 +63,7 @@ import { watchViewerFolder } from "./viewer-watch";
 import { createViewerHost, viewerSession, resolveViewerWatchFolder } from "./viewer-host";
 import { pathToMediaUrl } from "../src/lib/media-display";
 import { findSourceFile, listGitChanges, readEditStatsAsync, readFileDiff, readGitHead, readSourceText, recordFileInstance } from "./project-diff";
+import { armRewindCheckpoint, captureRewindFile, loadRewindCheckpoints, restoreRewindFiles } from "./rewind-files";
 import { TerminalHost, type TerminalEvent } from "./terminal-host";
 import { BackgroundBrowserHost, type BackgroundBrowserEvent, type BackgroundBrowserStartInput } from "./background-browser-host";
 import { attachChromeTools, createGrantedChromeLauncher } from "./chrome-host";
@@ -1020,8 +1021,13 @@ function fromDesk(event: Electron.IpcMainInvokeEvent): boolean {
   return Boolean(desk && event.sender === desk.webContents);
 }
 
+function isInstalledDevExe(): boolean {
+  return path.win32.basename(path.win32.dirname(process.execPath)) === "Go7 Workhorse Dev";
+}
+
 function createWindow() {
   const dark = nativeTheme.shouldUseDarkColors;
+  const development = isInstalledDevExe();
 
   const win = new BrowserWindow({
     width: 1280,
@@ -1030,7 +1036,7 @@ function createWindow() {
     minHeight: 640,
     backgroundColor: dark ? "#1d1d1f" : "#f5f5f7",
     icon: appIconPath(),
-    title: "Workhorse",
+    title: development ? "Workhorse DEV" : "Workhorse",
     show: false,
     frame: false,
     autoHideMenuBar: true,
@@ -1050,6 +1056,9 @@ function createWindow() {
 
   installDeskMediaPermissions(win.webContents.session, isDeskAppUrl);
   win.setMenu(null);
+  win.on("page-title-updated", (event) => {
+    event.preventDefault();
+  });
   win.once("ready-to-show", () => {
     win.show();
   });
@@ -1151,6 +1160,10 @@ app.whenReady().then(async () => {
   protocol.handle("workhorse-media", handleMediaProtocol);
   claimLinkedFolders();
   fileInstances = boundInstances(readStringMapFile(fileInstancesPath()));
+  loadRewindCheckpoints(app.getPath("userData"));
+  ipcMain.on("workhorse:development", (event) => {
+    event.returnValue = isInstalledDevExe();
+  });
   void archiveWorkhorseWorkerThreads()
     .then((result) => {
       if (result.archived > 0) console.info(`Archived ${result.archived} Workhorse Codex worker logs.`);
@@ -1926,6 +1939,25 @@ app.whenReady().then(async () => {
     if (!url) return false;
     await shell.openExternal(url);
     return true;
+  });
+
+  ipcMain.handle("rewind:arm", (_event, raw: { sessionId?: string; userMessageId?: string }) => {
+    armRewindCheckpoint(
+      typeof raw?.sessionId === "string" ? raw.sessionId : "",
+      typeof raw?.userMessageId === "string" ? raw.userMessageId : "",
+    );
+  });
+  ipcMain.handle("rewind:capture", (_event, raw: { sessionId?: string; filePath?: string }) => {
+    captureRewindFile(
+      typeof raw?.sessionId === "string" ? raw.sessionId : "",
+      typeof raw?.filePath === "string" ? raw.filePath : "",
+    );
+  });
+  ipcMain.handle("rewind:restore", (_event, raw: { sessionId?: string; userMessageIds?: unknown }) => {
+    const ids = Array.isArray(raw?.userMessageIds)
+      ? raw.userMessageIds.filter((item): item is string => typeof item === "string")
+      : [];
+    return restoreRewindFiles(typeof raw?.sessionId === "string" ? raw.sessionId : "", ids);
   });
 
   ipcMain.handle("project:file-diff", (_event, filePath: string, roots: string[] = [], created = false) => {

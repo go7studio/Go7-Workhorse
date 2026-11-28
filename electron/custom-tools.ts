@@ -17,6 +17,7 @@ import type { PermissionGrant, PermissionMode, SandboxProfile } from "../src/lib
 import type { CustomHttpTool } from "./custom-http";
 import { handleWorkhorseRpc } from "./workhorse-mcp";
 import { CHROME_DESK_TOOLS, classifyChromeTool } from "../src/lib/browser-access";
+import { captureRewindFile } from "./rewind-files";
 import { attachedChromeTools } from "./chrome-host";
 
 export type CustomToolUse = {
@@ -894,6 +895,7 @@ export async function executeCustomTool(
     if (name === "write_file") {
       const filePath = resolveWorkspacePath(typeof use.input.path === "string" ? use.input.path : "", cwd, folders, sandbox);
       const content = typeof use.input.content === "string" ? use.input.content : "";
+      captureRewindFile(policy.sessionId, filePath);
       fs.mkdirSync(path.dirname(filePath), { recursive: true });
       if (sandbox === "off") fs.writeFileSync(filePath, content, "utf8");
       else writeWithoutFollowing(filePath, content);

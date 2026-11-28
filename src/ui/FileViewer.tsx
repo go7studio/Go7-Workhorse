@@ -19,6 +19,7 @@ export function FileViewer({
   const [unreadable, setUnreadable] = useState(false);
   const [directory, setDirectory] = useState(false);
   const [paintedRows, setPaintedRows] = useState(400);
+  const [reload, setReload] = useState(0);
   const shownPath = useRef(file.path);
   const rootKey = roots.join("\n");
   const created = file.kind === "created";
@@ -30,6 +31,16 @@ export function FileViewer({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  useEffect(() => {
+    const onRewind = (event: Event) => {
+      const paths = (event as CustomEvent<string[]>).detail;
+      if (!Array.isArray(paths) || !paths.some((item) => sameEditPath(item, file.path))) return;
+      setReload((value) => value + 1);
+    };
+    window.addEventListener("workhorse-rewind-files", onRewind);
+    return () => window.removeEventListener("workhorse-rewind-files", onRewind);
+  }, [file.path]);
 
   useEffect(() => {
     const requestPath = file.path;
@@ -91,7 +102,7 @@ export function FileViewer({
         setDiff(buildFileDiff(requestPath, "", ""));
         setMissing(true);
       });
-  }, [file.path, file.name, file.folder, file.edits, file.at, created, rootKey]);
+  }, [file.path, file.name, file.folder, file.edits, file.at, created, rootKey, reload]);
 
   const rows = diff?.lines ?? [];
   useEffect(() => {

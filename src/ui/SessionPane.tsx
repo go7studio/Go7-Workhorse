@@ -370,6 +370,8 @@ export function SessionPane() {
     closeBrowserPage("terminal");
     closeBrowserPage("preview");
     closeBrowserPage("blender");
+    closeBrowserPage("start");
+    closeBrowserPage("workshop");
     setFileOut(false);
     setExtraEdits([]);
     setTerminalOpen(false);
@@ -681,8 +683,12 @@ export function SessionPane() {
   const workshopTabOn = browser.host && browser.workshop && browser.activeId === "workshop";
   const openBrowser = () => {
     if (!browser.host) return;
+    if (!browser.workshop && browser.pages.length === 0) {
+      openBrowserPage({ id: "start", title: "New tab" });
+      return;
+    }
     const showing = browser.activeId === "workshop" ? browser.workshop : browser.pages.some((page) => page.id === browser.activeId);
-    selectBrowserPage(showing ? browser.activeId : "workshop");
+    selectBrowserPage(showing ? browser.activeId : "start");
   };
   const toggleWorkshopPane = () => {
     if (browser.host) {
@@ -769,19 +775,10 @@ export function SessionPane() {
             className={`tiny${browser.host ? " active-kind" : ""}`}
             type="button"
             aria-pressed={browser.host}
-            title="Open the browser. Review, Terminal, 3D, and Blender are tabs inside it."
+            title="Open the browser"
             onClick={openBrowser}
           >
             Browser
-          </button>
-          <button
-            ref={workshopToggle}
-            className={`tiny${workshopTabOn || (!browser.host && workshopOpen && !workshopOut) ? " active-kind" : ""}`}
-            type="button"
-            aria-pressed={browser.host ? workshopTabOn : workshopOpen && !workshopOut}
-            onClick={toggleWorkshopPane}
-          >
-            Workshop
           </button>
           <ContextMeter />
         </div>

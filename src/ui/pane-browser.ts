@@ -15,7 +15,7 @@ type Snap = {
   expandTick: number;
 };
 
-let snap: Snap = { pages: [], activeId: "workshop", workshop: true, host: false, slot: null, expandTick: 0 };
+let snap: Snap = { pages: [], activeId: "start", workshop: false, host: false, slot: null, expandTick: 0 };
 const listeners = new Set<() => void>();
 const closeListeners = new Set<(id: string) => void>();
 const addListeners = new Set<(kind: BrowserAdd) => void>();

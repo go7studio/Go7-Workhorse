@@ -5,7 +5,7 @@ import { Chip, Module, PaintWidget, PackCards } from "./workshop-paint";
 import { MediaCreatePanel, packOffersCreate } from "./MediaCreatePanel";
 import { WorkshopBlock } from "./WorkshopBlock";
 import { windowDragProps } from "./window-drag";
-import { closeBrowserPage, requestBrowserAdd, selectBrowserPage, setBrowserHost, setBrowserSlot, useBrowserSnap } from "./pane-browser";
+import { closeBrowserPage, openBrowserPage, requestBrowserAdd, selectBrowserPage, setBrowserHost, setBrowserSlot, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 
 /** Rail view state is local to this window. It is never journaled with the desk. */
 const VIEW_KEY = "workhorse.workshop-rail";
@@ -122,6 +122,28 @@ function ManageSheet({
   );
 }
 
+const START_OPTIONS: { kind: BrowserAdd; label: string; detail: string }[] = [
+  { kind: "review", label: "Review", detail: "Changed scripts" },
+  { kind: "terminal", label: "Terminal", detail: "Shell for this chat" },
+  { kind: "preview", label: "3D", detail: "A model preview" },
+  { kind: "blender", label: "Blender", detail: "On for the next turn" },
+  { kind: "workshop", label: "Workshop", detail: "Live cards for packs that are on" },
+];
+
+function BrowserStart() {
+  return (
+    <div className="browser-start">
+      <p className="section-label">New tab</p>
+      {START_OPTIONS.map((option) => (
+        <button key={option.kind} className="browser-start-option" type="button" onClick={() => requestBrowserAdd(option.kind)}>
+          <strong>{option.label}</strong>
+          <span>{option.detail}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function BrowserSlot() {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -167,8 +189,6 @@ export function WorkshopRail() {
   const { packs } = useWorkshopLive();
   const [view, setView] = useState<RailView>(readView);
   const [manageOpen, setManageOpen] = useState(false);
-  const [addOpen, setAddOpen] = useState(false);
-  const addRef = useRef<HTMLDivElement>(null);
   const [availableFirst, setAvailableFirst] = useState(false);
   const manageOpenerRef = useRef<HTMLButtonElement | null>(null);
   const openManage = useCallback((opts?: { availableFirst?: boolean }) => {
@@ -194,21 +214,6 @@ export function WorkshopRail() {
     if (browser.expandTick === 0) return;
     update({ expanded: true });
   }, [browser.expandTick, update]);
-  useEffect(() => {
-    if (!addOpen) return;
-    const onPointer = (event: PointerEvent) => {
-      if (!addRef.current?.contains(event.target as Node)) setAddOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setAddOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [addOpen]);
   const sheet = (
     <ManageSheet open={manageOpen} onClose={closeManage} availableFirst={availableFirst} openerRef={manageOpenerRef} />
   );
@@ -282,7 +287,7 @@ export function WorkshopRail() {
         style={paneWidth ? { width: paneWidth } : undefined}
         aria-label="Workshop rail"
       >
-        <div className="pane-tabbar" ref={addRef}>
+        <div className="pane-tabbar">
           <div className="pane-tabs" role="tablist" aria-label="Open panes">
             {tabs.map((tab) => (
               <div key={tab.id} className={`pane-tab${tab.id === active ? " is-active" : ""}`}>
@@ -306,36 +311,11 @@ export function WorkshopRail() {
           <button
             className="pane-tab-add"
             type="button"
-            aria-expanded={addOpen}
             aria-label="New tab"
-            onClick={() => setAddOpen((value) => !value)}
+            onClick={() => openBrowserPage({ id: "start", title: "New tab" })}
           >
             +
           </button>
-          {addOpen ? (
-            <div className="browser-menu-pop" role="menu">
-              {([
-                ["review", "Review"],
-                ["terminal", "Terminal"],
-                ["preview", "3D"],
-                ["blender", "Blender"],
-                ["workshop", "Workshop"],
-              ] as const).map(([kind, label]) => (
-                <button
-                  key={kind}
-                  className="tiny"
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setAddOpen(false);
-                    requestBrowserAdd(kind);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          ) : null}
         </div>
         {active === "workshop" ? <div className="workshop-rail-head" {...windowDragProps()}>
           <span className="section-label">Workshop</span>
@@ -368,6 +348,8 @@ export function WorkshopRail() {
                 {packOffersCreate(pack.documents) ? <MediaCreatePanel pack={pack} /> : null}
               </Module>
             ))
+          ) : active === "start" ? (
+            <BrowserStart />
           ) : (
             <BrowserSlot />
           )}

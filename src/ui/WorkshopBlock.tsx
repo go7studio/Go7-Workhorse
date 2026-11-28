@@ -150,14 +150,10 @@ function vLabel(version: string): string {
 
 type CatalogStatusFilter = "all" | "ready" | "update" | "yanked";
 
-/** Pack version, the contract it was written for, and whether this desk runs it in full. */
-function catalogFacts(entry: Pick<CatalogEntryView, "version" | "contract" | "rail" | "yanked">): string {
-  const fit = entry.yanked
-    ? "Yanked"
-    : entry.contract === WORKSHOP_CONTRACT
-      ? `Full on v${APP_VERSION}`
-      : "Needs a newer Workhorse";
-  return `Pack ${vLabel(entry.version)} · ${entry.rail} · Contract ${entry.contract} · ${fit}`;
+function workhorseFit(entry: Pick<CatalogEntryView, "contract" | "yanked">): string {
+  if (entry.yanked) return "Yanked";
+  if (entry.contract === WORKSHOP_CONTRACT) return `v${APP_VERSION}`;
+  return "Newer";
 }
 
 function catalogFactsTitle(entry: Pick<CatalogEntryView, "contract" | "yanked">): string {
@@ -175,12 +171,6 @@ function catalogDisplayName(id: string): string {
     .filter(Boolean)
     .map((part, i) => (i === 0 ? part.charAt(0).toUpperCase() + part.slice(1) : part))
     .join(" ");
-}
-
-/** Letter mark when packs have no logo asset — identity only on collapsed rows. */
-function packMark(title: string): string {
-  const ch = title.trim().charAt(0);
-  return ch ? ch.toUpperCase() : "?";
 }
 
 /** Collapsed Installed / Available blurb — ~80–100 chars; CSS line-clamp 1 is backup. */
@@ -657,7 +647,7 @@ export function WorkshopBlock({
     if (catalogStatus === "yanked" && !entry.yanked) return false;
     return availableSearchMatch(
       catalogQuery,
-      [catalogDisplayName(entry.id), entry.id, entry.summary, entry.rail, entry.version, String(entry.contract), catalogFacts(entry)]
+      [catalogDisplayName(entry.id), entry.id, entry.summary, entry.rail, entry.version, String(entry.contract), `Workhorse v${APP_VERSION}`]
         .filter(Boolean)
         .join(" "),
     );
@@ -721,9 +711,6 @@ export function WorkshopBlock({
                   aria-expanded={expanded}
                   onClick={() => toggleExpanded(pack.id)}
                 >
-                  <span className="workshop-pack-mark" aria-hidden="true">
-                    {packMark(pack.name)}
-                  </span>
                   <span className="workshop-row-copy">
                     <strong className="workshop-row-title">{pack.name}</strong>
                     <span className="row-meta workshop-pack-status">Installed</span>
@@ -828,9 +815,6 @@ export function WorkshopBlock({
                     aria-expanded={expanded}
                     onClick={() => toggleExpanded(pack.id)}
                   >
-                    <span className="workshop-pack-mark" aria-hidden="true">
-                      {packMark(pack.name)}
-                    </span>
                     <span className="workshop-row-copy">
                       <strong className="workshop-row-title">{pack.name}</strong>
                       <span className="row-meta workshop-pack-status">{enableHere ? "Off" : "Installed"}</span>
@@ -1053,23 +1037,8 @@ export function WorkshopBlock({
                         aria-expanded={expanded}
                         onClick={() => toggleExpanded(`catalog:${entry.id}`)}
                       >
-                        <span className="workshop-pack-mark" aria-hidden="true">
-                          {packMark(title)}
-                        </span>
                         <span className="workshop-row-copy">
                           <strong className="workshop-row-title">{title}</strong>
-                          <span className="row-meta workshop-card-facts" title={catalogFactsTitle(entry)}>
-                            {catalogFacts(entry)}
-                          </span>
-                          {summaryFull ? (
-                            <span className="row-meta workshop-row-one-liner" title={summaryFull}>
-                              {summaryFull}
-                            </span>
-                          ) : summaryLine ? (
-                            <span className="row-meta workshop-row-one-liner" title={summaryFull}>
-                              {summaryLine}
-                            </span>
-                          ) : null}
                         </span>
                       </button>
                       <span className="workshop-row-action-slot">
@@ -1085,6 +1054,29 @@ export function WorkshopBlock({
                         ) : null}
                       </span>
                     </div>
+                    <div className="workshop-facts">
+                      <span className="workshop-fact">
+                        <span className="workshop-fact-k">Pack</span>
+                        <span className="workshop-fact-v">{vLabel(entry.version)}</span>
+                      </span>
+                      <span className="workshop-fact" title={catalogFactsTitle(entry)}>
+                        <span className="workshop-fact-k">Workhorse</span>
+                        <span className="workshop-fact-v">{workhorseFit(entry)}</span>
+                      </span>
+                      <span className="workshop-fact">
+                        <span className="workshop-fact-k">Rail</span>
+                        <span className="workshop-fact-v">{entry.rail}</span>
+                      </span>
+                    </div>
+                    {summaryFull ? (
+                      <span className="row-meta workshop-row-one-liner" title={summaryFull}>
+                        {summaryFull}
+                      </span>
+                    ) : summaryLine ? (
+                      <span className="row-meta workshop-row-one-liner" title={summaryFull}>
+                        {summaryLine}
+                      </span>
+                    ) : null}
                     {expanded ? (
                       <div className="workshop-row-detail">
                         <span className="row-meta">{vLabel(entry.version)} · {entry.id}</span>

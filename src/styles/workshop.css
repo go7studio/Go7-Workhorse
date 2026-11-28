@@ -1076,6 +1076,37 @@
   color: var(--text-secondary);
   white-space: normal;
 }
+.workshop-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.workshop-fact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  line-height: 1.3;
+}
+.workshop-fact-k {
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+  font-weight: 500;
+}
+.workshop-fact-v {
+  color: var(--text);
+  font-size: var(--text-12);
+  font-weight: 590;
+  font-variant-numeric: tabular-nums;
+}
+.workshop-settings .pack-card > .workshop-row-one-liner {
+  margin-top: 8px;
+}
 .workshop-invite-actions {
   display: flex;
   align-items: center;

@@ -437,7 +437,8 @@ test("WorkshopBlock sheet hides link-head; Installed/Available accordion; Retry 
   assert.match(block, /expandedId/);
   assert.match(block, /toggleExpanded/);
   assert.match(block, /workshop-row-hit/);
-  assert.match(block, /workshop-pack-mark/);
+  assert.match(block, /workshop-facts/);
+  assert.doesNotMatch(block, /workshop-pack-mark/);
   assert.match(block, /activeRef|pendingRef/);
   assert.match(block, /className="tiny primary"/);
   assert.match(block, /needsUpdate \? "Update" : "Install"/);
@@ -492,7 +493,8 @@ test("simple rows: Installed/Available accordion, no default essays, hide same-v
   const css = deskCss();
   const paint = readFileSync(path.join(ROOT, "src", "ui", "workshop-paint.tsx"), "utf8");
   // 1: Collapsed Installed/Available = mark + title + one-liner (catalog summary / pack.description, clamped).
-  assert.match(block, /workshop-pack-mark/);
+  assert.match(block, /workshop-facts/);
+  assert.doesNotMatch(block, /workshop-pack-mark/);
   assert.match(block, /workshop-row-title/);
   assert.match(block, /workshop-row-one-liner/);
   assert.match(block, /workshop-row-copy/);

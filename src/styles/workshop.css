@@ -1175,6 +1175,10 @@
 .workshop-settings .pack-card.is-available {
   box-shadow: inset 2px 0 0 var(--line);
 }
+.workshop-settings .pack-card.is-installed .workshop-row-action-slot {
+  flex-basis: auto;
+  width: auto;
+}
 .workshop-installed-note {
   margin: -4px 0 12px;
 }

@@ -707,10 +707,7 @@ export function WorkshopBlock({
                   onClick={() => toggleExpanded(pack.id)}
                 >
                   <span className="workshop-row-copy">
-                    <span className="workshop-title-line">
-                      <strong className="workshop-row-title">{pack.name}</strong>
-                      <span className="row-meta workshop-pack-status">Installed</span>
-                    </span>
+                    <strong className="workshop-row-title">{pack.name}</strong>
                     {one ? (
                       <span className="row-meta workshop-row-one-liner" title={one.full}>
                         {one.line}
@@ -814,16 +811,18 @@ export function WorkshopBlock({
                     onClick={() => toggleExpanded(pack.id)}
                   >
                     <span className="workshop-row-copy">
-                      <span className="workshop-title-line">
-                        <strong className="workshop-row-title">{pack.name}</strong>
-                        <span className="row-meta workshop-pack-status">{enableHere ? "Off" : "Installed"}</span>
-                      </span>
+                      <strong className="workshop-row-title">{pack.name}</strong>
                     </span>
                   </button>
                   <span className="workshop-row-action-slot">
                     {enableHere && !expanded && !pack.refused && grantRefuseId !== pack.id ? (
                       <button className="tiny primary" type="button" disabled={busy} onClick={() => beginTurnOn(pack)}>
                         Turn on
+                      </button>
+                    ) : null}
+                    {!enableHere ? (
+                      <button className="tiny" type="button" disabled={busy} onClick={() => void remove(pack.id)}>
+                        Uninstall
                       </button>
                     ) : null}
                   </span>
@@ -1055,10 +1054,7 @@ export function WorkshopBlock({
                   <li key={entry.id} className="pack-row pack-card is-available">
                     <div className="workshop-row-chrome">
                       <span className="workshop-row-copy">
-                        <span className="workshop-title-line">
-                          <strong className="workshop-row-title">{title}</strong>
-                          <span className="row-meta workshop-pack-status">Available</span>
-                        </span>
+                        <strong className="workshop-row-title">{title}</strong>
                       </span>
                       <span className="workshop-row-action-slot">
                         <button

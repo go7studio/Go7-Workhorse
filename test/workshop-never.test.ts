@@ -184,7 +184,7 @@ test("Workshop manage/rail copy uses packs/modules only — no user-visible skil
   assert.match(block, /packs\.length > 0/);
   assert.doesNotMatch(block, /None installed/);
   assert.doesNotMatch(block, /Installed\. Turn it on from a chat's Workshop\./);
-  assert.match(block, /workshop-pack-status">\{enableHere \? "Off" : "Installed"\}/);
+  assert.match(block, />\s*Uninstall\s*</);
   assert.match(block, /aria-label="Search catalog"/);
   assert.match(block, /pack-card-grid/);
   assert.match(block, /Updated · Off\./);

@@ -18,6 +18,69 @@
 
 .workshop-rail.is-collapsed { width: 76px; }
 .workshop-rail.is-expanded { width: 296px; }
+.workshop-rail.is-browser { width: 420px; }
+.pane-tabs {
+  display: flex;
+  gap: 6px;
+  overflow: auto;
+  padding: 8px 8px 0;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+}
+.pane-tab {
+  display: flex;
+  align-items: center;
+  max-width: 11rem;
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+}
+.pane-tab.is-active {
+  background: var(--bg-active);
+  color: var(--text);
+  border-color: transparent;
+}
+.pane-tab button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-12);
+}
+.pane-tab button[role="tab"] {
+  padding: 4px 4px 4px 10px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pane-tab button[aria-label^="Close"] {
+  padding: 0 8px 0 2px;
+  color: var(--text-tertiary);
+  font-size: var(--text-14);
+  line-height: 1;
+}
+.workshop-rail.is-browser .workshop-rail-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.pane-browser-slot {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.workshop-rail .pane-browser-slot .file-review,
+.workshop-rail .pane-browser-slot .viewer-panel {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
 
 /* Head: the word, the feed age, the way out.
    The desk window has no frame, so this bar is what a pointer drag moves.

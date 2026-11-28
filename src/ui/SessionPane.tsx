@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { canPlaceInProject, omitQueuedUserMessages } from "../lib/chats";
 import { mergeTranscriptRows, type TranscriptSidecar } from "../lib/transcript-sidecar";
 import { primaryFolder } from "../lib/project";
@@ -49,10 +50,11 @@ import { UserTurn } from "./UserTurn";
 import { WorkPopout } from "./WorkPopout";
 import { TerminalPane } from "./TerminalPane";
 import { WorkshopPanel } from "./WorkshopPanel";
+import { closeBrowserPage, openBrowserPage, selectBrowserPage, subscribeBrowserClose, useBrowserSnap } from "./pane-browser";
 import { ViewerPanel } from "./ViewerPanel";
 import { pinNoticesDock } from "../lib/session-dock";
 import { presetOn } from "../lib/environment-presets";
-import { previewAsset, viewerWatchFolder, type ViewerAsset } from "../lib/viewer";
+import { previewAsset, previewFileName, viewerWatchFolder, type ViewerAsset } from "../lib/viewer";
 import { useSessionViewer } from "./useSessionViewer";
 import {
   countTurnsAboveViewport,
@@ -506,11 +508,38 @@ export function SessionPane() {
     return () => observer.disconnect();
   }, [session?.id]);
 
+  const browser = useBrowserSnap();
+  const previewSeen = useRef(false);
+  useEffect(() => {
+    if (open) openBrowserPage({ id: "file", title: open.name });
+    else closeBrowserPage("file");
+  }, [open]);
+  useEffect(() => {
+    if (!viewerOpen) {
+      closeBrowserPage("preview");
+      previewSeen.current = false;
+      return;
+    }
+    const focus = !previewSeen.current;
+    previewSeen.current = true;
+    openBrowserPage({ id: "preview", title: viewer.asset ? previewFileName(viewer.asset.path) : "Preview" }, focus);
+  }, [viewerOpen, viewer.asset]);
+  useEffect(
+    () =>
+      subscribeBrowserClose((id) => {
+        if (id === "file") setOpen(null);
+        if (id === "preview") viewer.close();
+      }),
+    [viewer],
+  );
+
   if (!session) return null;
   const crewNames = crewNamesFromTitles((session.lineup?.rows ?? []).map((row) => row.title));
+  const fileInBrowser = browser.host && browser.pages.some((page) => page.id === "file");
+  const previewInBrowser = browser.host && browser.pages.some((page) => page.id === "preview");
   const closeFilePane = () => {
     if (!open || fileOut) return;
-    if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (fileInBrowser || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches)) {
       setOpen(null);
       setFileOut(false);
       return;
@@ -535,7 +564,13 @@ export function SessionPane() {
     setWorkshopOut(false);
     setWorkshopOpen(true);
   };
+  const workshopTabOn = browser.host && browser.workshop && browser.activeId === "workshop";
   const toggleWorkshopPane = () => {
+    if (browser.host) {
+      if (workshopTabOn) closeBrowserPage("workshop");
+      else selectBrowserPage("workshop");
+      return;
+    }
     if (workshopOpen && !workshopOut) {
       closeWorkshopPane();
       return;
@@ -555,8 +590,6 @@ export function SessionPane() {
       closeFilePane();
       return;
     }
-    setWorkshopOpen(false);
-    setWorkshopOut(false);
     setFileOut(false);
     setOpen(file);
   };
@@ -586,7 +619,7 @@ export function SessionPane() {
     >
     <MediaPaintProvider resetKey={session.id}>
     <section
-      className={`session${open ? " has-file" : ""}${workshopOpen ? " has-workshop" : ""}${viewerOpen ? " has-viewer" : ""}`}
+      className={`session${open && !fileInBrowser ? " has-file" : ""}${workshopOpen ? " has-workshop" : ""}${viewerOpen && !previewInBrowser ? " has-viewer" : ""}`}
       ref={pane}
       style={
         open || workshopOpen
@@ -664,9 +697,9 @@ export function SessionPane() {
           </button>
           <button
             ref={workshopToggle}
-            className={`tiny${workshopOpen && !workshopOut ? " active-kind" : ""}`}
+            className={`tiny${browser.host ? (workshopTabOn ? " active-kind" : "") : workshopOpen && !workshopOut ? " active-kind" : ""}`}
             type="button"
-            aria-pressed={workshopOpen && !workshopOut}
+            aria-pressed={browser.host ? workshopTabOn : workshopOpen && !workshopOut}
             onClick={toggleWorkshopPane}
           >
             Workshop
@@ -818,7 +851,7 @@ export function SessionPane() {
       />
       {project && terminalOpen && cwd ? <TerminalPane sessionId={session.id} cwd={cwd} onClose={() => setTerminalOpen(false)} /> : null}
       </div>
-      {open ? (
+      {open && !fileInBrowser ? (
         <aside
           className={`session-file${fileOut ? " out" : ""}`}
           style={{ width: fileWidth }}
@@ -870,7 +903,37 @@ export function SessionPane() {
           />
         </aside>
       ) : null}
-      {viewerOpen ? (
+      {fileInBrowser && browser.activeId === "file" && browser.slot && open
+        ? createPortal(
+            <FileViewer file={liveOpen ?? open} roots={fileRoots} onClose={closeFilePane} />,
+            browser.slot,
+          )
+        : null}
+      {previewInBrowser && browser.activeId === "preview" && browser.slot
+        ? createPortal(
+            <ViewerPanel
+              sessionId={session.id}
+              asset={
+                viewer.asset &&
+                hiddenPreview &&
+                samePreviewPath(hiddenPreview.path, viewer.asset.path) &&
+                viewer.asset.loadedAt === hiddenPreview.loadedAt
+                  ? null
+                  : viewer.asset
+              }
+              annotations={viewer.annotations}
+              onAnnotation={viewer.addAnnotation}
+              onSendMarks={sendMarksToChat}
+              onClearMarks={viewer.clearMarks}
+              onOpenFile={() => { desk.retainChatPreview(sessionId); void viewer.openFile(); }}
+              onClose={viewer.close}
+              onStatus={viewer.onStatus}
+              canMark={viewer.ready}
+            />,
+            browser.slot,
+          )
+        : null}
+      {viewerOpen && !previewInBrowser ? (
         <aside className="session-viewer" aria-label="3D preview">
           <ViewerPanel
             sessionId={session.id}

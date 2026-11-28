@@ -5,6 +5,7 @@ import { Chip, Module, PaintWidget, PackCards } from "./workshop-paint";
 import { MediaCreatePanel, packOffersCreate } from "./MediaCreatePanel";
 import { WorkshopBlock } from "./WorkshopBlock";
 import { windowDragProps } from "./window-drag";
+import { closeBrowserPage, selectBrowserPage, setBrowserHost, setBrowserSlot, useBrowserSnap } from "./pane-browser";
 
 /** Rail view state is local to this window. It is never journaled with the desk. */
 const VIEW_KEY = "workhorse.workshop-rail";
@@ -121,6 +122,15 @@ function ManageSheet({
   );
 }
 
+function BrowserSlot() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    setBrowserSlot(ref.current);
+    return () => setBrowserSlot(null);
+  }, []);
+  return <div className="pane-browser-slot" ref={ref} />;
+}
+
 function ManageButton({
   onClick,
   buttonRef,
@@ -172,13 +182,23 @@ export function WorkshopRail() {
     });
   }, []);
 
+  const browser = useBrowserSnap();
   const on = packs.filter((pack) => pack.on);
+  useEffect(() => {
+    setBrowserHost(on.length > 0);
+    return () => setBrowserHost(false);
+  }, [on.length]);
+  useEffect(() => {
+    if (browser.expandTick === 0) return;
+    update({ expanded: true });
+  }, [browser.expandTick, update]);
   const sheet = (
     <ManageSheet open={manageOpen} onClose={closeManage} availableFirst={availableFirst} openerRef={manageOpenerRef} />
   );
 
   // Live watch only. A cold or all-Off desk hides the rail — no stub Turn on.
   if (on.length === 0) return null;
+  if (!browser.workshop && browser.pages.length === 0) return null;
 
   const now = Date.now();
   const first = on[0];
@@ -190,7 +210,13 @@ export function WorkshopRail() {
   const toggleFold = (id: string) =>
     update({ folded: view.folded.includes(id) ? view.folded.filter((item) => item !== id) : [...view.folded, id] });
 
-  if (!view.expanded) {
+  const tabs = [
+    ...(browser.workshop ? [{ id: "workshop", title: "Workshop" }] : []),
+    ...browser.pages,
+  ];
+  const active = tabs.some((tab) => tab.id === browser.activeId) ? browser.activeId : tabs[0]?.id ?? "workshop";
+  const showBrowser = tabs.length > 1 || (browser.pages.length > 0 && active !== "workshop");
+  if (!view.expanded && !showBrowser) {
     const shown = on.slice(0, 2);
     const more = on.length - shown.length;
     return (
@@ -233,33 +259,57 @@ export function WorkshopRail() {
 
   return (
     <>
-      <aside className="workshop-rail is-expanded" aria-label="Workshop rail">
+      <aside className={`workshop-rail is-expanded${active !== "workshop" ? " is-browser" : ""}`} aria-label="Workshop rail">
+        <div className="pane-tabs" role="tablist" aria-label="Open panes">
+          {tabs.map((tab) => (
+            <div key={tab.id} className={`pane-tab${tab.id === active ? " is-active" : ""}`}>
+              <button type="button" role="tab" aria-selected={tab.id === active} onClick={() => selectBrowserPage(tab.id)}>
+                {tab.title}
+              </button>
+              <button
+                type="button"
+                aria-label={`Close ${tab.title}`}
+                onClick={() => closeBrowserPage(tab.id)}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
         <div className="workshop-rail-head" {...windowDragProps()}>
-          <span className="section-label">Workshop</span>
+          <span className="section-label">{active === "workshop" ? "Workshop" : tabs.find((tab) => tab.id === active)?.title}</span>
           <div className="workshop-rail-head-side">
-            <Chip tone={tone} title={status?.asOf ?? status?.reason}>
-              {ageLabel}
-            </Chip>
+            {active === "workshop" ? (
+              <Chip tone={tone} title={status?.asOf ?? status?.reason}>
+                {ageLabel}
+              </Chip>
+            ) : null}
             <ManageButton buttonRef={manageOpenerRef} onClick={() => openManage()} />
-            <button
-              className="tiny workshop-rail-toggle"
-              type="button"
-              aria-expanded={true}
-              title="Collapse Workshop"
-              onClick={() => update({ expanded: false })}
-            >
-              ›
-            </button>
+            {active === "workshop" && !showBrowser ? (
+              <button
+                className="tiny workshop-rail-toggle"
+                type="button"
+                aria-expanded={true}
+                title="Collapse Workshop"
+                onClick={() => update({ expanded: false })}
+              >
+                ›
+              </button>
+            ) : null}
           </div>
         </div>
 
         <div className="workshop-rail-body">
-          {on.map((pack) => (
-            <Module key={pack.id} pack={pack} folded={view.folded.includes(pack.id)} onFold={() => toggleFold(pack.id)}>
-              <PackCards pack={pack} now={now} />
-              {packOffersCreate(pack.documents) ? <MediaCreatePanel pack={pack} /> : null}
-            </Module>
-          ))}
+          {active === "workshop" ? (
+            on.map((pack) => (
+              <Module key={pack.id} pack={pack} folded={view.folded.includes(pack.id)} onFold={() => toggleFold(pack.id)}>
+                <PackCards pack={pack} now={now} />
+                {packOffersCreate(pack.documents) ? <MediaCreatePanel pack={pack} /> : null}
+              </Module>
+            ))
+          ) : (
+            <BrowserSlot />
+          )}
         </div>
 
         {/* Hide Detach while Manage is open so foot chrome does not fight the sheet. */}

@@ -86,12 +86,16 @@ export function requestBrowserAdd(kind: BrowserAdd) {
 
 export function subscribeBrowserAdd(listener: (kind: BrowserAdd) => void) {
   addListeners.add(listener);
-  return () => addListeners.delete(listener);
+  return () => {
+    addListeners.delete(listener);
+  };
 }
 
 export function subscribeBrowserClose(listener: (id: string) => void) {
   closeListeners.add(listener);
-  return () => closeListeners.delete(listener);
+  return () => {
+    closeListeners.delete(listener);
+  };
 }
 
 function getSnap() {

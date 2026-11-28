@@ -462,7 +462,6 @@ export function WorkshopBlock({
       setAvailableNote("");
       const result = await install({ id });
       // Fixed chrome only — never concatenate catalog summary into refuse copy.
-      const words = result.ok ? "Installed. Turn it on from a chat's Workshop." : result.reason;
       if (result.ok && (result.reconfirm || result.versionChangedIds?.length)) {
         await applyReconfirm(
           result.reconfirm
@@ -470,8 +469,8 @@ export function WorkshopBlock({
             : { ...result, reconfirm: true, reconfirmIds: result.versionChangedIds },
         );
         setAvailableNote("Updated · Off.");
-      } else {
-        setAvailableNote(words);
+      } else if (!result.ok) {
+        setAvailableNote(result.reason);
       }
       if (result.ok) reload();
     });

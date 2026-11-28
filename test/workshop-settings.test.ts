@@ -185,7 +185,7 @@ test("catalog search matches name and summary; empty query keeps every pack", ()
   assert.match(block, /No packs match/);
   assert.match(block, /pack-card-grid/);
   assert.match(block, /workshop-pack-status">\{enableHere \? "Off" : "Installed"\}/);
-  assert.match(block, /Installed\. Turn it on from a chat's Workshop\./);
+  assert.doesNotMatch(block, /Installed\. Turn it on from a chat's Workshop\./);
 });
 
 test("a reconfirm after update turns every affected pack off", () => {

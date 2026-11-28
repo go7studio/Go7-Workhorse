@@ -809,6 +809,15 @@
   text-transform: uppercase;
   color: var(--text-tertiary);
 }
+.workshop-settings .workshop-section-title.section-label {
+  margin: 20px 0 12px;
+  font-size: var(--text-20);
+  line-height: var(--leading-20);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--text);
+}
 .workshop-catalog-empty { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .workshop-advanced { margin-bottom: 12px; }
 
@@ -1157,9 +1166,6 @@
   text-transform: uppercase;
   color: var(--text-secondary);
   background: transparent;
-}
-.workshop-settings .pack-card.is-installed {
-  box-shadow: inset 2px 0 0 var(--text-secondary);
 }
 .workshop-settings .pack-card.is-installed .workshop-pack-status {
   color: var(--text);

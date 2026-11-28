@@ -35,22 +35,54 @@ export function installedWorkhorseBuildChannel(
   return markerChannel;
 }
 
+export function devPackMatchesTree(packed: { tree?: string } | null | undefined, currentTree: string): boolean {
+  const tree = currentTree.trim();
+  return Boolean(tree) && packed?.tree === tree;
+}
+
+/** Short label for the Dev window. A dirty tree keeps the commit and says local changes are in the pack. */
+export function deskSourceLabel(marker: { commit?: string; dirty?: boolean } | null | undefined): string {
+  const commit = marker?.commit?.trim() ?? "";
+  if (!commit) return "";
+  return marker?.dirty ? `${commit}+local` : commit;
+}
+
+export type DeskInstall = "development" | "release";
+
+/** What a person, a taskbar, and another agent read to tell the two desks apart. */
+export function deskFace(install: DeskInstall) {
+  return install === "development"
+    ? {
+        install,
+        name: WORKHORSE_DEV_APP_NAME,
+        brand: "Workhorse Dev",
+        mark: "Dev",
+        line: "Development desk",
+      }
+    : {
+        install,
+        name: WORKHORSE_APP_NAME,
+        brand: "Workhorse",
+        mark: "Stable",
+        line: "Stable desk",
+      };
+}
+
 export function workhorseRuntimeIdentity(
   isPackaged: boolean,
   packagedChannel: WorkhorseBuildChannel = "release",
 ) {
-  const development = !isPackaged || packagedChannel === "development";
-  return development
-    ? {
-        name: WORKHORSE_DEV_APP_NAME,
-        userDataDirectory: WORKHORSE_DEV_USER_DATA_DIR,
-        volatileCredentials: true,
-      }
-    : {
-        name: WORKHORSE_APP_NAME,
-        userDataDirectory: WORKHORSE_USER_DATA_DIR,
-        volatileCredentials: false,
-      };
+  const install: DeskInstall = !isPackaged || packagedChannel === "development" ? "development" : "release";
+  const face = deskFace(install);
+  return {
+    install,
+    name: face.name,
+    brand: face.brand,
+    mark: face.mark,
+    line: face.line,
+    userDataDirectory: install === "development" ? WORKHORSE_DEV_USER_DATA_DIR : WORKHORSE_USER_DATA_DIR,
+    volatileCredentials: install === "development",
+  };
 }
 
 /**

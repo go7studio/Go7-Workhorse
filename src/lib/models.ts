@@ -125,7 +125,13 @@ export const MODEL_CATALOG: Record<ProviderId, ModelInfo[]> = {
   cursor: [
     { id: "composer-2.5", name: "Composer 2.5", effort: true, contextWindow: 200_000 },
     { id: "auto", name: "Auto (Cursor)", effort: true, contextWindow: 200_000 },
-    { id: "grok-4.7-high", name: "Cursor Grok 4.7", effort: false, contextWindow: 200_000 },
+    {
+      id: "grok-4.7-high",
+      name: "Cursor Grok 4.7",
+      effort: false,
+      contextWindow: 500_000,
+      contextWindows: [256_000, 500_000],
+    },
     { id: "cursor-grok-4.6-high", name: "Cursor Grok 4.6", effort: false, contextWindow: 200_000 },
     { id: "cursor-grok-4.5-high", name: "Cursor Grok 4.5", effort: false, contextWindow: 200_000 },
   ],

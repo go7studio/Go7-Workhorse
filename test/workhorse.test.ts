@@ -335,17 +335,29 @@ test("isolated user data accepts an env or explicit launch flag", () => {
   assert.equal(workhorseVolatileCredentials([], { WORKHORSE_VOLATILE_CREDENTIALS: "true" }), true);
   assert.equal(workhorseVolatileCredentials([], {}), false);
   assert.deepEqual(workhorseRuntimeIdentity(true), {
+    install: "release",
     name: "Go7 Workhorse",
+    brand: "Workhorse",
+    mark: "Stable",
+    line: "Stable desk",
     userDataDirectory: "Go7 Workhorse",
     volatileCredentials: false,
   });
   assert.deepEqual(workhorseRuntimeIdentity(false), {
+    install: "development",
     name: "Go7 Workhorse Dev",
+    brand: "Workhorse Dev",
+    mark: "Dev",
+    line: "Development desk",
     userDataDirectory: "Go7 Workhorse Dev",
     volatileCredentials: true,
   });
   assert.deepEqual(workhorseRuntimeIdentity(true, "development"), {
+    install: "development",
     name: "Go7 Workhorse Dev",
+    brand: "Workhorse Dev",
+    mark: "Dev",
+    line: "Development desk",
     userDataDirectory: "Go7 Workhorse Dev",
     volatileCredentials: true,
   });

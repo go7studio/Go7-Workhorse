@@ -106,7 +106,7 @@ export function BrandMenu({ version, place }: { version: string; place: DeskPlac
         <div className="brand-title">
           {place === "inspect" ? <img className="brand-header-mark" src={inspectMark} alt="" /> : null}
           <h1>{title}</h1>
-          <span className="brand-ver">v{version}</span>
+          <span className="brand-ver">v{version}{window.workhorse?.development ? " DEV" : ""}</span>
           <i className="brand-caret" aria-hidden="true" />
         </div>
         <p>{PLACE_HINT[place]}</p>

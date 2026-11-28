@@ -1608,10 +1608,15 @@
   cursor: zoom-in;
 }
 
+.image-zoom.is-zoomed {
+  display: block;
+}
+
 .image-zoom img.zoomed {
+  display: block;
   max-width: none;
   max-height: none;
-  width: min(1600px, 140vw);
+  margin: 0;
   cursor: zoom-out;
 }
 

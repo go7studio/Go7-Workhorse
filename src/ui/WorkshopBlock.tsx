@@ -164,36 +164,8 @@ function catalogFactsTitle(entry: Pick<CatalogEntryView, "contract" | "yanked">)
   return `Written for Workshop contract ${entry.contract}. This desk is Workhorse v${APP_VERSION} and needs a newer app to run it.`;
 }
 
-function deskFitLine(entry: Pick<CatalogEntryView, "contract" | "yanked">): string {
-  if (entry.yanked) return "Yanked. Install stays off.";
-  if (entry.contract === WORKSHOP_CONTRACT) return `Workhorse v${APP_VERSION}, in full`;
-  return "Needs a newer Workhorse";
-}
-
 /** First-party catalog packs are published by Go7. */
 const CATALOG_AUTHOR = "Go7";
-
-function packBenefits(id: string): string[] {
-  if (id === "box-monitor") {
-    return [
-      "GPU load, watts, and whether one writer is running",
-      "The live step, the recent rate, and how long until the floor",
-      "Loaded models, plus a label when the job looks wrong",
-    ];
-  }
-  if (id === "job-log") {
-    return [
-      "The latest lines of the job Box monitor is watching",
-      "That log beside the meters, on the same desk",
-      "A reading only. The card cannot start or stop the job",
-    ];
-  }
-  return [
-    "The current reading, without leaving the desk",
-    "It stays off until you choose the host it may read",
-    "A reading only. The card cannot start or stop anything",
-  ];
-}
 
 /** Catalog rows have id + summary, not pack.json name — title-case the id for Available. */
 function catalogDisplayName(id: string): string {
@@ -1049,23 +1021,14 @@ export function WorkshopBlock({
                   !catalogState.installAllowed ||
                   (Boolean(installed) && sameVersion);
                 const title = catalogDisplayName(entry.id);
-                const expanded = expandedId === `catalog:${entry.id}`;
                 const summaryFull = entry.summary?.trim() || "";
                 return (
-                  <li key={entry.id} className={`pack-row pack-card${expanded ? " is-expanded" : ""}`}>
+                  <li key={entry.id} className="pack-row pack-card">
                     <div className="workshop-row-chrome">
                       <span className="workshop-row-copy">
                         <strong className="workshop-row-title">{title}</strong>
                       </span>
-                      <span className="workshop-row-action-slot workshop-row-actions-pair">
-                        <button
-                          className={`tiny workshop-detail-toggle${expanded ? " is-open" : ""}`}
-                          type="button"
-                          aria-expanded={expanded}
-                          onClick={() => toggleExpanded(`catalog:${entry.id}`)}
-                        >
-                          Detail
-                        </button>
+                      <span className="workshop-row-action-slot">
                         <button
                           className="tiny primary"
                           type="button"
@@ -1077,6 +1040,10 @@ export function WorkshopBlock({
                       </span>
                     </div>
                     <div className="workshop-facts">
+                      <span className="workshop-fact">
+                        <span className="workshop-fact-k">Author</span>
+                        <span className="workshop-fact-v">{CATALOG_AUTHOR}</span>
+                      </span>
                       <span className="workshop-fact">
                         <span className="workshop-fact-k">Pack</span>
                         <span className="workshop-fact-v">{vLabel(entry.version)}</span>
@@ -1094,63 +1061,6 @@ export function WorkshopBlock({
                       <span className="row-meta workshop-row-one-liner" title={summaryFull}>
                         {summaryFull}
                       </span>
-                    ) : null}
-                    {expanded ? (
-                      <div className="workshop-detail">
-                        <div className="workshop-detail-objective">
-                          <span className="workshop-detail-k">What it watches</span>
-                          <p>{summaryFull || "No description was published with this pack."}</p>
-                          <span className="workshop-detail-k">What you get</span>
-                          <ul className="workshop-detail-benefits">
-                            {packBenefits(entry.id).map((line) => (
-                              <li key={line}>{line}</li>
-                            ))}
-                          </ul>
-                        </div>
-                        <ul className="workshop-detail-menu">
-                          <li>
-                            <span>Author</span>
-                            <span>{CATALOG_AUTHOR}</span>
-                          </li>
-                          <li>
-                            <span>Runs on</span>
-                            <span title={catalogFactsTitle(entry)}>{deskFitLine(entry)}</span>
-                          </li>
-                          <li>
-                            <span>Contract</span>
-                            <span>{entry.contract}</span>
-                          </li>
-                          <li>
-                            <span>After install</span>
-                            <span>Stays off until a chat turns it on and you confirm the host and addresses.</span>
-                          </li>
-                          <li>
-                            <span>On the desk</span>
-                            <span>Current reading only. Nothing is started, stopped, or changed.</span>
-                          </li>
-                          {entry.homepage ? (
-                            <li>
-                              <span>Home</span>
-                              <a href={entry.homepage} target="_blank" rel="noreferrer">
-                                {entry.homepage.replace(/^https:\/\//, "")}
-                              </a>
-                            </li>
-                          ) : null}
-                          {entry.installDisabledReason ? (
-                            <li>
-                              <span>Install</span>
-                              <span>{entry.installDisabledReason}</span>
-                            </li>
-                          ) : null}
-                          {needsUpdate ? (
-                            <li>
-                              <span>Update</span>
-                              <span>Installed {vLabel(installed!.version)}. Update drops to Off.</span>
-                            </li>
-                          ) : null}
-                        </ul>
-                        <span className="row-meta workshop-detail-id">{vLabel(entry.version)} · {entry.id}</span>
-                      </div>
                     ) : null}
                   </li>
                 );

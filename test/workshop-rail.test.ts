@@ -468,9 +468,9 @@ test("ADV A–F: all-Off honesty, Remove confirm, Available name, sheet Detach h
   assert.match(block, /removeConfirmId/);
   assert.match(block, /Confirm remove/);
   assert.match(block, /setRemoveConfirmId\(pack\.id\)/);
-  // C: Available catalog shows catalogDisplayName; id only in expanded meta.
+  // C: Available catalog shows catalogDisplayName, not the raw id as the title.
   assert.match(block, /catalogDisplayName\(entry\.id\)/);
-  assert.match(block, /vLabel\(entry\.version\)\} · \{entry\.id\}/);
+  assert.match(block, /workshop-fact-k">Author</);
   // D: Detach only in settings link-head (hidden when surface=sheet).
   assert.match(block, /surface="sheet"|inSheet/);
   assert.match(block, /Detach is Settings \/ live-rail only/);

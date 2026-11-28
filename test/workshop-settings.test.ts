@@ -206,14 +206,14 @@ test("nextPacks appends a pack the live list does not know yet", () => {
 test("Workshop is a chat basic beside Review and Terminal", () => {
   const pane = readFileSync(path.join(ROOT, "src", "ui", "SessionPane.tsx"), "utf8");
   assert.match(pane, /const \[workshopOpen, setWorkshopOpen\] = useState\(false\)/);
-  assert.match(pane, />\s*Workshop\s*</);
+  assert.match(pane, /aria-label="Workshop"/);
   assert.match(pane, /<WorkshopPanel[\s\S]*onClose=\{closeWorkshopPane\}/);
   assert.match(pane, /session-workshop/);
   assert.match(pane, /has-workshop/);
   assert.match(pane, /WORKSHOP_PANE/);
   assert.match(pane, /Resize workshop pane/);
   assert.match(pane, /setTerminalOpen\(false\);\s+setWorkshopOpen\(false\);/);
-  assert.match(pane, /setWorkshopOpen\(false\);\s+setWorkshopOut\(false\);\s+setFileOut\(false\);/);
+  assert.match(pane, /setFileOut\(false\);\s*setExtraEdits\(\[\]\);\s*setTerminalOpen\(false\);\s*setWorkshopOpen\(false\);\s*setWorkshopOut\(false\);/);
 
   const css = deskCss();
   assert.match(css, /\.session\.has-workshop/);

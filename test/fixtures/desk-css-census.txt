@@ -481,7 +481,7 @@ acc75e6b44dd  .say-image-pending, .md-image-pending
 c8734bdb2c69  .image-zoom-open:hover, .image-zoom-open:focus, .image-zoom-open:focus-visible
 44a178f5fc99  .image-zoom
 bb2b4eb3f4b5  .image-zoom img
-962c6e94d709  .image-zoom img.zoomed
+2cc9b72ba553  .image-zoom img.zoomed
 ec6d84ab858e  .image-zoom-close
 bd56815882fc  .md-figure figcaption, .md-image-fallback
 bac9f2690c7f  .session-header.slim .context-meter

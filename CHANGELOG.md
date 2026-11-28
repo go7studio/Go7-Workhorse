@@ -8,6 +8,17 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.0](https://github.com/go7studio/Go7-Workhorse/compare/v0.7.18...v0.8.0) (2026-11-28)
+
+
+### Features
+
+* open Browser as the place for Review, Terminal, 3D, Blender, and Workshop
+
+### Bug Fixes
+
+* keep a refused command from ending the turn
+
 ## [0.7.18](https://github.com/go7studio/Go7-Workhorse/compare/v0.7.17...v0.7.18) (2026-11-25)
 
 

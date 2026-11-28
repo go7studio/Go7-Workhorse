@@ -916,6 +916,10 @@
   white-space: nowrap;
   font-weight: 600;
 }
+.workshop-settings .pack-card .workshop-row-title {
+  font-size: var(--text-20);
+  line-height: var(--leading-20);
+}
 /* Structured one-liner under title — JS clamps ~90 chars; CSS line-clamp 1 is backup. */
 .workshop-row-one-liner {
   display: -webkit-box;

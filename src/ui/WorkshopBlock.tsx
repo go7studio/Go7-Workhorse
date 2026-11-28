@@ -802,6 +802,7 @@ export function WorkshopBlock({
             const expanded = expandedId === pack.id;
             const confirming = confirmId === pack.id && !pack.refused;
             const one = packCollapsedOneLiner(pack, catalogState?.ok ? catalogState.packs : undefined);
+            const catalogEntry = catalogState?.ok ? catalogState.packs.find((entry) => entry.id === pack.id) : undefined;
             return (
               <li key={pack.id} className={`pack-row pack-card${expanded ? " is-expanded" : ""}`}>
                 <div className="workshop-row-chrome">
@@ -814,11 +815,6 @@ export function WorkshopBlock({
                     <span className="workshop-row-copy">
                       <strong className="workshop-row-title">{pack.name}</strong>
                       <span className="row-meta workshop-pack-status">{enableHere ? "Off" : "Installed"}</span>
-                      {one ? (
-                        <span className="row-meta workshop-row-one-liner" title={one.full}>
-                          {one.full}
-                        </span>
-                      ) : null}
                     </span>
                   </button>
                   <span className="workshop-row-action-slot">
@@ -829,6 +825,35 @@ export function WorkshopBlock({
                     ) : null}
                   </span>
                 </div>
+                <div className="workshop-facts">
+                  {pack.installed?.kind === "catalog" ? (
+                    <span className="workshop-fact">
+                      <span className="workshop-fact-k">Author</span>
+                      <span className="workshop-fact-v">{CATALOG_AUTHOR}</span>
+                    </span>
+                  ) : null}
+                  <span className="workshop-fact">
+                    <span className="workshop-fact-k">Pack</span>
+                    <span className="workshop-fact-v">{vLabel(pack.version)}</span>
+                  </span>
+                  {pack.contract === WORKSHOP_CONTRACT ? (
+                    <span className="workshop-fact" title={catalogFactsTitle({ contract: pack.contract, yanked: false })}>
+                      <span className="workshop-fact-k">Workhorse</span>
+                      <span className="workshop-fact-v">v{APP_VERSION}</span>
+                    </span>
+                  ) : null}
+                  {catalogEntry ? (
+                    <span className="workshop-fact">
+                      <span className="workshop-fact-k">Group</span>
+                      <span className="workshop-fact-v">{catalogEntry.rail}</span>
+                    </span>
+                  ) : null}
+                </div>
+                {one ? (
+                  <span className="row-meta workshop-row-one-liner" title={one.full}>
+                    {one.full}
+                  </span>
+                ) : null}
                 {enableHere && grantRefuseId === pack.id && missingHostCopy ? (
                   <div className="workshop-grant-refuse">
                     <p className="row-meta">{missingHostCopy}</p>

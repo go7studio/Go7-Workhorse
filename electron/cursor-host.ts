@@ -27,7 +27,7 @@ export type CursorEventSink = GrokEventSink;
 type CursorSpawnFn = (spec: ReturnType<typeof buildCursorLaunchSpec>) => ChildProcessWithoutNullStreams;
 
 export function cursorLaunchKey(
-  input: Pick<GrokSessionOpenInput, "model" | "effort" | "fastMode" | "mode" | "cwd" | "sandbox" | "mcpServers">,
+  input: Pick<GrokSessionOpenInput, "model" | "effort" | "fastMode" | "mode" | "cwd" | "sandbox" | "computer" | "mcpServers">,
 ): string {
   const spec = buildCursorLaunchSpec({
     model: input.model,
@@ -36,9 +36,10 @@ export function cursorLaunchKey(
     cwd: input.cwd,
     mode: input.mode,
     sandbox: input.sandbox,
+    computer: input.computer,
     mcpServers: input.mcpServers,
   });
-  return `${spec.command}\0${spec.argv.join("\0")}\0${spec.cwd}\0${JSON.stringify(spec.sessionParams.mcpServers)}\0${spec.model}\0${spec.effort}\0${spec.sandbox}\0${input.mode}\0${input.fastMode === true ? "fast" : "normal"}`;
+  return `${spec.command}\0${spec.argv.join("\0")}\0${spec.cwd}\0${JSON.stringify(spec.sessionParams.mcpServers)}\0${spec.model}\0${spec.effort}\0${spec.sandbox}\0${input.mode}\0${input.computer === "on" ? "on" : "off"}\0${input.fastMode === true ? "fast" : "normal"}`;
 }
 
 /** A failed `cursor-agent models` read should not re-stall every launch. */
@@ -220,6 +221,7 @@ export class CursorSessionHost {
       cwd: input.cwd,
       mode: input.mode,
       sandbox: input.sandbox,
+      computer: input.computer,
       mcpServers: input.mcpServers,
     });
     const agent = new GrokAgent({ ...spec, agentLabel: "Cursor" }, (launchSpec) => this.spawn(launchSpec as typeof spec));

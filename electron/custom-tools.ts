@@ -718,6 +718,7 @@ export function normalizeCustomToolName(name: string): string {
   if (lower === "readfile" || lower === "read") return "read_file";
   if (lower === "editfile" || lower === "edit" || lower === "str_replace") return "edit_file";
   if (lower === "writefile" || lower === "write") return "write_file";
+  if (lower === "workhorsecomputer" || lower === "workhorse_computer") return "computer";
   if (lower === "searchfiles" || lower === "grep" || lower === "ripgrep" || lower === "rg") return "search_files";
   if (lower === "runcommand" || lower === "bash" || lower === "shell") return "run_command";
   return key;

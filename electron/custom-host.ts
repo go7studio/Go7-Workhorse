@@ -10,7 +10,7 @@ import {
 import { uid } from "../src/lib/id";
 import { deskRoleOf, parseProviderId } from "../src/lib/subagents";
 import { vendorDeclinedForBot } from "../src/lib/vendor-decline";
-import { judgeComputerTool, userDeclinedComputer } from "../src/lib/computer-seat";
+import { judgeComputerTool, residentComputerSeat, userDeclinedComputer } from "../src/lib/computer-seat";
 import { answerComputerPermission } from "./computer-host";
 import type { ComputerSeat } from "../src/lib/computer-seat";
 import { withCrewModeHint, withCustomPeerHint, withLooseDeleteHint, withPermissionHint, withSpawnHint, withWriteLimitHint } from "../src/lib/workhorse-rules";
@@ -426,7 +426,7 @@ export class CustomSessionHost {
     const priorUserTexts = history.filter((item) => item.role === "user").map((item) => item.text ?? "");
     let mode = input.mode ?? "ask";
     let sandbox = input.sandbox ?? "off";
-    const computer = input.computer === "on" ? "on" : "off";
+    const computerSeatNow = () => residentComputerSeat(input.sessionId)?.computer ?? (input.computer === "on" ? "on" : "off");
     const role = input.role ?? deskRoleOf({ parentId: input.parentId, hidden: input.hidden });
     const turnImages = input.images?.length
       ? hydrateChatImages(
@@ -808,11 +808,12 @@ export class CustomSessionHost {
             continue;
           }
           if (normalizeCustomToolName(use.name) === "computer") {
+            const liveSeat = residentComputerSeat(input.sessionId);
             const verdict = judgeComputerTool(use.input, {
-              computer,
-              mode,
-              sandbox,
-              grants: input.permissionGrants,
+              computer: computerSeatNow(),
+              mode: liveSeat?.mode ?? mode,
+              sandbox: liveSeat?.sandbox ?? sandbox,
+              grants: liveSeat?.permissionGrants ?? input.permissionGrants,
             });
             if (verdict.kind === "block") {
               results.push({ id: use.id, name: use.name, content: verdict.message, isError: true });
@@ -834,6 +835,7 @@ export class CustomSessionHost {
             path: detail.path,
             roots: [toolCwd(), ...(input.folders ?? [])],
           });
+          const liveSeat = residentComputerSeat(input.sessionId);
           const decision = security.answer === "deny"
             ? "deny"
             : mcp?.has(use.name)
@@ -843,10 +845,12 @@ export class CustomSessionHost {
                 ? "deny"
                 : "ask"
             : customToolPolicy(use, {
-                mode,
-                sandbox,
-                computer,
-                grants: input.permissionGrants,
+                mode: liveSeat?.mode ?? mode,
+                sandbox: liveSeat?.sandbox ?? sandbox,
+                computer: computerSeatNow(),
+                grants: liveSeat?.permissionGrants
+                  ? (liveSeat.permissionGrants as import("../src/lib/types").PermissionGrant[])
+                  : input.permissionGrants,
                 cwd: toolCwd(),
                 sessionId: input.sessionId,
                 folders: input.folders,
@@ -927,9 +931,9 @@ export class CustomSessionHost {
           const executed = limitCustomToolResult(mcp !== null && mcp.has(use.name)
             ? await mcp.call(use)
             : await this.executeTool(use, {
-                mode,
-                sandbox,
-                computer,
+                mode: liveSeat?.mode ?? mode,
+                sandbox: liveSeat?.sandbox ?? sandbox,
+                computer: computerSeatNow(),
                 cwd: toolCwd(),
                 sessionId: input.sessionId,
                 folders: input.folders,

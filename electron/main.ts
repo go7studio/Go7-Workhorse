@@ -10,7 +10,7 @@ import { ClaudeSessionHost, type ClaudePromptInput } from "./claude-host";
 import { resolveClaudeModel } from "./claude-launch";
 import { CursorSessionHost, type CursorPromptInput } from "./cursor-host";
 import { CustomSessionHost, type CustomPromptInput } from "./custom-host";
-import { bindDefaultComputerIo, deskComputerAnswer } from "./computer-host";
+import { bindDefaultComputerIo, cancelComputerWaits, deskComputerAnswer, disposeComputerHost } from "./computer-host";
 import { observedMcpServer, probeMcpServer } from "./mcp-tool-bridge";
 import { mcpInventorySnapshot } from "./mcp-inventory";
 import { applyCursorMcpHandoff, loadCursorMcpHandoff, type HandoffVendor } from "./mcp-foreign-load";
@@ -1136,6 +1136,7 @@ disposeAtQuit("grok", () => grokHost.disposeAll());
 disposeAtQuit("codex", () => codexHost.disposeAll());
 disposeAtQuit("terminal", () => terminalHost.disposeAll());
 disposeAtQuit("background-browser", () => backgroundBrowserHost.disposeAll());
+disposeAtQuit("computer", () => disposeComputerHost());
 disposeAtQuit("file-instances", () => fileInstanceWrites.flush());
 const peerWaiters = new Map<string, (result: PeerAskResult) => void>();
 
@@ -2961,6 +2962,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle("codex:cancel", (_event, sessionId: string) => {
+    cancelComputerWaits(sessionId);
     codexHost.cancel(sessionId);
   });
 
@@ -2985,6 +2987,7 @@ app.whenReady().then(async () => {
     return claudeHost.answerPermission(payload.requestId, payload.answer);
   });
   ipcMain.handle("claude:cancel", (_event, sessionId: string) => {
+    cancelComputerWaits(sessionId);
     claudeHost.cancel(sessionId);
   });
 
@@ -3009,6 +3012,7 @@ app.whenReady().then(async () => {
     return cursorHost.answerPermission(payload.requestId, payload.answer);
   });
   ipcMain.handle("cursor:cancel", (_event, sessionId: string) => {
+    cancelComputerWaits(sessionId);
     cursorHost.cancel(sessionId);
   });
 
@@ -3054,6 +3058,7 @@ app.whenReady().then(async () => {
     return result;
   });
   ipcMain.handle("custom:cancel", (_event, sessionId: string) => {
+    cancelComputerWaits(sessionId);
     customHost.cancel(sessionId);
   });
   ipcMain.handle("custom:answer-permission", (_event, payload: { requestId: string; answer: PermissionAnswer }) => {
@@ -3080,6 +3085,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle("grok:cancel", (_event, sessionId: string) => {
+    cancelComputerWaits(sessionId);
     grokHost.cancel(sessionId);
   });
 

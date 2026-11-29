@@ -725,6 +725,7 @@ export const WORKER_DESK_TOOLS = [
   "workhorse_list_skills",
   "workhorse_read_skill",
   "workhorse_chrome",
+  "workhorse_computer",
   "workhorse_probe_runtime",
   // Local Compute is still fail closed here: these static names are visible
   // only when the product registry grants this worker a healthy capability.
@@ -1712,7 +1713,7 @@ export function toolsForDeskRole<T extends { name: string }>(tools: T[], role: D
     );
   }
   if (role !== "worker") return tools;
-  return tools.filter((tool) => tool.name !== "computer" && !isWorkerOmittedTool(tool.name));
+  return tools.filter((tool) => !isWorkerOmittedTool(tool.name));
 }
 
 export type WorkerBriefInput = {

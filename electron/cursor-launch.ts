@@ -1,5 +1,6 @@
 import type { EffortLevel, McpServerConfig, PermissionMode, SandboxProfile } from "../src/lib/types";
 import { APP_VERSION } from "../src/lib/app-info";
+import { launchedComputer, type ComputerSeat } from "../src/lib/computer-seat";
 import {
   WORKHORSE_CLIENT_CAPABILITIES,
   mergeMcpServers,
@@ -26,6 +27,7 @@ export type CursorLaunchInput = {
   cwd: string;
   mode: PermissionMode;
   sandbox?: SandboxProfile;
+  computer?: ComputerSeat;
   mcpServers?: McpServerConfig[];
   detect?: CursorLoginDetectInput;
   /** Which rules the CLI is launched with. A worker gets worker rules. */
@@ -70,9 +72,17 @@ export function resolveCursorEffort(effort: EffortLevel | string | null | undefi
   return "medium";
 }
 
-export function resolveCursorPermissionMode(mode: PermissionMode): "ask" | "agent" | "plan" {
+export function resolveCursorPermissionMode(
+  mode: PermissionMode,
+  sandbox: SandboxProfile = "off",
+  computer?: ComputerSeat | null,
+): "ask" | "agent" | "plan" {
   if (mode === "plan") return "plan";
-  if (mode === "always-approve" || mode === "accept-edits") return "agent";
+  if (mode === "always-approve") {
+    if (sandbox === "off" && computer !== undefined && launchedComputer(computer) !== "on") return "ask";
+    return "agent";
+  }
+  if (mode === "accept-edits") return "agent";
   return "ask";
 }
 
@@ -87,7 +97,7 @@ export function buildCursorLaunchSpec(input: CursorLaunchInput): GrokLaunchSpec 
   const prefixArgs = command ? resolveCursorPrefixArgs(input.detect, command) : [];
   const effort = resolveCursorEffort(input.effort);
   const model = resolveCursorModel(input.model, effort, { fast: input.fastMode === true });
-  const permissionMode = resolveCursorPermissionMode(input.mode);
+  const permissionMode = resolveCursorPermissionMode(input.mode, input.sandbox ?? "off", input.computer ?? "off");
   const argv = [...prefixArgs, "--model", model, "acp"];
   const builtIn = workhorseMcpServer(input.sessionId);
   const mcpServers = mergeMcpServers(input.mcpServers, builtIn);
@@ -103,7 +113,7 @@ export function buildCursorLaunchSpec(input: CursorLaunchInput): GrokLaunchSpec 
     cwd: input.cwd,
     model,
     effort,
-    alwaysApprove: input.mode === "always-approve",
+    alwaysApprove: input.mode === "always-approve" && permissionMode === "agent",
     sandbox: input.sandbox ?? "off",
     initializeParams: {
       protocolVersion: 1,

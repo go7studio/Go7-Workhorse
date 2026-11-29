@@ -2448,41 +2448,73 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
+  /**
+   * Write the desk now. A Chrome click cannot wait on the live-turn timer:
+   * quit only finishes a save the window has already sent.
+   */
+  const persistDeskNow = useCallback((next: AppState) => {
+    stateRef.current = next;
+    setState(next);
+    persistBody.current = next;
+    if (persistTimer.current) {
+      window.clearTimeout(persistTimer.current);
+      persistTimer.current = null;
+    }
+    persistDirtySince.current = null;
+    if (!window.workhorse?.saveState) return;
+    const saved = listedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
+    const activeSessionId =
+      next.activeSessionId && saved.some((session) => session.id === next.activeSessionId)
+        ? next.activeSessionId
+        : null;
+    persistSentRefs.current = new Map(saved.map((session) => [session.id, session]));
+    void window.workhorse
+      .saveState({
+        ...next,
+        sessions: saved,
+        activeSessionId,
+      })
+      .then((outcome) => {
+        if (outcome?.reset) persistSentRefs.current = new Map();
+      })
+      .catch(() => undefined);
+  }, []);
+
   const setComputer = useCallback((choice: ComputerChoice) => {
-    setState((current) => {
-      const live = current.sessions.find((item) => item.id === current.activeSessionId);
-      if (!live) return current;
-      const key = computerModelKey(live.provider, live.model, live.customBotId);
-      const always = new Set(current.settings.computerAlways);
-      if (choice === "always") {
-        if (key) always.add(key);
-        return {
-          ...current,
-          settings: { ...current.settings, computerAlways: [...always] },
-          sessions: current.sessions.map((item) => {
-            if (computerModelKey(item.provider, item.model, item.customBotId) !== key) return item;
-            if (item.id === live.id) return { ...item, computer: "on" as const, computerHold: undefined };
-            if (item.computerHold) return item;
-            return item.computer === "on" ? item : { ...item, computer: "on" as const };
-          }),
-        };
-      }
-      if (key) always.delete(key);
-      const computer = choice === "on" ? ("on" as const) : undefined;
-      const unchanged =
-        (live.computer === "on" ? "on" : "off") === (computer ?? "off") &&
-        !live.computerHold &&
-        current.settings.computerAlways.length === always.size;
-      if (unchanged) return current;
-      return {
+    const current = stateRef.current;
+    const live = current.sessions.find((item) => item.id === current.activeSessionId);
+    if (!live) return;
+    const key = computerModelKey(live.provider, live.model, live.customBotId);
+    const always = new Set(current.settings.computerAlways);
+    if (choice === "always") {
+      if (key) always.add(key);
+      persistDeskNow({
         ...current,
         settings: { ...current.settings, computerAlways: [...always] },
-        sessions: current.sessions.map((item) =>
-          item.id === live.id ? { ...item, computer, computerHold: undefined } : item,
-        ),
-      };
+        sessions: current.sessions.map((item) => {
+          if (computerModelKey(item.provider, item.model, item.customBotId) !== key) return item;
+          if (item.id === live.id) return { ...item, computer: "on" as const, computerHold: undefined };
+          if (item.computerHold) return item;
+          return item.computer === "on" ? item : { ...item, computer: "on" as const };
+        }),
+      });
+      return;
+    }
+    if (key) always.delete(key);
+    const computer = choice === "on" ? ("on" as const) : undefined;
+    const unchanged =
+      (live.computer === "on" ? "on" : "off") === (computer ?? "off") &&
+      !live.computerHold &&
+      current.settings.computerAlways.length === always.size;
+    if (unchanged) return;
+    persistDeskNow({
+      ...current,
+      settings: { ...current.settings, computerAlways: [...always] },
+      sessions: current.sessions.map((item) =>
+        item.id === live.id ? { ...item, computer, computerHold: undefined } : item,
+      ),
     });
-  }, []);
+  }, [persistDeskNow]);
 
   const setComputerDefault = useCallback((computer: ComputerSeat) => {
     const next = computer === "on" ? "on" : "off";
@@ -2705,38 +2737,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const elevatePeerReply = useRef<Map<string, (result: { text?: string; error?: string }) => void>>(new Map());
 
-  /**
-   * Write the desk now. A Chrome click cannot wait on the live-turn timer:
-   * quit only finishes a save the window has already sent.
-   */
-  const persistDeskNow = useCallback((next: AppState) => {
-    stateRef.current = next;
-    setState(next);
-    persistBody.current = next;
-    if (persistTimer.current) {
-      window.clearTimeout(persistTimer.current);
-      persistTimer.current = null;
-    }
-    persistDirtySince.current = null;
-    if (!window.workhorse?.saveState) return;
-    const saved = listedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
-    const activeSessionId =
-      next.activeSessionId && saved.some((session) => session.id === next.activeSessionId)
-        ? next.activeSessionId
-        : null;
-    persistSentRefs.current = new Map(saved.map((session) => [session.id, session]));
-    void window.workhorse
-      .saveState({
-        ...next,
-        sessions: saved,
-        activeSessionId,
-      })
-      .then((outcome) => {
-        if (outcome?.reset) persistSentRefs.current = new Map();
-      })
-      .catch(() => undefined);
-  }, []);
-
   const promptChromeAccess = useCallback((sessionId: string, name?: string) => {
     const id = sessionId.trim();
     if (!id) return;
@@ -2910,7 +2910,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             : current.lastModel,
       };
     });
-  }, []);
+    if ((pending?.tool === "computer" || pending?.tool === "workhorse_computer") && answer === "session") {
+      window.setTimeout(() => persistDeskNow(stateRef.current), 0);
+    }
+  }, [persistDeskNow]);
 
   const demoPermission = useCallback(() => {
     setState((current) => {
@@ -3570,7 +3573,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           customBotId: decision.customBotId,
           effort: decision.effort ?? withEffort(decision.provider, decision.model, session.effort),
         });
-        session = { ...routed, routingMode: "auto", routingDecision: decision };
+        session = withModelComputerAlways(
+          { ...routed, routingMode: "auto" as const, routingDecision: decision },
+          current.settings.computerAlways,
+        );
         const routedSession = session;
         const evidence = routingDecisionEvidence({
           candidates: routeCandidates,
@@ -7304,11 +7310,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               typeof (payload as { fast?: unknown }).fast === "boolean"
                 ? (payload as { fast: boolean }).fast === true
                 : priorWorker?.fastMode === true;
-            const childComputer = computerForSpawnedWorker({
-              parent: parent.computer,
-              handDown: payload.computer,
-              modelAlways: computerModelIsAlways(latest.settings.computerAlways, spec.provider, spec.model, spec.customBotId),
-            });
+            const childComputer =
+              spawnRole === "auditor" || spawnRole === "helper"
+                ? undefined
+                : computerForSpawnedWorker({
+                    parent: parent.computer,
+                    handDown: payload.computer,
+                    modelAlways: computerModelIsAlways(latest.settings.computerAlways, spec.provider, spec.model, spec.customBotId),
+                  });
+            const inheritedComputerGrants =
+              childComputer === "on"
+                ? [
+                    ...(priorWorker?.permissionGrants ?? []),
+                    ...(parent.permissionGrants ?? []).filter(
+                      (grant) =>
+                        grant.key.startsWith("computer:") &&
+                        (!grant.expiresAt || grant.expiresAt > startedAt) &&
+                        !(priorWorker?.permissionGrants ?? []).some((existing) => existing.key === grant.key),
+                    ),
+                  ]
+                : priorWorker?.permissionGrants;
             const nextBrain = {
               provider: spec.provider,
               model: spec.model,
@@ -7359,7 +7380,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 prior: priorWorker,
               }),
               ...(childComputer === "on" ? { computer: "on" as const } : { computer: undefined }),
-              computerHold: computerHandDown(payload.computer) ? undefined : (true as const),
+              ...(inheritedComputerGrants?.length ? { permissionGrants: inheritedComputerGrants } : {}),
+              computerHold: childComputer === "on" && computerHandDown(payload.computer) ? undefined : computerHandDown(payload.computer) ? undefined : (true as const),
               securityPolicy: parent.securityPolicy,
               environment,
               ...(childBound ? { boundFolder: childBound } : {}),

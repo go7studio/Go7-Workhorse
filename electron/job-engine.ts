@@ -56,6 +56,8 @@ export class DurableJobEngine {
   private timer: NodeJS.Timeout | null = null;
   /** Jobs and goals last written. `updatedAt` is not part of it: nothing reads that field back. */
   private persistedBody: string | null = null;
+  /** Last stamp written. A change in the same millisecond still moves forward. */
+  private lastStamp = 0;
 
   constructor(private readonly file: string, private readonly onDue?: (events: DurableJobEvent[]) => void) {
     this.load();
@@ -82,6 +84,7 @@ export class DurableJobEngine {
         try { atomicWriteJson(this.file, parsed); } catch { /* backup remains valid */ }
       }
       this.persistedBody = JSON.stringify(this.journalBody());
+      if (typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt)) this.lastStamp = parsed.updatedAt;
       return;
       } catch {
         continue;
@@ -101,10 +104,13 @@ export class DurableJobEngine {
     // A tick that did not change a job or a goal used to rewrite the file
     // anyway, because `updatedAt` is a fresh clock. Nothing reads it back.
     if (this.persistedBody === encoded && fs.existsSync(this.file)) return;
+    const now = Date.now();
+    const updatedAt = now > this.lastStamp ? now : this.lastStamp + 1;
+    this.lastStamp = updatedAt;
     const journal: JobJournal = {
       version: 1,
       ...body,
-      updatedAt: Date.now(),
+      updatedAt,
     };
     try {
       const previous = JSON.parse(fs.readFileSync(this.file, "utf8")) as Partial<JobJournal>;

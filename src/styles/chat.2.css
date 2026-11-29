@@ -2960,7 +2960,7 @@
   width: min(1080px, 94vw);
   padding: 16px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 18px;
+  border-radius: var(--radius-14);
   background: color-mix(in srgb, var(--bg-solid) 94%, #000);
   box-shadow: var(--shadow);
   animation: media-focus-rise 360ms var(--ease);
@@ -2973,7 +2973,7 @@
 }
 
 .media-focus-head strong {
-  font-size: var(--text-14, 14px);
+  font-size: var(--text-15);
   font-weight: 590;
 }
 
@@ -3010,7 +3010,7 @@
   gap: 4px;
   padding: 8px 4px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-10);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
@@ -3108,7 +3108,7 @@
   grid-template-columns: 72px minmax(0, 1fr);
   gap: 6px 10px;
   padding: 8px 10px;
-  border-radius: 12px;
+  border-radius: var(--radius-10);
   background: #111;
 }
 
@@ -3122,13 +3122,13 @@
 }
 
 .media-focus-sheet.is-prefix .media-prefix span {
-  font-size: 16px;
+  font-size: var(--text-15);
 }
 
 .media-focus-sheet.is-prefix .media-prefix input {
   width: 100%;
   padding: 18px 16px;
-  font-size: 18px;
+  font-size: var(--text-17);
 }
 
 .media-prefix label {
@@ -3147,7 +3147,7 @@
   min-width: 0;
   padding: 6px 8px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 8px;
+  border-radius: var(--radius-6);
   background: #000;
   color: #f4f4f5;
   font: inherit;
@@ -3156,7 +3156,7 @@
 
 .media-text-pop {
   position: absolute;
-  z-index: 4;
+  z-index: var(--z-raised);
   margin: 0;
 }
 
@@ -3167,7 +3167,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 22px;
+  font-size: var(--text-20);
   font-weight: 650;
   outline: none;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
@@ -3197,7 +3197,7 @@
 .media-audio-pop {
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-10);
   background: var(--bg-solid);
   box-shadow: var(--shadow);
 }
@@ -3277,7 +3277,7 @@
   padding: 12px 12px 12px 14px;
   overflow: visible;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-10);
   background: #000;
 }
 
@@ -3348,7 +3348,7 @@
 
 .media-note-edit em {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-6);
   background: color-mix(in srgb, var(--text) 8%, transparent);
   color: var(--text-tertiary);
   font-style: normal;
@@ -3449,11 +3449,11 @@
 
 .media-wave > span {
   position: absolute;
-  z-index: 2;
+  z-index: var(--z-raised);
   left: 6px;
   top: 4px;
   color: #fff;
-  font-size: 10px;
+  font-size: var(--text-11);
   font-weight: 590;
   pointer-events: none;
 }
@@ -3551,10 +3551,10 @@
   top: -20px;
   transform: translateX(-50%);
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-6);
   background: #111;
   color: #fff;
-  font-size: 10px;
+  font-size: var(--text-11);
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
@@ -3566,7 +3566,7 @@
   width: 8px;
   height: 8px;
   margin-top: 5px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
 }
 
 .media-lane-handle {
@@ -3576,10 +3576,10 @@
   width: 12px;
   margin-left: -6px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-6);
   background: var(--accent);
   cursor: ew-resize;
-  z-index: 2;
+  z-index: var(--z-raised);
 }
 
 .media-focus-compose {
@@ -3591,7 +3591,7 @@
   flex: 1;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-10);
   background: var(--bg-solid);
   color: var(--text);
   font: inherit;
@@ -3601,7 +3601,7 @@
 .media-focus-compose button {
   padding: 0 14px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-10);
   background: transparent;
   color: var(--text);
   font: inherit;

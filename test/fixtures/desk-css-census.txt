@@ -667,14 +667,14 @@ ac4ac4bdf75f  .tool-player-slot.is-video .tool-player-hit::after
 4305e10883ed  .tool-player-name
 f94892504183  .tool-frames img.tool-player, .tool-player
 a8f656e6c41b  .image-zoom.media-focus
-8355e335383c  .media-focus-sheet
+7f0d6fdb8a45  .media-focus-sheet
 85a61e1be15e  .media-focus-head
-bdbefe78dde6  .media-focus-head strong
+9bdcf483780e  .media-focus-head strong
 1614f9316fb1  .media-focus-head em
 9a24410d4635  .media-focus-body
 b6197dfbae4b  .media-stage-column
 52ffe45fe10c  .media-toolbox
-903db6636240  .media-toolbox button
+c989d0247951  .media-toolbox button
 d119abec0d5c  .media-toolbox button svg
 8a60b387a849  .media-toolbox button.is-on
 20af698e92cd  .media-annotate
@@ -686,19 +686,19 @@ ee1d277d63ae  .media-annotate button.is-erase.is-on
 6e22c58a7a6a  .media-focus-sheet.is-prefix .media-timeline, .media-focus-sheet.is-prefix .media-focus-compose, .media-focus-sheet.is-prefix .media-notes, .media-focus-sheet.is-prefix .media-annotate, .media-focus-sheet.is-prefix .media-audio-pop, .media-focus-sheet.is-prefix .media-focus-stage
 1b0d2565250a  .media-focus-sheet.is-prefix .media-focus-body
 6131336b8080  .media-focus-sheet.is-prefix .media-stage-column
-5aa3b1424874  .media-prefix
+1eba040d2d67  .media-prefix
 496a29e26650  .media-focus-sheet.is-prefix .media-prefix
-79741bc81f18  .media-focus-sheet.is-prefix .media-prefix span
-f1d476a199d1  .media-focus-sheet.is-prefix .media-prefix input
+9bd5483262a3  .media-focus-sheet.is-prefix .media-prefix span
+8890b2fff65c  .media-focus-sheet.is-prefix .media-prefix input
 89a39ecc80dc  .media-prefix label
 f53edbcdb7c8  .media-prefix span
-477b452b4a2d  .media-prefix input
-e6829f30d849  .media-text-pop
-52c14dc640af  .media-text-pop input
+23051572bd82  .media-prefix input
+011bd0f0f138  .media-text-pop
+632f630ab723  .media-text-pop input
 08f4808b1a1e  .media-ink
 6fdb2f714f3b  .media-annotate .media-ink button
 9141c909eae5  .media-annotate .media-ink button.is-on
-ee1ecab94840  .media-audio-pop
+06202f7075b3  .media-audio-pop
 f15869573d00  .media-audio-pop.is-warn
 cce43570c1c7  .media-audio-pop p, .media-audio-pop ul
 98b74079f2aa  .media-audio-pop ul
@@ -708,7 +708,7 @@ cfc304be4d22  .media-focus-stage
 0d36d7ab0bfa  .media-focus-draw
 ed55135d4922  .media-focus-draw.is-armed
 7c0f86ab5456  .media-focus-draw.is-erase
-82e0a6262b3c  .media-notes
+69aa223e65f7  .media-notes
 e100ee05c797  .media-notes h3
 0d14621ef564  .media-notes p
 bc9501f005ab  .media-notes ol
@@ -716,7 +716,7 @@ bc9501f005ab  .media-notes ol
 07918f760ce9  .media-notes li.is-on
 e9a1cd040806  .media-notes li button:not(.media-note-edit)
 5ac4783b0cb2  .media-note-edit
-e0bef1165232  .media-note-edit em
+37679e77ef95  .media-note-edit em
 a9fd68747ac5  .media-note-edit span
 c39444600697  .media-note-edit.is-on em
 6b257f75af41  .media-timeline
@@ -730,7 +730,7 @@ b1f5713acc8f  .media-lane
 54cc5008b97c  .media-wave-slot
 c27d831eb97e  .media-wave-slot.is-open
 489fba705a6a  .media-wave
-ba0c6b6f7b72  .media-wave > span
+561e0cb6c4cb  .media-wave > span
 d397feae505c  .media-wave-field
 eacd51f82db3  .media-wave-line
 48d782e3c2b2  .media-wave-shape
@@ -743,12 +743,12 @@ d4c675c59cc0  .media-wave-span
 eab22c9f1463  .media-lane-region
 0553d4de69b8  .media-lane-region, .media-lane-region.is-saved, .media-lane-film, .media-lane-film img, .media-wave, .media-wave-field
 1f8bca7d2fd2  .media-lane-region.is-saved
-00d2626e6635  .media-lane-readout
-0dda0a6d8d86  .media-notes li i
-3978e51f4468  .media-lane-handle
+b56ddb722f18  .media-lane-readout
+2c739c217fe5  .media-notes li i
+2530bd213e37  .media-lane-handle
 a9c77021d675  .media-focus-compose
-b97d3ef52a1d  .media-focus-compose input
-f7570db470b0  .media-focus-compose button
+164c3ed619d5  .media-focus-compose input
+f8ecd7b9a600  .media-focus-compose button
 ecf4252f6407  .media-focus-done
 6df20c028a75  .media-note-chip
 8135911d65f7  .composer-thumb.media-note-slot

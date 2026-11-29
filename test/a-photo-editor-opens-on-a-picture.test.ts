@@ -8,7 +8,7 @@ import { chatClip, chatPhoto, photoFromPath } from "../src/ui/PhotoEdit";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("a local picture opens in the photo editor and a clip does not", () => {
-  const photo = photoFromPath("C:\\Users\\lgovo\\AppData\\Local\\Temp\\desk-photo.png");
+  const photo = photoFromPath("C:\\Users\\ada\\AppData\\Local\\Temp\\desk-photo.png");
   assert.equal(photo?.image.kind, "image");
   assert.equal(photo?.image.name, "desk-photo.png");
   assert.match(photo?.src ?? "", /workhorse-media:\/\/local\/\?p=/);

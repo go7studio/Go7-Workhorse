@@ -8,7 +8,7 @@ import { mergeStreamChunk } from "../src/lib/stream-commit";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-const LEFT = "![clip](C:\\Users\\lgovo\\App";
+const LEFT = "![clip](C:\\Users\\ada\\App";
 const RIGHT = "Data\\Local\\Temp\\workhorse-video-check.mp4)";
 
 test("a streamed Windows path is not split at a capital letter", () => {

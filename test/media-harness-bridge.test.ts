@@ -8,6 +8,7 @@ import { hydrateChatImage, offloadChatImage } from "../electron/attachment-store
 import { executeCustomTool } from "../electron/custom-tools";
 import { formatMediaClock, parseFocusRangesFromNotes, pickFrameTimestamps, resolveMediaBinary } from "../electron/media-bridge";
 import { attachmentRequirements, routingProfileForModel } from "../src/lib/routing";
+import { buildAcpPrompt } from "../src/lib/images";
 import type { ChatImage } from "../src/lib/types";
 
 test("resolveMediaBinary checks macOS Homebrew and Windows WinGet ffmpeg paths", () => {
@@ -208,4 +209,43 @@ test("inspect_media blocks UNC paths and stays scoped to workspace or attached m
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("buildAcpPrompt, buildAnthropicBody, and buildOpenAiBody preserve video frames alongside media summary text", () => {
+  const enrichedVideo: ChatImage = {
+    id: "v-summary",
+    name: "clip.mp4",
+    mimeType: "video/mp4",
+    kind: "video",
+    data: "",
+    sourcePath: "/tmp/clip.mp4",
+    text: "Media file: clip.mp4 (/tmp/clip.mp4)\nStream: 3.0s, 640x360\nExtracted 2 keyframes",
+    derivedImages: [
+      { id: "kf-1", name: "clip.mp4 @ 0:00.5", mimeType: "image/jpeg", kind: "image", data: Buffer.from("frame-1").toString("base64") },
+      { id: "kf-2", name: "clip.mp4 @ 0:02.5", mimeType: "image/jpeg", kind: "image", data: Buffer.from("frame-2").toString("base64") },
+    ],
+  };
+
+  const acp = buildAcpPrompt("Describe the clip", [enrichedVideo]);
+  const acpImages = acp.filter((block) => block.type === "image");
+  const acpText = acp.filter((block) => block.type === "text").map((block) => (block as { text: string }).text).join("\n");
+  assert.equal(acpImages.length, 2, "ACP prompt must keep all video derived keyframes when text summary is set");
+  assert.match(acpText, /Media file: clip\.mp4/);
+
+  const anthropic = buildAnthropicBody({
+    model: "claude-sonnet-4-6",
+    messages: [{ role: "user", text: "Describe", images: [enrichedVideo] }],
+  }) as { messages: Array<{ content: Array<{ type: string; text?: string }> }> };
+  const anthBlocks = anthropic.messages[0]!.content;
+  assert.equal(anthBlocks.filter((b) => b.type === "image").length, 2);
+  assert.ok(anthBlocks.some((b) => b.type === "text" && b.text?.includes("Media file: clip.mp4")));
+
+  const openai = buildOpenAiBody({
+    model: "gpt-5.4",
+    baseUrl: "https://api.example.test/v1",
+    messages: [{ role: "user", text: "Describe", images: [enrichedVideo] }],
+  }) as { messages: Array<{ content: Array<{ type: string; text?: string }> }> };
+  const oaBlocks = openai.messages.at(-1)!.content;
+  assert.equal(oaBlocks.filter((b) => b.type === "image_url").length, 2);
+  assert.ok(oaBlocks.some((b) => b.type === "text" && b.text?.includes("Media file: clip.mp4")));
 });

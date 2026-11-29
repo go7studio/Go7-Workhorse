@@ -891,7 +891,7 @@ export function buildAcpPrompt(text: string, images: ChatImage[] = []): AcpConte
       blocks.push({ type: "text", text: attachmentPromptBlock(image) });
       continue;
     }
-    if (image.kind === "file" || (image.text && !isPicture(image))) {
+    if (image.kind === "file" || (image.text && !isPicture(image) && !image.derivedImages?.length && image.kind !== "video" && image.kind !== "audio")) {
       if (image.text) blocks.push({ type: "text", text: filePromptBlock(image) });
       else if (image.sourcePath) blocks.push({ type: "text", text: attachmentPromptBlock(image) });
       continue;
@@ -905,6 +905,7 @@ export function buildAcpPrompt(text: string, images: ChatImage[] = []): AcpConte
       continue;
     }
     blocks.push({ type: "text", text: attachmentPromptBlock(image) });
+    if (image.text) blocks.push({ type: "text", text: image.text });
     for (const frame of image.derivedImages ?? []) {
       if (frame.data && frame.mimeType) blocks.push({ type: "image", mimeType: frame.mimeType, data: frame.data });
     }

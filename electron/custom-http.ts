@@ -321,6 +321,7 @@ function anthropicAttachmentBlocks(
   }
   return [
     { type: "text", text: attachmentPromptBlock(attachment) },
+    ...(attachment.text ? [{ type: "text", text: attachment.text }] : []),
     ...(allowImages ? (attachment.derivedImages ?? []).filter((frame) => frame.data).map(imageBlock) : []),
   ];
 }
@@ -349,6 +350,7 @@ function openAiAttachmentBlocks(
   }
   return [
     { type: "text", text: attachmentPromptBlock(attachment) },
+    ...(attachment.text ? [{ type: "text", text: attachment.text }] : []),
     ...(allowImages
       ? (attachment.derivedImages ?? []).filter((frame) => frame.data).map((frame) => ({
           type: "image_url",

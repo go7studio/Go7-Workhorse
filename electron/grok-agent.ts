@@ -2106,10 +2106,11 @@ export class GrokAgent {
       });
       return;
     }
-    this.handlers.onPermission?.(ask);
-    const answer = await new Promise<PermissionAnswer>((resolve) => {
+    const answerPromise = new Promise<PermissionAnswer>((resolve) => {
       this.permissionWaiters.set(requestId, resolve);
     });
+    this.handlers.onPermission?.(ask);
+    const answer = await answerPromise;
     this.permissionWaiters.delete(requestId);
     if (answer === "deny") this.noteToolRefusal(`Denied: ${ask.tool}${ask.detail ? `. ${ask.detail}` : ""}`);
     const optionId = pickPermissionOptionId(options, answer);

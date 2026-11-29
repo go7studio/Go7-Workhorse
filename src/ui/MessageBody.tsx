@@ -5,7 +5,10 @@ import { safeExternalUrl } from "../lib/open-external";
 import { copyText } from "../lib/copy-text";
 import { harvestFilePath } from "../lib/project-edits";
 import { editFromMention, isOpenableSource, useFileOpen } from "./FileOpen";
+import type { ChatImage } from "../lib/types";
+import { chatClip, chatPhoto, sendMediaNote, usePhotoEdit } from "./PhotoEdit";
 import { ImageZoom } from "./ImageZoom";
+import { MediaFocus } from "./MediaFocus";
 
 function openWebUrl(url: string) {
   if (window.workhorse?.openExternal) {
@@ -78,6 +81,7 @@ function MdImage({
 }) {
   const [src, setSrc] = useState(() => mdImageInitialSrc(href, { cwd, vendorSessionId }));
   const load = useMediaLoad(src);
+  const openPhoto = usePhotoEdit();
   useEffect(() => {
     const next = mdImageInitialSrc(href, { cwd, vendorSessionId });
     setSrc(next);
@@ -94,10 +98,12 @@ function MdImage({
     return <span className="md-image-pending" aria-hidden="true" />;
   }
   if (load.failed) return <MediaFallback label={alt} path={href} />;
+  const photo: ChatImage = chatPhoto(href, alt, load.src);
   return (
     <figure className="md-figure">
       <ImageZoom className="md-image" src={load.src} alt={alt} decoding="async" loading="lazy" onError={load.onError} />
       {alt ? <figcaption>{alt}</figcaption> : null}
+      <button type="button" className="md-photo-edit" onClick={() => openPhoto(photo, load.src)}>Edit photo</button>
     </figure>
   );
 }
@@ -121,12 +127,8 @@ export function MdPlayable({
   const load = useMediaLoad(src);
   if (!src || load.waiting) return <span className="md-image-pending" aria-hidden="true" />;
   if (load.failed) return <MediaFallback label={alt} path={href} />;
-  const media =
-    kind === "audio" ? (
-      <audio className="md-audio" src={load.src} controls preload="metadata" aria-label={alt || undefined} onError={load.onError} />
-    ) : (
-      <video className="md-video" src={load.src} controls preload="metadata" playsInline aria-label={alt || undefined} onError={load.onError} />
-    );
+  if (kind === "video") return <MediaFocus image={chatClip(href, alt)} src={load.src} onDrop={sendMediaNote} />;
+  const media = <audio className="md-audio" src={load.src} controls preload="metadata" aria-label={alt || undefined} onError={load.onError} />;
   if (!caption) return media;
   return (
     <figure className="md-figure">

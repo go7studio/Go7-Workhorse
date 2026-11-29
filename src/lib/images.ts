@@ -382,10 +382,14 @@ export function normalizeImages(raw: unknown): ChatImage[] {
         mimeType: imageType,
         data,
         kind: "image",
+        ...(text.startsWith("Direct attention:") ? { text } : {}),
         ...(folder ? { folder } : {}),
         ...(folderPath ? { folderPath } : {}),
         ...(sourcePath ? { sourcePath } : {}),
         ...(typeof record.size === "number" && record.size >= 0 ? { size: record.size } : {}),
+        ...(Array.isArray(record.derivedImages) && record.derivedImages.length > 0
+          ? { derivedImages: normalizeImages(record.derivedImages).filter((row) => row.kind === "image") }
+          : {}),
       });
     } else if (kind === "document" || kind === "audio" || kind === "video") {
       const data = typeof record.data === "string" ? record.data.replace(/^data:[^;]+;base64,/, "") : "";
@@ -890,7 +894,11 @@ export function buildAcpPrompt(text: string, images: ChatImage[] = []): AcpConte
       continue;
     }
     if (isPicture(image) && image.data && image.mimeType) {
-      blocks.push({ type: "image", mimeType: image.mimeType, data: image.data });
+      const note = image.text?.startsWith("Direct attention:") ? image.text : "";
+      if (note) blocks.push({ type: "text", text: note });
+      for (const sample of note ? [image, ...(image.derivedImages ?? [])] : [image]) {
+        if (sample.data && sample.mimeType) blocks.push({ type: "image", mimeType: sample.mimeType, data: sample.data });
+      }
       continue;
     }
     blocks.push({ type: "text", text: attachmentPromptBlock(image) });

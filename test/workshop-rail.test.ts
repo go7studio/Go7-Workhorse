@@ -18,6 +18,8 @@ import {
   type Widget,
 } from "../src/lib/workshop-pack";
 import { PaintCard, PaintWidget } from "../src/ui/workshop-paint";
+import { BROWSER_PANE, evenPaneWidth } from "../src/lib/pane";
+import { closeBrowserPage, closeBrowserPages, openBrowserPage, openNewBrowserTab, selectBrowserPage } from "../src/ui/pane-browser";
 import { WorkshopRail } from "../src/ui/WorkshopRail";
 import { clipLog, feedAge, feedTone, flagWords, joinParts, primaryStatus, probeRows } from "../src/ui/workshop-live";
 
@@ -381,9 +383,82 @@ test("empty / all-Off rail is hidden until a pack is On", () => {
   assert.doesNotMatch(html, /workshop-manage-sheet/);
 });
 
+test("the Browser button opens its pages when no pack is On", () => {
+  const pane = readFileSync(path.join(ROOT, "src", "ui", "SessionPane.tsx"), "utf8");
+  const fn = pane.slice(pane.indexOf("const openBrowser"), pane.indexOf("const toggleWorkshopPane"));
+  assert.doesNotMatch(fn, /if \(!browser\.host\) return/);
+  assert.match(fn, /openBrowserPage\(\{ id: "start", title: "New tab" \}\)/);
+  openBrowserPage({ id: "start", title: "New tab" });
+  try {
+    const html = render(createElement(WorkshopRail));
+    assert.match(html, /aria-label="Browser"/);
+    assert.match(html, /Resize browser/);
+    assert.match(html, /New tab/);
+    assert.match(html, /browser-start/);
+    assert.match(html, /Review/);
+    assert.match(html, /Terminal/);
+    assert.match(html, /3D/);
+    assert.match(html, /Blender/);
+    assert.match(html, />Workshop</);
+    assert.doesNotMatch(html, /Turn on/);
+    assert.doesNotMatch(html, /Workshop rail/);
+  } finally {
+    closeBrowserPage("start");
+  }
+});
+
+test("a second New tab is its own page, and Workshop shows with no pack On", () => {
+  openNewBrowserTab();
+  openNewBrowserTab();
+  selectBrowserPage("workshop");
+  try {
+    const html = render(createElement(WorkshopRail));
+    assert.equal(html.split(">New tab<").length - 1, 2);
+    assert.match(html, /No packs are on/);
+    assert.match(html, />Manage</);
+  } finally {
+    closeBrowserPages("start");
+    closeBrowserPage("workshop");
+  }
+});
+
+test("tab close and add use a tight hover target", () => {
+  const css = deskCss();
+  assert.match(css, /\.pane-tab \.pane-tab-close,\s*\.pane-tabbar \.pane-tab-add \{[^}]*width:\s*18px/s);
+  assert.match(css, /\.pane-tab \.pane-tab-close,\s*\.pane-tabbar \.pane-tab-add \{[^}]*border-radius:\s*999px/s);
+  assert.match(css, /\.pane-tab-add:focus-visible,\s*\.pane-tab-close:focus-visible \{[^}]*outline-offset:\s*0/s);
+  assert.match(css, /\.pane-tab-mark-ring \{[^}]*fill:\s*transparent/s);
+  openBrowserPage({ id: "start", title: "New tab" });
+  try {
+    const html = render(createElement(WorkshopRail));
+    assert.match(html, /class="pane-tab-close"[\s\S]*?class="pane-tab-mark"[\s\S]*?cx="9" cy="9"/);
+    assert.match(html, /class="pane-tab-add"[\s\S]*?class="pane-tab-mark"[\s\S]*?M9 5\.7 V12\.3/);
+    assert.doesNotMatch(html, /pane-tab-close"[^>]*>\s*×/);
+    assert.doesNotMatch(html, /pane-tab-add"[^>]*>\s*\+/);
+  } finally {
+    closeBrowserPage("start");
+  }
+});
+
+test("the browser opens onto an even share of the room beside the sidebar", () => {
+  assert.equal(evenPaneWidth(1400), 700);
+  assert.equal(evenPaneWidth(500), BROWSER_PANE.min);
+  assert.equal(evenPaneWidth(4000), BROWSER_PANE.max);
+  assert.equal(evenPaneWidth(0), BROWSER_PANE.fallback);
+  assert.equal(evenPaneWidth(Number.NaN), BROWSER_PANE.fallback);
+  const css = deskCss();
+  const sidebar = readFileSync(path.join(ROOT, "src", "styles", "sidebar.css"), "utf8");
+  assert.match(sidebar, /@property --browser-track/);
+  assert.match(sidebar, /\.workspace\.is-browser-open \{[^}]*--browser-track 1400ms var\(--ease\)/s);
+  assert.match(css, /\.workshop-rail\.is-browser \{[^}]*width:\s*100%/s);
+  const rail = readFileSync(path.join(ROOT, "src", "ui", "WorkshopRail.tsx"), "utf8");
+  assert.match(rail, /evenPaneWidth/);
+  assert.match(rail, /--browser-track/);
+});
+
 test("rail source exposes Manage on collapsed/expanded; empty hides the rail; sheet is Manage packs", () => {
   const rail = readFileSync(path.join(ROOT, "src", "ui", "WorkshopRail.tsx"), "utf8");
-  assert.match(rail, /if \(on\.length === 0\) return null/);
+  assert.match(rail, /if \(on\.length === 0 && browser\.pages\.length === 0 && !browser\.workshop\) return null/);
   assert.doesNotMatch(rail, /workshop-rail-add-packs/);
   assert.doesNotMatch(rail, /workshop-rail-turn-on/);
   assert.doesNotMatch(rail, /Add packs/);
@@ -437,7 +512,8 @@ test("WorkshopBlock sheet hides link-head; Installed/Available accordion; Retry 
   assert.match(block, /expandedId/);
   assert.match(block, /toggleExpanded/);
   assert.match(block, /workshop-row-hit/);
-  assert.match(block, /workshop-pack-mark/);
+  assert.match(block, /workshop-facts/);
+  assert.doesNotMatch(block, /workshop-pack-mark/);
   assert.match(block, /activeRef|pendingRef/);
   assert.match(block, /className="tiny primary"/);
   assert.match(block, /needsUpdate \? "Update" : "Install"/);
@@ -458,7 +534,7 @@ test("ADV A–F: all-Off honesty, Remove confirm, Available name, sheet Detach h
   const rail = readFileSync(path.join(ROOT, "src", "ui", "WorkshopRail.tsx"), "utf8");
   const block = readFileSync(path.join(ROOT, "src", "ui", "WorkshopBlock.tsx"), "utf8");
   // A: nothing On → rail hidden; Install / Turn on live in Settings → Workshop.
-  assert.match(rail, /if \(on\.length === 0\) return null/);
+  assert.match(rail, /if \(on\.length === 0 && browser\.pages\.length === 0 && !browser\.workshop\) return null/);
   assert.doesNotMatch(rail, /workshop-rail-turn-on/);
   assert.doesNotMatch(rail, /workshopList/);
   assert.doesNotMatch(rail, /zeroInstalled/);
@@ -467,9 +543,9 @@ test("ADV A–F: all-Off honesty, Remove confirm, Available name, sheet Detach h
   assert.match(block, /removeConfirmId/);
   assert.match(block, /Confirm remove/);
   assert.match(block, /setRemoveConfirmId\(pack\.id\)/);
-  // C: Available catalog shows catalogDisplayName; id only in expanded meta.
+  // C: Available catalog shows catalogDisplayName, not the raw id as the title.
   assert.match(block, /catalogDisplayName\(entry\.id\)/);
-  assert.match(block, /vLabel\(entry\.version\)\} · \{entry\.id\}/);
+  assert.match(block, /workshop-fact-k">Author</);
   // D: Detach only in settings link-head (hidden when surface=sheet).
   assert.match(block, /surface="sheet"|inSheet/);
   assert.match(block, /Detach is Settings \/ live-rail only/);
@@ -492,7 +568,8 @@ test("simple rows: Installed/Available accordion, no default essays, hide same-v
   const css = deskCss();
   const paint = readFileSync(path.join(ROOT, "src", "ui", "workshop-paint.tsx"), "utf8");
   // 1: Collapsed Installed/Available = mark + title + one-liner (catalog summary / pack.description, clamped).
-  assert.match(block, /workshop-pack-mark/);
+  assert.match(block, /workshop-facts/);
+  assert.doesNotMatch(block, /workshop-pack-mark/);
   assert.match(block, /workshop-row-title/);
   assert.match(block, /workshop-row-one-liner/);
   assert.match(block, /workshop-row-copy/);

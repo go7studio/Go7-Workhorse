@@ -1,10 +1,13 @@
 import { memo, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { splitGoalCommand } from "../lib/commands";
 import { attachmentLabel, groupAttachments, imageSrc, isPicture } from "../lib/images";
 import { peerPromptParts } from "../lib/session-bridge";
 import { useStoreSelector } from "../lib/store";
 import type { ChatImage, ChatMessage } from "../lib/types";
 import { ImageZoom } from "./ImageZoom";
+import { isMediaNote, MediaNoteCard, noteIsParked, videoNoteFor } from "./MediaFocus";
+import { usePhotoEdit } from "./PhotoEdit";
 import { useMediaPaintReady } from "./MediaPaint";
 import { MdPlayable, MessageBody } from "./MessageBody";
 import { copyText } from "../lib/copy-text";
@@ -13,22 +16,31 @@ import { TurnActions } from "./TurnActions";
 
 function DeferredChatImage({ image }: { image: ChatImage }) {
   const ready = useMediaPaintReady();
+  const openPhoto = usePhotoEdit();
   if (!ready) return <span className="say-image-pending" aria-hidden="true" />;
-  return <ImageZoom className="say-image" src={imageSrc(image)} alt={image.name} />;
+  const src = imageSrc(image);
+  return (
+    <span className="say-photo">
+      <ImageZoom className="say-image" src={src} alt={image.name} />
+      <button type="button" className="say-photo-edit" onClick={() => openPhoto(image, src)}>Edit photo</button>
+    </span>
+  );
 }
 
 function DiskMedia({
   file,
   cwd,
   vendorSessionId,
+  note,
 }: {
   file: ChatImage;
   cwd?: string;
   vendorSessionId?: string;
+  note?: ChatImage;
 }) {
   const source = file.sourcePath?.trim() ?? "";
   if ((file.kind === "audio" || file.kind === "video") && source) {
-    return (
+    const player = (
       <MdPlayable
         href={source}
         alt={file.name}
@@ -37,6 +49,16 @@ function DiskMedia({
         vendorSessionId={vendorSessionId}
         caption={false}
       />
+    );
+    if (!note) return player;
+    return (
+      <div className="say-video">
+        {player}
+        <div className="say-video-mark">
+          <MediaNoteCard image={note} />
+          <em>Modified</em>
+        </div>
+      </div>
     );
   }
   return (
@@ -53,6 +75,7 @@ type UserTurnStore = {
   clearEditMessage: () => void;
   resendFrom: (id: string, text: string) => void;
   forkFrom: (id: string) => void;
+  rewindTo: (id: string) => void;
 };
 
 const sameUserTurnStore = (left: UserTurnStore, right: UserTurnStore) =>
@@ -60,7 +83,8 @@ const sameUserTurnStore = (left: UserTurnStore, right: UserTurnStore) =>
   left.requestEditMessage === right.requestEditMessage &&
   left.clearEditMessage === right.clearEditMessage &&
   left.resendFrom === right.resendFrom &&
-  left.forkFrom === right.forkFrom;
+  left.forkFrom === right.forkFrom &&
+  left.rewindTo === right.rewindTo;
 
 export const UserTurn = memo(function UserTurn({
   message,
@@ -79,9 +103,11 @@ export const UserTurn = memo(function UserTurn({
     clearEditMessage: desk.clearEditMessage,
     resendFrom: desk.resendFrom,
     forkFrom: desk.forkFrom,
+    rewindTo: desk.rewindTo,
   }), sameUserTurnStore);
   const editing = store.editing;
   const [draft, setDraft] = useState(message.text);
+  const [rewindAsk, setRewindAsk] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -175,10 +201,14 @@ export const UserTurn = memo(function UserTurn({
                       {group.files.length} file{group.files.length === 1 ? "" : "s"}
                     </em>
                   </span>
+                ) : isMediaNote(group.file) ? (
+                  noteIsParked(group.file, message.images ?? [])
+                    ? null
+                    : <MediaNoteCard key={group.file.id} image={group.file} />
                 ) : isPicture(group.file) ? (
                   <DeferredChatImage key={group.file.id} image={group.file} />
                 ) : (
-                  <DiskMedia key={group.file.id} file={group.file} cwd={cwd} vendorSessionId={vendorSessionId} />
+                  <DiskMedia key={group.file.id} file={group.file} cwd={cwd} vendorSessionId={vendorSessionId} note={videoNoteFor(group.file, message.images)} />
                 ),
               )}
             </div>
@@ -201,9 +231,36 @@ export const UserTurn = memo(function UserTurn({
                 ...(peer ? [] : [{ id: "edit", label: "Edit", run: () => store.requestEditMessage(message.id) }]),
                 { id: "copy", label: "Copy", run: () => copyText(peer?.text ?? message.text) },
                 { id: "fork", label: "Fork", run: () => store.forkFrom(message.id) },
+                { id: "rewind", label: "Rewind", run: () => { setRewindAsk(true); return false; } },
               ]
         }
       />
+      {rewindAsk
+        ? createPortal(
+            <div className="palette-overlay permission-overlay" role="dialog" aria-modal="true" aria-label="Rewind">
+              <div className="permission-card">
+                <strong>Rewind to this prompt?</strong>
+                <span>Later messages are removed, and files those turns changed go back.</span>
+                <div className="actions">
+                  <button className="tiny" type="button" onClick={() => setRewindAsk(false)}>
+                    Cancel
+                  </button>
+                  <button
+                    className="primary"
+                    type="button"
+                    onClick={() => {
+                      setRewindAsk(false);
+                      store.rewindTo(message.id);
+                    }}
+                  >
+                    Rewind
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </article>
   );
 });

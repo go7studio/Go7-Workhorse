@@ -57,7 +57,7 @@ test("Workshop manage: Settings tab secondary, rail Manage primary; not a dock, 
   assert.doesNotMatch(watch, /WorkshopBlock|workshop-rail/i);
   const rail = read("src/ui/WorkshopRail.tsx");
   assert.match(rail, /workshop-rail-manage/);
-  assert.match(rail, /if \(on\.length === 0\) return null/);
+  assert.match(rail, /if \(on\.length === 0 && browser\.pages\.length === 0 && !browser\.workshop\) return null/);
   assert.doesNotMatch(rail, /workshop-rail-add-packs/);
   assert.doesNotMatch(rail, /workshop-rail-turn-on/);
   assert.doesNotMatch(rail, /Add packs/);
@@ -102,7 +102,7 @@ test("no pack code runs: the renderer paints a closed vocabulary and computes no
   for (const [rel, text] of [["WorkshopRail.tsx", rail], ["workshop-paint.tsx", paint], ["WorkshopBreakout.tsx", breakout], ["workshop-live.ts", live]] as const) {
     assert.doesNotMatch(text, /dangerouslySetInnerHTML|<iframe|<webview|eval\(|new Function|import\(/, rel);
     assert.doesNotMatch(text, /resolveBinding\([^)]*\)\s*[-+*/]/, `${rel}: arithmetic on a document value`);
-    assert.doesNotMatch(text, /Turn off|updateWorkshop|job\.start|job\.stop|ssh|\blease\w*\(|\broute\w*\(|\bstart\w*\(|\bstop\w*\(/, rel);
+    assert.doesNotMatch(text, /Turn off|updateWorkshop|job\.start|job\.stop|ssh|\blease\w*\(|\broute\w*\(|\bstart\w*\(|\bstop(?!Propagation)\w*\(/, rel);
     assert.doesNotMatch(text, /sparkline|history|series/i, rel);
   }
   assert.match(rail, /PaintWidget/);
@@ -177,10 +177,14 @@ test("Workshop manage/rail copy uses packs/modules only — no user-visible skil
   assert.match(block, /pack-row/);
   assert.doesNotMatch(block, /skills-list|skill-row/);
   assert.match(block, /Install a pack from Available\./);
-  assert.match(block, /Add-ons for this desk\. Catalog is shared; installs stay local\./);
-  assert.match(block, /None installed/);
-  assert.match(block, /Installed\. Turn it on from a chat's Workshop\./);
-  assert.match(block, /workshop-pack-status">\{enableHere \? "Off" : "Installed"\}/);
+  assert.match(block, /workshop-fact-k">Pack</);
+  assert.match(block, /workshop-fact-k">Workhorse</);
+  assert.match(block, /aria-label="Filter catalog"/);
+  assert.doesNotMatch(block, /Add-ons for this desk/);
+  assert.match(block, /packs\.length > 0/);
+  assert.doesNotMatch(block, /None installed/);
+  assert.doesNotMatch(block, /Installed\. Turn it on from a chat's Workshop\./);
+  assert.match(block, />\s*Uninstall\s*</);
   assert.match(block, /aria-label="Search catalog"/);
   assert.match(block, /pack-card-grid/);
   assert.match(block, /Updated · Off\./);

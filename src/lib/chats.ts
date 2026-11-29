@@ -315,6 +315,173 @@ export function applyDeleteDeskChat(
   return { ok: true, sessions: next, deleted: target };
 }
 
+const CALLER_DELETE_REFUSAL =
+  "Refused to delete this chat. A bulk list that includes this title or “this one” cannot delete the calling chat. Pass onlyThis=true only if the user asked to delete this chat alone.";
+
+export type DeleteWaveItem = {
+  chat?: string;
+  ids?: readonly string[];
+  scope?: string;
+  chats?: string;
+  fromSessionId?: string;
+  onlyThis?: boolean;
+};
+
+export type DeleteWaveReply = { ok: true; text: string } | { ok: false; error: string };
+
+/**
+ * Every delete in one burst, against one session list. One filter removes the
+ * named chats and the workers they spawned. The calling chat stays unless that
+ * request is the only target and onlyThis is set.
+ */
+export function applyDeleteWave(
+  sessions: Session[],
+  items: readonly DeleteWaveItem[],
+): { sessions: Session[]; replies: DeleteWaveReply[] } {
+  const removeIds = new Set<string>();
+  const replies: DeleteWaveReply[] = [];
+  const looseCache = new Map<string, ReturnType<typeof applyDeleteLooseDeskChats>>();
+
+  const looseReply = (applied: Extract<ReturnType<typeof applyDeleteLooseDeskChats>, { ok: true }>): DeleteWaveReply => ({
+    ok: true,
+    text: JSON.stringify(
+      {
+        ok: true,
+        scope: "loose",
+        deleted: applied.deleted.map((item) => item.title),
+        kept: applied.kept?.title ?? null,
+        howToUse:
+          applied.deleted.length > 0
+            ? `Deleted ${applied.deleted.length} loose chat(s). This chat was kept. Chats in a project were not touched.`
+            : "No other loose chats to delete. This chat was kept.",
+      },
+      null,
+      2,
+    ),
+  });
+
+  for (const item of items) {
+    if (isLooseDeleteScope({ scope: item.scope, chat: item.chat, chats: item.chats })) {
+      const fromId = item.fromSessionId?.trim() || "";
+      let applied = looseCache.get(fromId);
+      if (!applied) {
+        applied = applyDeleteLooseDeskChats(sessions, { fromSessionId: fromId });
+        looseCache.set(fromId, applied);
+      }
+      if (!applied.ok) {
+        replies.push({ ok: false, error: applied.error });
+        continue;
+      }
+      for (const session of sessions) {
+        if (!applied.sessions.some((row) => row.id === session.id)) removeIds.add(session.id);
+      }
+      replies.push(looseReply(applied));
+      continue;
+    }
+
+    const queries = waveQueries(item);
+    const fromId = item.fromSessionId?.trim() || "";
+    const onlyThis = item.onlyThis === true;
+    if (queries.length === 0) {
+      if (onlyThis && fromId) {
+        const self = sessions.find((session) => session.id === fromId && typeof session.archivedAt !== "number");
+        if (!self) {
+          replies.push({ ok: false, error: "No chat is selected to delete." });
+        } else {
+          removeIds.add(self.id);
+          replies.push(singleDeletedReply(self));
+        }
+      } else {
+        replies.push({
+          ok: false,
+          error: "chat title or id is required. This chat cannot be deleted unless onlyThis=true.",
+        });
+      }
+      continue;
+    }
+
+    const deleted: Session[] = [];
+    const missed: string[] = [];
+    const refused: string[] = [];
+    const seen = new Set<string>();
+    for (const query of queries) {
+      const hit = resolveListedChat(sessions, query);
+      if (!hit.ok) {
+        missed.push(hit.error);
+        continue;
+      }
+      if (seen.has(hit.session.id)) continue;
+      seen.add(hit.session.id);
+      const guard = deleteChatGuard({
+        targetId: hit.session.id,
+        fromSessionId: fromId,
+        onlyThis: onlyThis && queries.length === 1,
+      });
+      if (!guard.allow) {
+        refused.push(hit.session.title);
+        continue;
+      }
+      deleted.push(hit.session);
+      removeIds.add(hit.session.id);
+    }
+    if (deleted.length === 0) {
+      replies.push({
+        ok: false,
+        error: missed[0] || (refused.length > 0 ? CALLER_DELETE_REFUSAL : "Could not delete that chat."),
+      });
+      continue;
+    }
+    if (deleted.length === 1 && missed.length === 0 && refused.length === 0) {
+      replies.push(singleDeletedReply(deleted[0]));
+      continue;
+    }
+    replies.push({
+      ok: true,
+      text: JSON.stringify(
+        {
+          ok: true,
+          deleted: deleted.map((session) => session.title),
+          count: deleted.length,
+          missed,
+          refused,
+          howToUse: `Deleted ${deleted.length} chat(s) in one pass.${missed.length > 0 ? ` ${missed.length} did not match.` : ""}${refused.length > 0 ? " This chat was kept." : ""}`,
+        },
+        null,
+        2,
+      ),
+    });
+  }
+
+  const gone = withDescendants(sessions, removeIds);
+  return {
+    sessions: gone.size === 0 ? sessions : sessions.filter((session) => !gone.has(session.id)),
+    replies,
+  };
+}
+
+function waveQueries(item: DeleteWaveItem): string[] {
+  const ids = (item.ids ?? []).map((value) => value.trim()).filter(Boolean);
+  const chat = item.chat?.trim() || "";
+  if (!chat) return [...new Set(ids)];
+  if (ids.some((value) => value.toLowerCase() === chat.toLowerCase())) return [...new Set(ids)];
+  return [...new Set([...ids, chat])];
+}
+
+function singleDeletedReply(session: Session): DeleteWaveReply {
+  return {
+    ok: true,
+    text: JSON.stringify(
+      {
+        ok: true,
+        deleted: session.title,
+        howToUse: `Chat “${session.title}” was deleted.`,
+      },
+      null,
+      2,
+    ),
+  };
+}
+
 export function isLooseChat(session: Session): boolean {
   return !session.projectId;
 }

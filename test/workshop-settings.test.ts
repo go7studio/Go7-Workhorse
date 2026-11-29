@@ -184,8 +184,8 @@ test("catalog search matches name and summary; empty query keeps every pack", ()
   assert.match(block, /workshop-catalog-search/);
   assert.match(block, /No packs match/);
   assert.match(block, /pack-card-grid/);
-  assert.match(block, /workshop-pack-status">\{enableHere \? "Off" : "Installed"\}/);
-  assert.match(block, /Installed\. Turn it on from a chat's Workshop\./);
+  assert.match(block, />\s*Uninstall\s*</);
+  assert.doesNotMatch(block, /Installed\. Turn it on from a chat's Workshop\./);
 });
 
 test("a reconfirm after update turns every affected pack off", () => {
@@ -206,14 +206,14 @@ test("nextPacks appends a pack the live list does not know yet", () => {
 test("Workshop is a chat basic beside Review and Terminal", () => {
   const pane = readFileSync(path.join(ROOT, "src", "ui", "SessionPane.tsx"), "utf8");
   assert.match(pane, /const \[workshopOpen, setWorkshopOpen\] = useState\(false\)/);
-  assert.match(pane, />\s*Workshop\s*</);
+  assert.match(pane, /aria-label="Workshop"/);
   assert.match(pane, /<WorkshopPanel[\s\S]*onClose=\{closeWorkshopPane\}/);
   assert.match(pane, /session-workshop/);
   assert.match(pane, /has-workshop/);
   assert.match(pane, /WORKSHOP_PANE/);
   assert.match(pane, /Resize workshop pane/);
   assert.match(pane, /setTerminalOpen\(false\);\s+setWorkshopOpen\(false\);/);
-  assert.match(pane, /setWorkshopOpen\(false\);\s+setWorkshopOut\(false\);\s+setFileOut\(false\);/);
+  assert.match(pane, /setFileOut\(false\);\s*setExtraEdits\(\[\]\);\s*setTerminalOpen\(false\);\s*setWorkshopOpen\(false\);\s*setWorkshopOut\(false\);/);
 
   const css = deskCss();
   assert.match(css, /\.session\.has-workshop/);

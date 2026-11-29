@@ -176,7 +176,7 @@ import {
 import { applyPermissionAnswer, autoAllowPermission, classifyPermissionTool, classifyElevation, deskClampNote, describeElevation, elevationForBlock, enqueuePermission, grantedPolicyAnswer, inboundAccess, isQuietDeskTool, lineageGrant, looksLikeDelegationTool, looksLikeSearchOnly, looksLikeShellTool, looksLikeWriteTool, parseElevationInput, pathOwnerMode, permissionGrantKey, permissionPolicyAnswer, permissionResumeStatus, promptOwner, vendorLaunchMode, workerAccess, workerGrant, workerTightening } from "../src/lib/permissions";
 import { detectClaudeAccessDefaults, detectCursorAccessDefaults, detectGrokAccessDefaults } from "../electron/vendor-access";
 import { normalizePermissionGrants } from "../src/lib/permission-grants";
-import { appendUserMessage, applyComposerDrafts, applyDeleteDeskChat, applyDeleteLooseDeskChats, applyRenameDeskChat, archiveChat, autoRenameChat, canPlaceInProject, deleteChat, deleteChatGuard, deleteWorkerChats, dropDrafts, dropQueuedPrompt, enqueuePrompt, findListedChat, forkChat, omitQueuedUserMessages, forkTitle, formatLastTalked, hasComposerDraft, hiddenProjectChatCount, isDraftChat, isLooseDeleteScope, lastProjectChat, lastTalkedAt, lastUserMessage, listedChats, defaultInboundParentId, messagesThrough, moveChat, openDraft, activeProjectChat, pinnedCollapsedChat, PROJECT_CHAT_LIMIT, renameChat, resolveListedChat, rewindToUserMessage, shiftQueuedPrompt, visibleProjectChats, workersFoldOpen } from "../src/lib/chats";
+import { appendUserMessage, applyComposerDrafts, applyDeleteDeskChat, applyDeleteLooseDeskChats, applyDeleteWave, applyRenameDeskChat, archiveChat, autoRenameChat, canPlaceInProject, deleteChat, deleteChatGuard, deleteWorkerChats, dropDrafts, dropQueuedPrompt, enqueuePrompt, findListedChat, forkChat, omitQueuedUserMessages, forkTitle, formatLastTalked, hasComposerDraft, hiddenProjectChatCount, isDraftChat, isLooseDeleteScope, lastProjectChat, lastTalkedAt, lastUserMessage, listedChats, defaultInboundParentId, messagesThrough, moveChat, openDraft, activeProjectChat, pinnedCollapsedChat, PROJECT_CHAT_LIMIT, renameChat, resolveListedChat, rewindToUserMessage, shiftQueuedPrompt, visibleProjectChats, workersFoldOpen } from "../src/lib/chats";
 import { applyArchiveProject, applyCreateWorkhorseProject, applyDeleteProject, applyProjectChatFate, applyRenameDeskProject, applyReorderProjects, emptyProject, findProjectByQuery, projectForSpawn, renameTookOnDesk, visibleProjectNames } from "../src/lib/project";
 import { agentSystemsFromInboundSelect, applyUpdateStockBot, DEFAULT_SETTINGS, deskInk, deskLabel, firstAttachedChoice, hasAttachedLlm, inboundParentSelectValue, keepVendorAccessDefaults, normalizeDeskAccess, normalizeSettings, vendorAttachedForSession, vendorEnabled, vendorLabel, vendorTint } from "../src/lib/settings";
 import { customBotEnabled } from "../src/lib/custom-bots";
@@ -186,7 +186,7 @@ import { findSourceFile, isAbsolutePath, readFileDiff } from "../electron/projec
 import { citedAbsolutePaths, editSearchRoots, fileFolderFromPath, formatEditWhen, harvestFilePath, holdEditStats, isDirectoryEditPath, isWriteToolTitle, looksLikeSourceFile, markStatsFetched, mergeEdits, pathFromNearbyWrite, pathFromWriteTool, pathsNeedingStats, planEditStatsHarvest, projectEdits, projectFileChanges, projectWritesKey, sameEditPath, startEditStatsHarvest, statForPath, stripPathSizeSuffix, takeEditStatsChunk, writeChangeKind } from "../src/lib/project-edits";
 import { autoTitleForSend, isWorkhorseInstructionTitle, looksLikeIntentTitle, looksLikePing, looksLikePromptSlice, suggestedTitleForSession, titleAcceptsVendor, titleFromIntent, titleFromPrompt, titleNeedsUpgrade } from "../src/lib/titles";
 import { isVendorRateLimitError, vendorFailedMessage } from "../src/lib/vendor-bridge";
-import { clampPaneWidth, FILE_PANE, SIDEBAR_PANE, THREAD_PANE, WORKSHOP_PANE } from "../src/lib/pane";
+import { BROWSER_PANE, clampPaneWidth, FILE_PANE, SIDEBAR_PANE, THREAD_PANE, WORKSHOP_PANE } from "../src/lib/pane";
 import { composerMaxHeightPx, fitComposerField, isComposerTypeToFocus, pinComposerInput } from "../src/ui/Composer";
 import { selectSurface, titlebarLabel } from "../src/lib/surface";
 import {
@@ -335,17 +335,29 @@ test("isolated user data accepts an env or explicit launch flag", () => {
   assert.equal(workhorseVolatileCredentials([], { WORKHORSE_VOLATILE_CREDENTIALS: "true" }), true);
   assert.equal(workhorseVolatileCredentials([], {}), false);
   assert.deepEqual(workhorseRuntimeIdentity(true), {
+    install: "release",
     name: "Go7 Workhorse",
+    brand: "Workhorse",
+    mark: "Stable",
+    line: "Stable desk",
     userDataDirectory: "Go7 Workhorse",
     volatileCredentials: false,
   });
   assert.deepEqual(workhorseRuntimeIdentity(false), {
+    install: "development",
     name: "Go7 Workhorse Dev",
+    brand: "Workhorse Dev",
+    mark: "Dev",
+    line: "Development desk",
     userDataDirectory: "Go7 Workhorse Dev",
     volatileCredentials: true,
   });
   assert.deepEqual(workhorseRuntimeIdentity(true, "development"), {
+    install: "development",
     name: "Go7 Workhorse Dev",
+    brand: "Workhorse Dev",
+    mark: "Dev",
+    line: "Development desk",
     userDataDirectory: "Go7 Workhorse Dev",
     volatileCredentials: true,
   });
@@ -1053,7 +1065,7 @@ test("dropped images become ACP image blocks and stay on the user turn", () => {
   assert.match(turn, /useMediaPaintReady/);
   assert.match(turn, /say-image-pending/);
   const agent = readFileSync(path.join(ROOT, "electron", "grok-agent.ts"), "utf8");
-  assert.match(agent, /buildAcpPrompt\(text, hydrateChatImages\(images\)\)/);
+  assert.match(agent, /buildAcpPrompt\(nextText, hydrateChatImages\(nextImages\)\)/);
   const store = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
   assert.match(store, /images,/);
   assert.match(store, /from "\.\/store-context"/);
@@ -2472,8 +2484,8 @@ test("chat markdown turns status dumps into facts and renders inline marks", () 
   assert.deepEqual(seen, ["a", "b"]);
   resetMediaPaint(queue, () => {});
   assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /image-zoom/);
-  assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /originFromClick/);
-  assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /transformOrigin/);
+  assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /anchorFromClick/);
+  assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /zoomScrollDelta/);
   assert.match(deskCss(), /\.image-zoom/);
   assert.match(readFileSync(path.join(ROOT, "src", "ui", "SessionPane.tsx"), "utf8"), /vendorSessionId/);
   const mainSrc = readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8");
@@ -4024,7 +4036,7 @@ test("delete-chat refuses the calling chat and fails closed on ambiguous titles"
   assert.equal(byId.ok, true);
   if (byId.ok) assert.equal(byId.deleted.id, "sess_codex_test");
   assert.equal(findListedChat(listed, "see the chats"), undefined);
-  assert.match(readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8"), /applyDeleteDeskChat/);
+  assert.match(readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8"), /applyDeleteWave/);
   assert.match(readFileSync(path.join(ROOT, "electron", "workhorse-mcp.ts"), "utf8"), /onlyThis/);
 
   const looseCaller: Session = { ...caller, id: "sess_loose_main", title: "Can you remove allt he chats...", projectId: null };
@@ -4064,9 +4076,39 @@ test("delete-chat refuses the calling chat and fails closed on ambiguous titles"
   assert.match(looseAsk, /Do not offer A\/B\/C/);
   assert.match(WORKHORSE_SESSION_RULES, /scope=loose/);
   assert.match(CUSTOM_HTTP_SESSION_RULES, /scope=loose/);
-  assert.match(readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8"), /applyDeleteLooseDeskChats/);
+  assert.match(readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8"), /createDeleteLane/);
   assert.match(readFileSync(path.join(ROOT, "electron", "workhorse-mcp.ts"), "utf8"), /scope=loose|scope: loose/);
   assert.match(readFileSync(path.join(ROOT, "electron", "custom-host.ts"), "utf8"), /withLooseDeleteHint/);
+
+  const child: Session = { ...caller, id: "sess_child", title: "Wren · Confirm", parentId: other.id, hidden: true };
+  const third: Session = { ...other, id: "sess_third", title: "Keep me" };
+  const waveListed = [caller, other, child, third];
+  const wave = applyDeleteWave(waveListed, [
+    { ids: [other.id, caller.id, "missing"], fromSessionId: caller.id },
+    { chat: third.id, fromSessionId: caller.id },
+  ]);
+  assert.equal(wave.sessions.some((item) => item.id === caller.id), true);
+  assert.equal(wave.sessions.some((item) => item.id === other.id), false);
+  assert.equal(wave.sessions.some((item) => item.id === child.id), false);
+  assert.equal(wave.sessions.some((item) => item.id === third.id), false);
+  assert.equal(wave.replies.length, 2);
+  assert.equal(wave.replies[0]?.ok, true);
+  if (wave.replies[0]?.ok) {
+    const body = JSON.parse(wave.replies[0].text) as { count: number; refused: string[]; missed: string[] };
+    assert.equal(body.count, 1);
+    assert.equal(body.refused.length, 1);
+    assert.equal(body.missed.length, 1);
+  }
+  assert.equal(wave.replies[1]?.ok, true);
+  if (wave.replies[1]?.ok) {
+    const body = JSON.parse(wave.replies[1].text) as { deleted: string };
+    assert.equal(body.deleted, third.title);
+  }
+  const alone = applyDeleteWave(waveListed, [{ chat: caller.title, fromSessionId: caller.id }]);
+  assert.equal(alone.replies[0]?.ok, false);
+  const selfOnly = applyDeleteWave(waveListed, [{ chat: caller.id, fromSessionId: caller.id, onlyThis: true }]);
+  assert.equal(selfOnly.replies[0]?.ok, true);
+  assert.equal(selfOnly.sessions.some((item) => item.id === caller.id), false);
 });
 
 test("rename chat and project in place without delete", () => {
@@ -4791,7 +4833,7 @@ test("project home lists edited files from write tools, not Choose a brain", () 
   assert.match(pane, /projectEdits\(\[session\]/);
   assert.match(pane, /customBotId: session.customBotId/);
   assert.match(pane, /sameEditPath/);
-  assert.match(pane, /\{project \? \(/);
+  assert.match(pane, /displayEdits\.length > 0 \? \(/);
   assert.match(pane, /project && terminalOpen && cwd/);
   assert.doesNotMatch(pane, /FileReview/);
   assert.doesNotMatch(pane, /overlay/);
@@ -10842,6 +10884,20 @@ test("side panes clamp and persist so you can drag them to size", () => {
   assert.equal(clampPaneWidth(420, WORKSHOP_PANE), 420);
   assert.equal(clampPaneWidth(100, WORKSHOP_PANE), WORKSHOP_PANE.min);
   assert.equal(clampPaneWidth(900, WORKSHOP_PANE), WORKSHOP_PANE.max);
+  assert.equal(clampPaneWidth(560, BROWSER_PANE), 560);
+  assert.equal(clampPaneWidth(100, BROWSER_PANE), BROWSER_PANE.min);
+  assert.equal(clampPaneWidth(2000, BROWSER_PANE), BROWSER_PANE.max);
+
+  const browserRail = readFileSync(path.join(ROOT, "src", "ui", "WorkshopRail.tsx"), "utf8");
+  assert.match(browserRail, /Resize browser/);
+  assert.match(browserRail, /BROWSER_PANE/);
+  assert.match(browserRail, /invert/);
+  assert.match(browserRail, /subscribeBrowserWidth/);
+  assert.match(browserRail, /--browser/);
+  assert.match(readFileSync(path.join(ROOT, "src", "styles", "sidebar.css"), "utf8"), /var\(--browser, auto\)/);
+  assert.match(readFileSync(path.join(ROOT, "electron", "workhorse-bridge.ts"), "utf8"), /resize-browser/);
+  assert.match(readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8"), /browser:resize/);
+  assert.match(readFileSync(path.join(ROOT, "src", "App.tsx"), "utf8"), /onBrowserResize/);
 
   const store = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
   assert.match(store, /sidebarWidth: clampPaneWidth/);

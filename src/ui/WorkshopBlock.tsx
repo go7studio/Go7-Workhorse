@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { APP_VERSION } from "../lib/app-info";
 import {
   fingerprintsForSources,
   packSourceUrls,
+  WORKSHOP_CONTRACT,
   type InstallResult,
   type PackListing,
   type PackSource,
   type WorkshopPackSetting,
 } from "../lib/workshop-pack";
-import type { CatalogViewState } from "../lib/workshop-catalog";
+import type { CatalogEntryView, CatalogViewState } from "../lib/workshop-catalog";
 import { useStore } from "../lib/store";
 
 /**
@@ -146,6 +148,25 @@ function vLabel(version: string): string {
   return version.startsWith("v") ? version : `v${version}`;
 }
 
+type CatalogStatusFilter = "all" | "ready" | "update" | "yanked";
+
+function workhorseFit(entry: Pick<CatalogEntryView, "contract" | "yanked">): string {
+  if (entry.yanked) return "Yanked";
+  if (entry.contract === WORKSHOP_CONTRACT) return `v${APP_VERSION}`;
+  return "Newer";
+}
+
+function catalogFactsTitle(entry: Pick<CatalogEntryView, "contract" | "yanked">): string {
+  if (entry.yanked) return "Yanked from the catalog. Install stays off.";
+  if (entry.contract === WORKSHOP_CONTRACT) {
+    return `Written for Workshop contract ${entry.contract}. This desk is Workhorse v${APP_VERSION} and speaks that contract, so the pack runs in full.`;
+  }
+  return `Written for Workshop contract ${entry.contract}. This desk is Workhorse v${APP_VERSION} and needs a newer app to run it.`;
+}
+
+/** First-party catalog packs are published by Go7. */
+const CATALOG_AUTHOR = "Go7";
+
 /** Catalog rows have id + summary, not pack.json name — title-case the id for Available. */
 function catalogDisplayName(id: string): string {
   return id
@@ -153,12 +174,6 @@ function catalogDisplayName(id: string): string {
     .filter(Boolean)
     .map((part, i) => (i === 0 ? part.charAt(0).toUpperCase() + part.slice(1) : part))
     .join(" ");
-}
-
-/** Letter mark when packs have no logo asset — identity only on collapsed rows. */
-function packMark(title: string): string {
-  const ch = title.trim().charAt(0);
-  return ch ? ch.toUpperCase() : "?";
 }
 
 /** Collapsed Installed / Available blurb — ~80–100 chars; CSS line-clamp 1 is backup. */
@@ -216,6 +231,8 @@ export function WorkshopBlock({
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [grantRefuseId, setGrantRefuseId] = useState<string | null>(null);
   const [catalogQuery, setCatalogQuery] = useState("");
+  const [catalogRail, setCatalogRail] = useState("all");
+  const [catalogStatus, setCatalogStatus] = useState<CatalogStatusFilter>("all");
   const [removeConfirmId, setRemoveConfirmId] = useState<string | null>(null);
   const [hostId, setHostId] = useState("");
   const [checked, setChecked] = useState<string[]>([]);
@@ -445,7 +462,6 @@ export function WorkshopBlock({
       setAvailableNote("");
       const result = await install({ id });
       // Fixed chrome only — never concatenate catalog summary into refuse copy.
-      const words = result.ok ? "Installed. Turn it on from a chat's Workshop." : result.reason;
       if (result.ok && (result.reconfirm || result.versionChangedIds?.length)) {
         await applyReconfirm(
           result.reconfirm
@@ -453,8 +469,8 @@ export function WorkshopBlock({
             : { ...result, reconfirm: true, reconfirmIds: result.versionChangedIds },
         );
         setAvailableNote("Updated · Off.");
-      } else {
-        setAvailableNote(words);
+      } else if (!result.ok) {
+        setAvailableNote(result.reason);
       }
       if (result.ok) reload();
     });
@@ -619,15 +635,24 @@ export function WorkshopBlock({
     : packs.length === 0
       ? "Install a pack from Available."
       : "Installed packs";
-  const settingsIntro = "Add-ons for this desk. Catalog is shared; installs stay local. Turn one on from a chat's Workshop.";
-  const emptyInstalledCopy = enableHere
-    ? "None installed. Install from Settings → Workshop."
-    : "None installed. Install a pack from Available.";
-  const visibleCatalog = pendingCatalog.filter((entry) =>
-    availableSearchMatch(catalogQuery, [catalogDisplayName(entry.id), entry.id, entry.summary].filter(Boolean).join(" ")),
-  );
-  const catalogNoMatch =
-    Boolean(catalogQuery.trim()) && visibleCatalog.length === 0 && pendingCatalog.length > 0;
+  const catalogRails = Array.from(new Set(pendingCatalog.map((entry) => entry.rail))).sort((a, b) => a.localeCompare(b));
+  const visibleCatalog = pendingCatalog.filter((entry) => {
+    if (catalogRail !== "all" && entry.rail !== catalogRail) return false;
+    const installed = packs.find((pack) => pack.id === entry.id);
+    const needsUpdate = Boolean(installed && installed.version !== entry.version && !entry.yanked);
+    const ready = !entry.yanked && !needsUpdate;
+    if (catalogStatus === "ready" && !ready) return false;
+    if (catalogStatus === "update" && !needsUpdate) return false;
+    if (catalogStatus === "yanked" && !entry.yanked) return false;
+    return availableSearchMatch(
+      catalogQuery,
+      [catalogDisplayName(entry.id), entry.id, entry.summary, entry.rail, entry.version, String(entry.contract), `Workhorse v${APP_VERSION}`]
+        .filter(Boolean)
+        .join(" "),
+    );
+  });
+  const catalogFiltered = Boolean(catalogQuery.trim()) || catalogRail !== "all" || catalogStatus !== "all";
+  const catalogNoMatch = catalogFiltered && visibleCatalog.length === 0 && pendingCatalog.length > 0;
   const showCatalogRefresh =
     catalogState != null &&
     catalogState.ok &&
@@ -643,41 +668,28 @@ export function WorkshopBlock({
         <p className="row-meta workshop-blurb workshop-sheet-intro">{sheetIntro}</p>
       ) : (
         <div className="link-head workshop-invite-head">
-          <div>
-            <strong>Workshop</strong>
-            <p className="row-meta">{settingsIntro}</p>
-          </div>
-          {/* Detach is Settings / live-rail only — hidden when surface="sheet" (Manage). */}
-          {packs.some((pack) => pack.on) ? (
-            <button className="tiny" type="button" onClick={() => void window.workhorse?.workshopOpenBreakout?.()}>
-              Detach
-            </button>
-          ) : null}
+          <strong>Workshop</strong>
+          <span className="workshop-invite-actions workshop-manage-toolbar">
+            {/* Detach is Settings / live-rail only — hidden when surface="sheet" (Manage). */}
+            {showCatalogRefresh ? (
+              <button className="tiny" type="button" disabled={busy} onClick={() => reloadCatalog()} title="Refresh catalog">
+                Refresh
+              </button>
+            ) : null}
+            {packs.some((pack) => pack.on) ? (
+              <button className="tiny" type="button" onClick={() => void window.workhorse?.workshopOpenBreakout?.()}>
+                Detach
+              </button>
+            ) : null}
+          </span>
         </div>
       )}
 
-      {/* Settings: Refresh under intro. Sheet: Refresh lives in Manage sheet head (never between rows). */}
-      {!inSheet && !enableHere && showCatalogRefresh ? (
-        <div className="workshop-manage-toolbar">
-          {catalogState?.stale ? <p className="row-meta">Catalog stale — Install disabled until refresh.</p> : null}
-          <button className="tiny" type="button" disabled={busy} onClick={() => reloadCatalog()} title="Refresh catalog">
-            Refresh
-          </button>
-        </div>
-      ) : null}
-      {inSheet && showCatalogRefresh && catalogState?.stale ? (
-        <p className="row-meta workshop-sheet-intro">Catalog stale — Install disabled until refresh.</p>
-      ) : null}
-
+      {packs.length > 0 ? (
+        <>
       <h3 ref={activeRef} id="workshop-installed" className="workshop-section-title section-label" tabIndex={-1}>
         Installed
       </h3>
-      {packs.length === 0 ? (
-        <div className="workshop-empty-on">
-          <p className="row-meta workshop-blurb workshop-active-empty">{emptyInstalledCopy}</p>
-        </div>
-      ) : (
-        <>
         {onPacks.length > 0 ? (
         <ul className="pack-list pack-card-grid">
           {onPacks.map((pack) => {
@@ -687,19 +699,15 @@ export function WorkshopBlock({
             const expanded = expandedId === pack.id;
             const one = packCollapsedOneLiner(pack, catalogState?.ok ? catalogState.packs : undefined);
             return (
-              <li key={pack.id} className={`pack-row pack-card${expanded ? " is-expanded" : ""}`}>
+              <li key={pack.id} className={`pack-row pack-card is-installed${expanded ? " is-expanded" : ""}`}>
                 <button
                   type="button"
                   className="workshop-row-hit"
                   aria-expanded={expanded}
                   onClick={() => toggleExpanded(pack.id)}
                 >
-                  <span className="workshop-pack-mark" aria-hidden="true">
-                    {packMark(pack.name)}
-                  </span>
                   <span className="workshop-row-copy">
                     <strong className="workshop-row-title">{pack.name}</strong>
-                    <span className="row-meta workshop-pack-status">Installed</span>
                     {one ? (
                       <span className="row-meta workshop-row-one-liner" title={one.full}>
                         {one.line}
@@ -792,8 +800,9 @@ export function WorkshopBlock({
             const expanded = expandedId === pack.id;
             const confirming = confirmId === pack.id && !pack.refused;
             const one = packCollapsedOneLiner(pack, catalogState?.ok ? catalogState.packs : undefined);
+            const catalogEntry = catalogState?.ok ? catalogState.packs.find((entry) => entry.id === pack.id) : undefined;
             return (
-              <li key={pack.id} className={`pack-row pack-card${expanded ? " is-expanded" : ""}`}>
+              <li key={pack.id} className={`pack-row pack-card is-installed${expanded ? " is-expanded" : ""}`}>
                 <div className="workshop-row-chrome">
                   <button
                     type="button"
@@ -801,17 +810,8 @@ export function WorkshopBlock({
                     aria-expanded={expanded}
                     onClick={() => toggleExpanded(pack.id)}
                   >
-                    <span className="workshop-pack-mark" aria-hidden="true">
-                      {packMark(pack.name)}
-                    </span>
                     <span className="workshop-row-copy">
                       <strong className="workshop-row-title">{pack.name}</strong>
-                      <span className="row-meta workshop-pack-status">{enableHere ? "Off" : "Installed"}</span>
-                      {one ? (
-                        <span className="row-meta workshop-row-one-liner" title={one.full}>
-                          {one.full}
-                        </span>
-                      ) : null}
                     </span>
                   </button>
                   <span className="workshop-row-action-slot">
@@ -820,8 +820,42 @@ export function WorkshopBlock({
                         Turn on
                       </button>
                     ) : null}
+                    {!enableHere ? (
+                      <button className="tiny primary" type="button" disabled={busy} onClick={() => void remove(pack.id)}>
+                        Uninstall
+                      </button>
+                    ) : null}
                   </span>
                 </div>
+                <div className="workshop-facts">
+                  {pack.installed?.kind === "catalog" ? (
+                    <span className="workshop-fact">
+                      <span className="workshop-fact-k">Author</span>
+                      <span className="workshop-fact-v">{CATALOG_AUTHOR}</span>
+                    </span>
+                  ) : null}
+                  <span className="workshop-fact">
+                    <span className="workshop-fact-k">Pack</span>
+                    <span className="workshop-fact-v">{vLabel(pack.version)}</span>
+                  </span>
+                  {pack.contract === WORKSHOP_CONTRACT ? (
+                    <span className="workshop-fact" title={catalogFactsTitle({ contract: pack.contract, yanked: false })}>
+                      <span className="workshop-fact-k">Workhorse</span>
+                      <span className="workshop-fact-v">v{APP_VERSION}</span>
+                    </span>
+                  ) : null}
+                  {catalogEntry ? (
+                    <span className="workshop-fact">
+                      <span className="workshop-fact-k">Group</span>
+                      <span className="workshop-fact-v">{catalogEntry.rail}</span>
+                    </span>
+                  ) : null}
+                </div>
+                {one ? (
+                  <span className="row-meta workshop-row-one-liner" title={one.full}>
+                    {one.full}
+                  </span>
+                ) : null}
                 {enableHere && grantRefuseId === pack.id && missingHostCopy ? (
                   <div className="workshop-grant-refuse">
                     <p className="row-meta">{missingHostCopy}</p>
@@ -933,25 +967,50 @@ export function WorkshopBlock({
         </ul>
         ) : null}
         </>
-      )}
+      ) : null}
       {enableHere && packs.length > 0 && onPacks.length === 0 && offPacks.length === 0 ? (
         <p className="row-meta">On in this chat.</p>
       ) : null}
+      {availableNote ? <p className="row-meta workshop-installed-note">{availableNote}</p> : null}
 
       {!enableHere ? (
       <>
       <h3 ref={pendingRef} id="workshop-available" className="workshop-section-title section-label" tabIndex={-1}>
         Available
       </h3>
-      {pendingCatalog.length > 0 || catalogQuery.trim() ? (
-        <input
-          className="settings-search workshop-catalog-search"
-          type="search"
-          value={catalogQuery}
-          placeholder="Search catalog"
-          aria-label="Search catalog"
-          onChange={(event) => setCatalogQuery(event.target.value)}
-        />
+      {pendingCatalog.length > 0 || catalogFiltered ? (
+        <div className="workshop-catalog-tools">
+          <input
+            className="settings-search workshop-catalog-search"
+            type="search"
+            value={catalogQuery}
+            placeholder="Search name, version, contract, group"
+            aria-label="Search catalog"
+            onChange={(event) => setCatalogQuery(event.target.value)}
+          />
+          <div className="workshop-filter-row" role="group" aria-label="Filter catalog">
+            <button className="tiny workshop-filter" type="button" aria-pressed={catalogRail === "all" && catalogStatus === "all"} onClick={() => { setCatalogRail("all"); setCatalogStatus("all"); }}>
+              All
+            </button>
+            {catalogRails.map((rail) => (
+              <button key={rail} className="tiny workshop-filter" type="button" aria-pressed={catalogRail === rail} onClick={() => setCatalogRail(rail)}>
+                {rail}
+              </button>
+            ))}
+            <button className="tiny workshop-filter" type="button" aria-pressed={catalogStatus === "ready"} onClick={() => setCatalogStatus("ready")}>
+              Ready
+            </button>
+            <button className="tiny workshop-filter" type="button" aria-pressed={catalogStatus === "update"} onClick={() => setCatalogStatus("update")}>
+              Update
+            </button>
+            <button className="tiny workshop-filter" type="button" aria-pressed={catalogStatus === "yanked"} onClick={() => setCatalogStatus("yanked")}>
+              Yanked
+            </button>
+            <span className="row-meta workshop-catalog-count">
+              {visibleCatalog.length === 1 ? "1 pack" : `${visibleCatalog.length} packs`}
+            </span>
+          </div>
+        </div>
       ) : null}
       {packs.length === 0 && pendingCatalog.length === 0 && catalogState != null && catalogState.ok && !catalogQuery.trim() ? (
         <p className="row-meta workshop-blurb workshop-pending-empty">Nothing available.</p>
@@ -990,75 +1049,52 @@ export function WorkshopBlock({
                   !catalogState.installAllowed ||
                   (Boolean(installed) && sameVersion);
                 const title = catalogDisplayName(entry.id);
-                const expanded = expandedId === `catalog:${entry.id}`;
                 const summaryFull = entry.summary?.trim() || "";
-                const summaryLine = summaryFull ? clampRowOneLiner(summaryFull) : "";
                 return (
-                  <li key={entry.id} className={`pack-row pack-card${expanded ? " is-expanded" : ""}`}>
+                  <li key={entry.id} className="pack-row pack-card is-available">
                     <div className="workshop-row-chrome">
-                      <button
-                        type="button"
-                        className="workshop-row-hit"
-                        aria-expanded={expanded}
-                        onClick={() => toggleExpanded(`catalog:${entry.id}`)}
-                      >
-                        <span className="workshop-pack-mark" aria-hidden="true">
-                          {packMark(title)}
-                        </span>
-                        <span className="workshop-row-copy">
-                          <strong className="workshop-row-title">{title}</strong>
-                          {summaryFull ? (
-                            <span className="row-meta workshop-row-one-liner" title={summaryFull}>
-                              {summaryFull}
-                            </span>
-                          ) : summaryLine ? (
-                            <span className="row-meta workshop-row-one-liner" title={summaryFull}>
-                              {summaryLine}
-                            </span>
-                          ) : null}
-                        </span>
-                      </button>
+                      <span className="workshop-row-copy">
+                        <strong className="workshop-row-title">{title}</strong>
+                      </span>
                       <span className="workshop-row-action-slot">
-                        {!expanded ? (
-                          <button
-                            className="tiny primary"
-                            type="button"
-                            disabled={disabled}
-                            onClick={() => void installAvailable(entry.id)}
-                          >
-                            {needsUpdate ? "Update" : "Install"}
-                          </button>
-                        ) : null}
+                        <button
+                          className="tiny primary"
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => void installAvailable(entry.id)}
+                        >
+                          {needsUpdate ? "Update" : "Install"}
+                        </button>
                       </span>
                     </div>
-                    {expanded ? (
-                      <div className="workshop-row-detail">
-                        <span className="row-meta">{vLabel(entry.version)} · {entry.id}</span>
-                        {entry.yanked ? <span className="row-meta">Yanked</span> : null}
-                        {entry.installDisabledReason ? <span className="row-meta">{entry.installDisabledReason}</span> : null}
-                        {needsUpdate ? (
-                          <span className="row-meta">
-                            Installed {vLabel(installed!.version)} — Update drops to Off
-                          </span>
-                        ) : null}
-                        <span className="pack-row-side workshop-row-actions">
-                          <button
-                            className="tiny primary"
-                            type="button"
-                            disabled={disabled}
-                            onClick={() => void installAvailable(entry.id)}
-                          >
-                            {needsUpdate ? "Update" : "Install"}
-                          </button>
-                        </span>
-                      </div>
+                    <div className="workshop-facts">
+                      <span className="workshop-fact">
+                        <span className="workshop-fact-k">Author</span>
+                        <span className="workshop-fact-v">{CATALOG_AUTHOR}</span>
+                      </span>
+                      <span className="workshop-fact">
+                        <span className="workshop-fact-k">Pack</span>
+                        <span className="workshop-fact-v">{vLabel(entry.version)}</span>
+                      </span>
+                      <span className="workshop-fact" title={catalogFactsTitle(entry)}>
+                        <span className="workshop-fact-k">Workhorse</span>
+                        <span className="workshop-fact-v">{workhorseFit(entry)}</span>
+                      </span>
+                      <span className="workshop-fact">
+                        <span className="workshop-fact-k">Group</span>
+                        <span className="workshop-fact-v">{entry.rail}</span>
+                      </span>
+                    </div>
+                    {summaryFull ? (
+                      <span className="row-meta workshop-row-one-liner" title={summaryFull}>
+                        {summaryFull}
+                      </span>
                     ) : null}
                   </li>
                 );
               })}
             </ul>
           ) : null}
-          {availableNote ? <p className="row-meta">{availableNote}</p> : null}
         </>
       )}
 

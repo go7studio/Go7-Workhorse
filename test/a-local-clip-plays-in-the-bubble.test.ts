@@ -7,6 +7,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { mediaByteRange, mediaContentType } from "../electron/media-src";
 import { looksLikeImageHref, looksLikeVideoHref, parseChatMarkdown } from "../src/lib/markdown";
+import type { Store } from "../src/lib/store";
+import { StoreRuntimeContext } from "../src/lib/store-context";
 import { FileOpenProvider } from "../src/ui/FileOpen";
 import { MEDIA_LOAD_RETRY_MS, MessageBody, mediaRetrySrc } from "../src/ui/MessageBody";
 
@@ -15,16 +17,22 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLIP = "D:/GitHub/go7-flicks/out/Funny Dogs/exports/Funny Dogs.mp4";
 const WEBM = "videos/parkour.webm";
 
+const desk = { sessions: [], activeSessionId: null } as unknown as Store;
+const runtime = { getSnapshot: () => desk, subscribe: () => () => {} };
+
 function render(text: string): string {
-  return renderToStaticMarkup(createElement(FileOpenProvider, {
-    roots: [],
-    provider: "grok",
-    onOpen: () => {},
-    children: createElement(MessageBody, { text }),
+  return renderToStaticMarkup(createElement(StoreRuntimeContext.Provider, {
+    value: runtime,
+    children: createElement(FileOpenProvider, {
+      roots: [],
+      provider: "grok",
+      onOpen: () => {},
+      children: createElement(MessageBody, { text }),
+    }),
   }));
 }
 
-test("a local clip is a player, not a link or a broken picture", () => {
+test("a local clip is a tile, not a link or a broken picture", () => {
   assert.equal(looksLikeVideoHref(CLIP), true);
   assert.equal(looksLikeImageHref(CLIP), false);
   assert.deepEqual(parseChatMarkdown(`[Funny Dogs.mp4](<${CLIP}>)`), [
@@ -34,7 +42,11 @@ test("a local clip is a player, not a link or a broken picture", () => {
     { type: "video", alt: "clip", href: WEBM },
   ]);
   const html = render(`[Funny Dogs.mp4](<${CLIP}>)`);
-  assert.match(html, /<video\b[^>]*controls/);
+  assert.match(html, /tool-player-slot is-video/);
+  assert.match(html, /<video\b[^>]*class="tool-player"/);
+  assert.doesNotMatch(html, /controls/);
+  assert.doesNotMatch(html, /md-video/);
+  assert.match(html, /class="tool-player-name"[^>]*>Funny Dogs\.mp4</);
   assert.match(html, /workhorse-media:/);
   assert.doesNotMatch(html, /md-image-fallback/);
   assert.doesNotMatch(html, /<a\b/);

@@ -265,7 +265,7 @@ export function Settings() {
                     ? `Installing Workhorse ${store.appUpdate?.version ?? ""}`.trim()
                     : store.appUpdateError
                       ? store.appUpdateError
-                      : updateNote || `Workhorse build v${APP_VERSION}`}
+                      : updateNote || `Workhorse build v${APP_VERSION}${window.workhorse?.development ? " DEV" : ""}`}
                 </span>
               </div>
               <div className="settings-control">

@@ -78,7 +78,7 @@ export type CatalogEntryView = {
   rail: string;
   homepage?: string;
   yanked: boolean;
-  /** True when Install must stay disabled (stale catalog, yank, or pin failure). */
+  /** True when Install must stay disabled (yank, or the catalog cannot be used). */
   installDisabled: boolean;
   installDisabledReason?: string;
 };
@@ -89,6 +89,7 @@ export type CatalogViewState = {
   packs: CatalogEntryView[];
   source: "seed" | "cache" | "remote" | "none";
   asOf?: string;
+  /** True when asOf is older than maxAgeMs. Age does not block Install. */
   stale: boolean;
   /** Hard seed/catalog expiry (notAfter) elapsed. */
   expired: boolean;
@@ -361,13 +362,12 @@ export function catalogViewFromDocument(
   }
   const stale = catalogIsStale(catalog, nowMs);
   const unreachable = Boolean(opts.unreachable) && opts.source === "none";
-  const installAllowed = !stale && !unreachable;
+  const installAllowed = !unreachable;
   const packs: CatalogEntryView[] = catalog.packs.map((ref) => {
     const yanked = ref.yanked === true;
     let installDisabled = !installAllowed || yanked;
     let installDisabledReason: string | undefined;
     if (yanked) installDisabledReason = "Yanked from catalog";
-    else if (stale) installDisabledReason = "Catalog stale";
     else if (!installAllowed) installDisabledReason = "Catalog unreachable";
     return {
       id: ref.id,

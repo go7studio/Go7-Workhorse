@@ -17,9 +17,16 @@ type Asked = Extract<GrokIpcEvent, { type: "permission" }>;
 
 function askingVendor(command: string, outcomes: string[]): FakeAcpVendor {
   let promptId: number | string | undefined;
+  let prompts = 0;
   return fakeAcpVendor((message, vendor) => {
     if (message.method === "session/prompt") {
+      prompts += 1;
       promptId = message.id;
+      // A refusal reopens the turn. The follow-up prompt has no new ask.
+      if (prompts > 1) {
+        vendor.send({ id: message.id, result: { stopReason: "end_turn" } });
+        return true;
+      }
       vendor.send({
         id: 0,
         method: "session/request_permission",

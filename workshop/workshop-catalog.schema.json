@@ -25,7 +25,7 @@
       "type": "integer",
       "minimum": 60000,
       "maximum": 2592000000,
-      "description": "Soft freshness window. Past maxAge the desk may browse but Install is disabled."
+      "description": "Recorded publication age. The desk does not use it to block Install."
     },
     "packs": {
       "type": "array",

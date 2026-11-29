@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   collapseCursorCatalog,
   cursorFamilyId,
+  cursorOffersFast,
   cursorSlugForEffort,
   familyDisplayName,
   isCursorAutoModel,
@@ -17,7 +18,7 @@ import {
 } from "../src/lib/cursor-catalog";
 import { cursorWatchLane } from "../src/lib/cursor-lane";
 import { resolveCursorModel } from "../electron/cursor-launch";
-import { applyVendorCatalog, modelsFor, modelsForPicker, MODEL_CATALOG, resetVendorCatalog } from "../src/lib/models";
+import { applyVendorCatalog, contextWindowFor, contextWindowsFor, modelsFor, modelsForPicker, MODEL_CATALOG, resetVendorCatalog } from "../src/lib/models";
 import {
   chooseRoutingDecision,
   rankRoutingCandidates,
@@ -136,9 +137,31 @@ test("collapse yields family bases with effort and fast as fields, not extra row
   assert.ok(grok?.aliases?.includes("cursor-grok-4.6-high"));
   assert.equal(cursorFamilyId("cursor-grok-4.6-high-fast"), "cursor-grok-4.6");
   assert.equal(cursorFamilyId("gpt-5.3-codex-low-fast"), "gpt-5.3-codex");
+  const grok47 = bases.find((row) => row.id === "grok-4.7");
+  assert.equal(grok47?.contextWindow, 500_000);
+  assert.deepEqual(grok47?.contextWindows, [256_000, 500_000]);
   for (const row of bases) {
+    if (row.id === "grok-4.7") continue;
     assert.equal(row.contextWindow, CURSOR_DEFAULT_WINDOW);
+    assert.equal(row.contextWindows, undefined);
   }
+});
+
+test("Cursor Grok 4.7 starts at 500k and can drop to 256k, and fast is a field on the families that list it", () => {
+  assert.deepEqual(contextWindowsFor("cursor", "grok-4.7"), [256_000, 500_000]);
+  assert.equal(contextWindowFor("cursor", "grok-4.7"), 500_000);
+  assert.equal(contextWindowFor("cursor", "grok-4.7", undefined, undefined, 256_000), 256_000);
+  assert.equal(contextWindowFor("cursor", "grok-4.7", undefined, undefined, 200_000), 500_000);
+  assert.deepEqual(contextWindowsFor("cursor", "composer-2.5"), []);
+  assert.equal(cursorOffersFast("grok-4.7"), true);
+  assert.equal(cursorOffersFast("composer-2.5"), true);
+  assert.equal(cursorOffersFast("auto"), false);
+  const bases = fixtureBases();
+  assert.equal(cursorOffersFast("cursor-grok-4.6", bases), true);
+  assert.equal(
+    cursorOffersFast("gpt-5.5", bases),
+    bases.some((row) => row.id === "gpt-5.5" && row.aliases?.some((id) => id.endsWith("-fast"))),
+  );
 });
 
 test("live overlay keeps families beyond the stock four; empty live still falls back to stock", () => {
@@ -355,6 +378,17 @@ test("collapse never offers a family id Cursor did not list as a launch slug", (
       assert.ok(listed.has(id), `${row.id} offers ${id}, which the CLI never listed`);
     }
   }
+});
+
+test("fast mode launches the fast slug the CLI listed", () => {
+  const rows = fixtureRows();
+  const listed = new Set(rows.map((row) => row.id));
+  reconcileCursorModels(rows, MODEL_CATALOG.cursor);
+  assert.equal(resolveCursorModel("grok-4.7", "high", { fast: true }), "grok-4.7-high-fast");
+  assert.equal(resolveCursorModel("composer-2.5", "medium", { fast: true }), "composer-2.5-fast");
+  assert.equal(resolveCursorModel("cursor-grok-4.6", "high", { fast: true }), "cursor-grok-4.6-high-fast");
+  assert.ok(listed.has(resolveCursorModel("grok-4.7", "high", { fast: true })));
+  assert.equal(resolveCursorModel("grok-4.7", "high", { fast: false }), "grok-4.7-high");
 });
 
 test("every family at every effort launches a slug the live CLI listed", () => {

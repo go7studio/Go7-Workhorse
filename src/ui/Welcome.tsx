@@ -43,7 +43,7 @@ export function Welcome() {
     <section className="welcome">
       <img className="welcome-mark" src={horseMark} alt="" />
       <h2>Workhorse</h2>
-      <p className="welcome-ver">v{APP_VERSION}</p>
+      <p className="welcome-ver">v{APP_VERSION}{window.workhorse?.development ? " DEV" : ""}</p>
       <div className="welcome-harnesses" aria-label="Recognized harnesses">
         <div className="welcome-harness-head">
           <strong>Getting started</strong>

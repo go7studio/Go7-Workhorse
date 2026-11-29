@@ -26,6 +26,8 @@ import { spawnPickerRows, toggleSpawnAllowlistId, orchestrateChipLabel, spawnAll
 import { useStoreSelector } from "../lib/store";
 import { sameComposerDesk, selectComposerDesk } from "../lib/store-select";
 import type { ChatImage, CrewMode } from "../lib/types";
+import { isMediaNote, MediaFocus, MediaNoteCard, noteIsParked, videoNoteFor } from "./MediaFocus";
+import { parkMediaNote, usePhotoEdit } from "./PhotoEdit";
 import { crewModeLabel, hasCrewMode, orderedCrewModes, toggleCrewMode } from "../lib/workhorse-rules";
 import {
   beginVoiceDraft,
@@ -221,6 +223,8 @@ export const Composer = memo(function Composer({
   const recordingRef = useRef(false);
   const dictationRef = useRef(false);
   const micEpoch = useRef(0);
+  const openPhoto = usePhotoEdit();
+  const [videoEditorId, setVideoEditorId] = useState<string | null>(null);
   const filePicker = useRef<HTMLInputElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const crewInner = useRef<HTMLDivElement>(null);
@@ -301,6 +305,17 @@ export const Composer = memo(function Composer({
       node.setSelectionRange(end, end);
     });
   }, [stage]);
+
+  useEffect(() => {
+    const onNote = (event: Event) => {
+      const frame = (event as CustomEvent<ChatImage>).detail;
+      if (!frame || typeof frame.id !== "string" || typeof frame.data !== "string") return;
+      if (!frame.data && !isMediaNote(frame)) return;
+      setImages((current) => parkMediaNote(current, frame).slice(0, MAX_IMAGES));
+    };
+    window.addEventListener("workhorse-media-note", onNote);
+    return () => window.removeEventListener("workhorse-media-note", onNote);
+  }, []);
 
   useEffect(() => {
     if (!sessionId) return;
@@ -909,10 +924,29 @@ export const Composer = memo(function Composer({
                 );
               }
               const image = group.file;
+              if (isMediaNote(image)) {
+                if (noteIsParked(image, images)) return null;
+                return (
+                  <li key={image.id} className="composer-thumb media-note-slot">
+                    <MediaNoteCard image={image} />
+                    <button type="button" aria-label={`Remove ${image.name}`} onClick={() => setImages((current) => current.filter((item) => item.id !== image.id))}>
+                      ×
+                    </button>
+                  </li>
+                );
+              }
+              const videoNote = videoNoteFor(image, images);
               return (
-                <li key={image.id} className={`composer-thumb${isPicture(image) ? "" : " file"}`}>
+                <li key={image.id} className={`composer-thumb${isPicture(image) ? "" : " file"}${image.kind === "video" ? " composer-video" : ""}${videoNote ? " is-modified" : ""}`}>
                   {isPicture(image) ? (
-                    <img src={imageSrc(image)} alt={image.name} />
+                    <button type="button" className="composer-photo" aria-label={`Edit photo ${image.name}`} onClick={() => openPhoto(image, imageSrc(image))}>
+                      <img src={imageSrc(image)} alt="" />
+                    </button>
+                  ) : image.kind === "video" && image.sourcePath ? (
+                    <button type="button" className="composer-file" title={videoNote ? "clip" : image.name} aria-label={videoNote ? "Edit clip" : `Open ${image.name}`} onClick={() => setVideoEditorId(image.id)}>
+                      {videoNote ? "clip" : image.name}
+                      <em>{videoNote ? "Modified" : attachmentLabel(image)}</em>
+                    </button>
                   ) : (
                     <span className="composer-file" title={image.name}>
                       {image.name}
@@ -922,7 +956,11 @@ export const Composer = memo(function Composer({
                   <button
                     type="button"
                     aria-label={`Remove ${image.name}`}
-                    onClick={() => setImages((current) => current.filter((item) => item.id !== image.id))}
+                    onClick={() => setImages((current) => current.filter((item) => {
+                      if (item.id === image.id) return false;
+                      if (image.kind === "video" && image.sourcePath && isMediaNote(item) && item.sourcePath === image.sourcePath) return false;
+                      return true;
+                    }))}
                   >
                     <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                       <path
@@ -1501,6 +1539,25 @@ export const Composer = memo(function Composer({
         </div>
         </form>
       </div>
+      {(() => {
+        const video = images.find((item) => item.id === videoEditorId && item.kind === "video");
+        const src = video ? imageSrc(video) : "";
+        if (!video || !src) return null;
+        return (
+          <MediaFocus
+            image={video}
+            src={src}
+            saved={videoNoteFor(video, images)}
+            hideTile
+            initialOpen
+            onClose={() => setVideoEditorId(null)}
+            onDrop={(_text, frame) => {
+              if (!frame) return;
+              setImages((current) => parkMediaNote(current, frame).slice(0, MAX_IMAGES));
+            }}
+          />
+        );
+      })()}
     </div>
   );
 });

@@ -35,6 +35,7 @@ import {
   presetOn,
   withPreset,
 } from "./environment-presets";
+import { browserDebugSnap, openNewBrowserTab, requestBrowserAdd, type BrowserAdd } from "../ui/pane-browser";
 import { isWorkhorseGoalControl, isWorkhorseGoalIntent, parseGoalInput, parseGrokGoalLine } from "./goal";
 import { nextGoalForSend, planHaltForward, prepareVendorSend, shouldIgnoreRedirectedCancel, vendorTerminalAction } from "./vendor-send";
 import { customReplaySlice } from "./custom-history";
@@ -54,9 +55,7 @@ import {
   shouldEnqueueInsteadOfLiveSend,
   forkChat,
   lastUserMessage,
-  applyDeleteDeskChat,
-  applyDeleteLooseDeskChats,
-  isLooseDeleteScope,
+  applyDeleteWave,
   applyRenameDeskChat,
   listedChats,
   retainChatPreview as retainPreviewChat,
@@ -72,8 +71,10 @@ import {
   shiftQueuedPrompt,
   sidebarKeepsChat,
 } from "./chats";
+import { userIdsFromMessage } from "./rewind-checkpoint";
 import { settledWorkers, workerJustSettled } from "./worker-settled";
 import { foldersToCount, leftInFolderNote, workerLabel } from "./worker-folders";
+import { createDeleteLane } from "./delete-lane";
 import { deskPersistBodyEqual, hotSavePayload, persistDelayMs } from "./desk-persist";
 import { restoredPanel } from "./restored-panel";
 import { mergeTranscriptRows, normalizeRetentionDays, transcriptFetchPlan, transcriptStillOnDisk, transcriptTailStaysInline } from "./transcript-sidecar";
@@ -634,6 +635,7 @@ export type Store = AppState & {
   dropQueued: (id: string) => void;
   steerQueued: (id: string) => void;
   resendFrom: (messageId: string, text: string) => void;
+  rewindTo: (messageId: string) => void;
   editMessageId: string | null;
   requestEditMessage: (messageId: string) => void;
   requestEditLastPrompt: (sessionId?: string) => void;
@@ -3781,7 +3783,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const thoughtQueued = grokThoughtQueue.current[session.id] ?? "";
         delete grokThoughtQueue.current[session.id];
         const live = latest.sessions.find((item) => item.id === session.id);
-        const base = live?.messages ?? working;
+        const base = options?.replaceUserId ? working : (live?.messages ?? working);
         return {
           ...latest,
           sessions: latest.sessions.map((item) =>
@@ -3832,6 +3834,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         };
       });
       void (async () => {
+        const checkpointUserId = options?.replaceUserId ?? userMessageId;
+        if (options?.replaceUserId && window.workhorse?.restoreRewindFiles) {
+          const paths = await window.workhorse.restoreRewindFiles({
+            sessionId: session.id,
+            userMessageIds: userIdsFromMessage(session.messages, options.replaceUserId),
+          });
+          if (paths.length > 0) window.dispatchEvent(new CustomEvent("workhorse-rewind-files", { detail: paths }));
+        }
+        if (checkpointUserId) await window.workhorse?.armRewindCheckpoint?.({ sessionId: session.id, userMessageId: checkpointUserId });
         let promptText = vendorText;
         const assignmentFolder = primaryFolder(project, folderExists)?.path ?? "";
         if (!hideUser && assignmentFolder && deskRoleOf(session) === "orchestrator" && orchestrationEnabled(session.crewModes)) {
@@ -4393,6 +4404,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [send],
   );
 
+  const rewindTo = useCallback((messageId: string) => {
+    const session = stateRef.current.sessions.find((item) => item.id === stateRef.current.activeSessionId);
+    const current = session?.messages.find((item) => item.id === messageId && item.role === "user");
+    if (!session || !current) return;
+    const next = rewindToUserMessage(session.messages, messageId, current.text);
+    if (!next) return;
+    if (session.status === "running") cancelVendorSession(session);
+    setEditMessageId(null);
+    setState((latest) => ({
+      ...latest,
+      sessions: latest.sessions.map((item) =>
+        item.id === session.id ? { ...item, status: "idle", messages: next, queue: [] } : item,
+      ),
+    }));
+    void window.workhorse?.restoreRewindFiles?.({
+      sessionId: session.id,
+      userMessageIds: userIdsFromMessage(session.messages, messageId),
+    }).then((paths) => {
+      if (paths && paths.length > 0) window.dispatchEvent(new CustomEvent("workhorse-rewind-files", { detail: paths }));
+    });
+  }, []);
+
   const sendRef = useRef(send);
   sendRef.current = send;
   const flushing = useRef(new Set<string>());
@@ -4836,6 +4869,68 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!window.workhorse?.onPeerAsk) return;
+    const deleteLane = createDeleteLane(
+      async (
+        jobs: ReadonlyArray<{
+          payload: {
+            chat?: string;
+            name?: string;
+            ids?: string[];
+            scope?: string;
+            chats?: string;
+            fromSessionId?: string;
+            onlyThis?: boolean;
+          };
+          replyAsk: (result: { text?: string; error?: string }) => Promise<void>;
+        }>,
+      ) => {
+        const latest = stateRef.current;
+        const wave = applyDeleteWave(
+          latest.sessions,
+          jobs.map((job) => ({
+            chat: (job.payload.chat || job.payload.name || "").trim(),
+            ids: job.payload.ids,
+            scope: job.payload.scope,
+            chats: job.payload.chats,
+            fromSessionId: job.payload.fromSessionId,
+            onlyThis: job.payload.onlyThis === true,
+          })),
+        );
+        if (wave.sessions !== latest.sessions) {
+          const sessions = wave.sessions;
+          stopDeletedWorkerSessions(latest.sessions, sessions);
+          const leases = releaseDeletedSessionLeases(latest.leases ?? [], latest.sessions, sessions);
+          pathLeasesRef.current = leases;
+          const gone = new Set(
+            latest.sessions.filter((item) => !sessions.some((row) => row.id === item.id)).map((item) => item.id),
+          );
+          setState((current) => ({
+            ...current,
+            sessions,
+            leases,
+            pending: current.pending.filter((item) => !gone.has(item.sessionId)),
+            activeSessionId: current.activeSessionId && gone.has(current.activeSessionId) ? null : current.activeSessionId,
+          }));
+          void window.workhorse
+            ?.saveState({
+              ...latest,
+              sessions: listedChats(sessions),
+              leases,
+              activeSessionId:
+                latest.activeSessionId && gone.has(latest.activeSessionId) ? null : latest.activeSessionId,
+            })
+            .catch(() => undefined);
+        }
+        for (let index = 0; index < jobs.length; index += 1) {
+          const reply = wave.replies[index];
+          if (!reply) continue;
+          if (reply.ok) await jobs[index].replyAsk({ text: reply.text });
+          else await jobs[index].replyAsk({ error: reply.error });
+        }
+        return jobs.map(() => undefined);
+      },
+      75,
+    );
     return window.workhorse.onPeerAsk((payload) => {
       void (async () => {
         const replyAsk = async (result: { text?: string; error?: string }) => {
@@ -5064,6 +5159,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 },
               );
               await replyAsk({ text: JSON.stringify(result, null, 2) });
+              return;
+            }
+            if (action === "browser-add") {
+              const kind = (payload.name || "").trim();
+              if (kind === "start") {
+                openNewBrowserTab();
+                await replyAsk({ text: JSON.stringify({ ok: true, opened: "start", ...browserDebugSnap() }) });
+                return;
+              }
+              const kinds: BrowserAdd[] = ["review", "terminal", "preview", "blender", "workshop"];
+              if (!kinds.includes(kind as BrowserAdd)) {
+                await replyAsk({ error: "name must be start, review, terminal, preview, blender, or workshop" });
+                return;
+              }
+              requestBrowserAdd(kind as BrowserAdd);
+              await replyAsk({ text: JSON.stringify({ ok: true, opened: kind, ...browserDebugSnap() }) });
               return;
             }
             if (action === "plan") {
@@ -5419,103 +5530,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               return;
             }
             if (action === "delete-chat") {
-              if (
-                isLooseDeleteScope({
-                  scope: payload.scope,
-                  chat: payload.chat || payload.name,
-                  chats: payload.chats,
-                })
-              ) {
-                const applied = applyDeleteLooseDeskChats(latest.sessions, {
-                  fromSessionId: payload.fromSessionId,
-                });
-                if (!applied.ok) {
-                  await replyAsk({ error: applied.error });
-                  return;
-                }
-                const sessions = applied.sessions;
-                stopDeletedWorkerSessions(latest.sessions, sessions);
-                const leases = releaseDeletedSessionLeases(latest.leases ?? [], latest.sessions, sessions);
-                pathLeasesRef.current = leases;
-                const gone = new Set(
-                  latest.sessions.filter((item) => !sessions.some((row) => row.id === item.id)).map((item) => item.id),
-                );
-                setState((current) => ({
-                  ...current,
-                  sessions,
-                  leases,
-                  pending: current.pending.filter((item) => !gone.has(item.sessionId)),
-                }));
-                void window.workhorse
-                  ?.saveState({
-                    ...latest,
-                    sessions: listedChats(sessions),
-                    leases,
-                    activeSessionId: latest.activeSessionId,
-                  })
-                  .catch(() => undefined);
-                await replyAsk({
-                  text: JSON.stringify(
-                    {
-                      ok: true,
-                      scope: "loose",
-                      deleted: applied.deleted.map((item) => item.title),
-                      kept: applied.kept?.title ?? null,
-                      howToUse:
-                        applied.deleted.length > 0
-                          ? `Deleted ${applied.deleted.length} loose chat(s). This chat was kept. Chats in a project were not touched.`
-                          : "No other loose chats to delete. This chat was kept.",
-                    },
-                    null,
-                    2,
-                  ),
-                });
-                return;
-              }
-              const applied = applyDeleteDeskChat(latest.sessions, {
-                chat: (payload.chat || payload.name || "").trim(),
-                fromSessionId: payload.fromSessionId,
-                onlyThis: payload.onlyThis === true,
-              });
-              if (!applied.ok) {
-                await replyAsk({ error: applied.error });
-                return;
-              }
-              const sessions = applied.sessions;
-              const session = applied.deleted;
-              stopDeletedWorkerSessions(latest.sessions, sessions);
-              const leases = releaseDeletedSessionLeases(latest.leases ?? [], latest.sessions, sessions);
-              pathLeasesRef.current = leases;
-              const gone = new Set(
-                latest.sessions.filter((item) => !sessions.some((row) => row.id === item.id)).map((item) => item.id),
-              );
-              setState((current) => ({
-                ...current,
-                sessions,
-                leases,
-                pending: current.pending.filter((item) => !gone.has(item.sessionId)),
-                activeSessionId: current.activeSessionId && gone.has(current.activeSessionId) ? null : current.activeSessionId,
-              }));
-              void window.workhorse
-                ?.saveState({
-                  ...latest,
-                  sessions: listedChats(sessions),
-                  leases,
-                  activeSessionId:
-                    latest.activeSessionId && gone.has(latest.activeSessionId) ? null : latest.activeSessionId,
-                })
-                .catch(() => undefined);
-              await replyAsk({
-                text: JSON.stringify(
-                  {
-                    ok: true,
-                    deleted: session.title,
-                    howToUse: `Chat “${session.title}” was deleted.`,
-                  },
-                  null,
-                  2,
-                ),
-              });
+              await deleteLane({ payload, replyAsk });
               return;
             }
             if (action === "delete-project") {
@@ -8477,6 +8492,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ),
         }));
         const status = (event.status ?? "").toLowerCase().replaceAll("_", " ");
+        if (!toolIsFinished(event.status) && isWriteToolTitle(event.title)) {
+          const filePath = writePathFromToolEvent(event.title, event.detail, event.toolCallId);
+          if (filePath) void window.workhorse?.captureRewindFile?.(event.sessionId, filePath);
+        }
         if (toolIsFinished(event.status) && status !== "completed" && status !== "complete" && isWriteToolTitle(event.title)) {
           const pending = approvedPathWrites.current.get(event.sessionId) ?? [];
           const reportedPath = writePathFromToolEvent(event.title, event.detail, event.toolCallId);
@@ -10638,6 +10657,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       dropQueued,
       steerQueued,
       resendFrom,
+      rewindTo,
       editMessageId,
       requestEditMessage,
       requestEditLastPrompt,
@@ -10803,6 +10823,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       dropQueued,
       steerQueued,
       resendFrom,
+      rewindTo,
       editMessageId,
       requestEditMessage,
       requestEditLastPrompt,

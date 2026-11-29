@@ -22,7 +22,11 @@ df5d5d074695  .crash button
 4e09e4e8b038  .app
 e36c94155fb0  .titlebar
 fe8aa9612419  .titlebar span
-3ba412cfb3ab  .workspace
+6cfe07f6f47e  @property --browser-track
+51008376914b  .workspace
+b3224b6e993a  .workspace.is-browser-open
+426c09a8d022  html.pane-dragging .workspace.is-browser-open, .workspace.is-browser-open.is-browser-snap
+426c09a8d022  @media (prefers-reduced-motion: reduce) { .workspace.is-browser-open
 7aa23dde11cf  .sidebar
 70ac4986d58d  .split-handle
 aa1aa2cc9498  .split-handle.invert
@@ -351,6 +355,9 @@ e0f6e463b00c  .turn.user .turn-actions, .turn.user:hover .turn-actions, .turn.us
 d0b96f036808  .turn-actions button.icon
 aa75644121bb  .turn-actions button.icon svg
 57b09bc52bb6  .turn-actions button:hover
+5313025c2edb  .next-prompt
+778526f26866  .next-prompt button
+2d787250282c  .next-prompt button:hover
 f0a245b4cd7e  .turn.system
 afa846fd9a50  .turn.system .md
 421a14f01c07  .turn.crew-done
@@ -481,8 +488,11 @@ acc75e6b44dd  .say-image-pending, .md-image-pending
 c8734bdb2c69  .image-zoom-open:hover, .image-zoom-open:focus, .image-zoom-open:focus-visible
 44a178f5fc99  .image-zoom
 bb2b4eb3f4b5  .image-zoom img
-962c6e94d709  .image-zoom img.zoomed
+aa75644121bb  .image-zoom.is-zoomed
+2cc9b72ba553  .image-zoom img.zoomed
 ec6d84ab858e  .image-zoom-close
+9837ec971342  .md-video
+fca46486e905  .md-audio
 bd56815882fc  .md-figure figcaption, .md-image-fallback
 bac9f2690c7f  .session-header.slim .context-meter
 447150e75b52  .prompt-queue
@@ -651,6 +661,115 @@ d1710c9ba819  .link-block
 1e7cf80c5f54  .chip-list
 624651b7cc04  .chip
 ca24c525558f  .chip strong
+8badbe04af5d  .tool-player-slot
+5bd3c90b7e7a  .tool-player-hit
+ac4ac4bdf75f  .tool-player-slot.is-video .tool-player-hit::after
+4305e10883ed  .tool-player-name
+f94892504183  .tool-frames img.tool-player, .tool-player
+a8f656e6c41b  .image-zoom.media-focus
+7f0d6fdb8a45  .media-focus-sheet
+85a61e1be15e  .media-focus-head
+9bdcf483780e  .media-focus-head strong
+1614f9316fb1  .media-focus-head em
+9a24410d4635  .media-focus-body
+b6197dfbae4b  .media-stage-column
+52ffe45fe10c  .media-toolbox
+c989d0247951  .media-toolbox button
+d119abec0d5c  .media-toolbox button svg
+8a60b387a849  .media-toolbox button.is-on
+20af698e92cd  .media-annotate
+99ab1874ba43  .media-annotate button
+52297f280f1f  .media-annotate button svg
+8a60b387a849  .media-annotate button.is-on
+ee1d277d63ae  .media-annotate button.is-erase.is-on
+67525f1e34cd  .media-fonts
+6e22c58a7a6a  .media-focus-sheet.is-prefix .media-timeline, .media-focus-sheet.is-prefix .media-focus-compose, .media-focus-sheet.is-prefix .media-notes, .media-focus-sheet.is-prefix .media-annotate, .media-focus-sheet.is-prefix .media-audio-pop, .media-focus-sheet.is-prefix .media-focus-stage
+1b0d2565250a  .media-focus-sheet.is-prefix .media-focus-body
+6131336b8080  .media-focus-sheet.is-prefix .media-stage-column
+1eba040d2d67  .media-prefix
+496a29e26650  .media-focus-sheet.is-prefix .media-prefix
+9bd5483262a3  .media-focus-sheet.is-prefix .media-prefix span
+8890b2fff65c  .media-focus-sheet.is-prefix .media-prefix input
+89a39ecc80dc  .media-prefix label
+f53edbcdb7c8  .media-prefix span
+23051572bd82  .media-prefix input
+011bd0f0f138  .media-text-pop
+632f630ab723  .media-text-pop input
+08f4808b1a1e  .media-ink
+6fdb2f714f3b  .media-annotate .media-ink button
+9141c909eae5  .media-annotate .media-ink button.is-on
+06202f7075b3  .media-audio-pop
+f15869573d00  .media-audio-pop.is-warn
+cce43570c1c7  .media-audio-pop p, .media-audio-pop ul
+98b74079f2aa  .media-audio-pop ul
+a369aa7d8b48  .media-audio-pop label
+cfc304be4d22  .media-focus-stage
+89f903fa0174  .media-focus-stage .media-focus-player
+0d36d7ab0bfa  .media-focus-draw
+ed55135d4922  .media-focus-draw.is-armed
+7c0f86ab5456  .media-focus-draw.is-erase
+69aa223e65f7  .media-notes
+e100ee05c797  .media-notes h3
+0d14621ef564  .media-notes p
+bc9501f005ab  .media-notes ol
+9676bc1cba9b  .media-notes li
+07918f760ce9  .media-notes li.is-on
+e9a1cd040806  .media-notes li button:not(.media-note-edit)
+5ac4783b0cb2  .media-note-edit
+37679e77ef95  .media-note-edit em
+a9fd68747ac5  .media-note-edit span
+c39444600697  .media-note-edit.is-on em
+6b257f75af41  .media-timeline
+e76f04539ded  .media-row, .media-wave
+ff1f1cb40022  .media-axis, .media-wave-axes
+123dc1223ec9  .media-axis, .media-wave-axes span
+2befb59f42e9  .media-wave-axes
+499a054bb570  .media-wave-axes span
+b1f5713acc8f  .media-lane
+109f4b017839  .media-lane-film
+54cc5008b97c  .media-wave-slot
+c27d831eb97e  .media-wave-slot.is-open
+489fba705a6a  .media-wave
+561e0cb6c4cb  .media-wave > span
+d397feae505c  .media-wave-field
+eacd51f82db3  .media-wave-line
+48d782e3c2b2  .media-wave-shape
+f3596e235ea7  .media-wave-line .media-wave-shape path
+aea7c6e31b34  .media-wave-line.is-first .media-wave-shape path
+3b239ccac5db  .media-wave-span, .media-wave-live
+d4c675c59cc0  .media-wave-span
+29a662b58ee8  .media-wave-live
+03458d22a984  .media-lane-film img, .tool-frames .media-lane-film img
+eab22c9f1463  .media-lane-region
+0553d4de69b8  .media-lane-region, .media-lane-region.is-saved, .media-lane-film, .media-lane-film img, .media-wave, .media-wave-field
+1f8bca7d2fd2  .media-lane-region.is-saved
+b56ddb722f18  .media-lane-readout
+2c739c217fe5  .media-notes li i
+2530bd213e37  .media-lane-handle
+a9c77021d675  .media-focus-compose
+164c3ed619d5  .media-focus-compose input
+f8ecd7b9a600  .media-focus-compose button
+ecf4252f6407  .media-focus-done
+6df20c028a75  .media-note-chip
+8135911d65f7  .composer-thumb.media-note-slot
+38b89d19e75c  .composer-thumb.media-note-slot > button
+281d4479755c  .media-note-card
+002d4923ade6  .media-note-card img, .say-images .media-note-card img
+31e96c9c8dbb  .media-note-card span
+77a6410220e2  .say-video
+4be5de2849c6  .say-video-mark, .composer-mark
+e39a2f0fb115  .say-video-mark em, .composer-mark em
+72dd1610aa7f  .composer-thumb.composer-video.is-modified
+6e0344b28814  .composer-thumb button.composer-file, .composer-thumb button.media-note-card
+0fa4c168a1f5  .composer-thumb button.composer-file
+282ec4434e11  .composer-thumb button.media-note-card
+7a33c5d14807  .composer-thumb .media-note-card img
+28c812cdf26d  @keyframes media-focus-fade
+53b398d1aaf6  @keyframes media-focus-rise
+dd2b15786b06  .image-zoom.media-focus .media-focus-player
+99bb29778774  .composer-thumb button.composer-photo
+c5973adaf99d  .md-photo-edit, .say-photo-edit
+4be5de2849c6  .say-photo
 a0fdae5f0116  .sheet-backdrop
 3649330087ef  .sheet
 40f0a45a34fb  .sheet h3
@@ -1268,6 +1387,7 @@ d50ca3ac0cb0  @media (prefers-reduced-motion: reduce) { .work-body, .work-fold-b
 426c09a8d022  @media (prefers-reduced-motion: reduce) { .work-pop > summary, .work-pop > summary::before
 9bf0accac987  .session-setup
 4aa43d7e841d  .session-setup > *:not(.setup-tide)
+6e22c58a7a6a  .session-setup.tide-unknown .setup-tide
 b107f7d52332  .setup-tide
 b150f78e585a  .setup-tide-water
 42b8af58b686  .setup-tide-wave
@@ -1309,6 +1429,9 @@ dd5cac286925  .setup-close
 36f733f0b739  .setup-close:hover
 e1b52dd02f10  .setup-card
 71ca57506cb9  .setup-top-grid
+dc46aebc5280  .setup-top-grid .setup-model-card
+7d8686b83190  .setup-top-grid .setup-compact-stack
+b40f84a4b5fe  .setup-top-grid .setup-access-card
 b9270eba65cc  .setup-model-card
 f3354deca940  .setup-model-card .setup-subgroup:last-child
 02419cffd4a2  .setup-top-grid .setup-card
@@ -1347,6 +1470,22 @@ aa75644121bb  .setup-environments strong, .setup-environments em
 5f866127ca30  .setup-environments strong
 589181d34810  .setup-environments em
 147ef4dafc32  .session-setup .setup-context
+8bfd10444d4a  .session-setup .setup-effort.setup-segment
+5c5e84f7e669  .session-setup .setup-effort.setup-segment > button
+ea581ab099ee  .session-setup .setup-effort.setup-segment > button.on
+57e9ed6aff24  .session-setup .setup-model-list > button
+8dca625e7282  .session-setup .setup-model-list > button::before
+95a4af9cc737  .session-setup .setup-model-list > button.on
+b710df2001c8  .session-setup .setup-model-list > button.on::before
+d54799d0ba9a  .setup-posture
+624651b7cc04  .setup-switch-row
+2bf9b56bf342  .setup-switch-row > strong
+22be1fe8c346  .setup-switch
+8b27f760df28  .setup-switch-track
+3bf5589c9bb0  .setup-switch-track::after
+b7fae85e41b1  .setup-switch.on .setup-switch-track
+4f26acfb2f24  .setup-switch.on .setup-switch-track::after
+fa5e04d3b703  .setup-blender-card .setup-lede
 7013fa78bab8  .setup-context-card .row-meta
 58cf3fe563b8  .session-setup .setup-split
 6e3a4714ba19  .setup-choice-title > span
@@ -1364,6 +1503,7 @@ aa30f90f37d0  .setup-access-note p
 dc43553488c7  .setup-access-note strong
 d5000b5b82ff  @container session (max-width: 720px) { .session-setup
 b9270eba65cc  @container session (max-width: 720px) { .session-setup .setup-models
+d032b71f339c  @container session (max-width: 720px) { .setup-top-grid .setup-model-card, .setup-top-grid .setup-compact-stack, .setup-top-grid .setup-access-card
 abc76c3a394f  @container session (max-width: 720px) { .session-setup .setup-split
 abc76c3a394f  @container session (max-width: 720px) { .setup-top-grid
 29007a68285a  @container session (max-width: 720px) { .setup-top-grid .setup-environments
@@ -1446,6 +1586,19 @@ d08d75561c4f  @media (max-width: 720px) { .watch-banners
 6e22c58a7a6a  .composer-file-input
 769889337a66  .composer-attach
 a9fd68747ac5  .composer-attach:hover, .composer-attach.on
+a8c4d39461bd  .composer-mic
+a9fd68747ac5  .composer-mic:hover
+73750255c6d0  .composer-mic.recording
+3dba0a1cc8cf  .composer-mic-device
+a9fd68747ac5  .composer-mic-device:hover, .composer-mic-device[aria-expanded="true"]
+bc35f7312404  .composer-mic-name
+4aefcffec858  .composer-mic-menu
+c580eb902390  .composer-mic-menu p
+7c4a8e0ddc21  .composer-mic-menu button
+2d787250282c  .composer-mic-menu button:hover, .composer-mic-menu button[aria-checked="true"]
+2ebe64ed43c8  .composer-listen
+9a3532edd15c  .composer.listening .composer-listen
+a5736aeacba7  .composer-listen > span
 b9f29bf23932  .composer-plus-menu
 56276571b44c  .composer-plus-menu button
 3b1d7c2bfc94  .plus-copy
@@ -1507,9 +1660,44 @@ dbe752fa7f4f  .bot-model-more:hover
 0cadb8ff3a1d  .bot-models .setup-models button[disabled]
 d6f7f9ea4789  .subagent-resume
 a34b3fb3f3d9  .subagent-resume:hover
-4f237d5b4bee  .workshop-rail
+893bbd2ec98d  .workshop-rail
+426c09a8d022  html.pane-dragging .workshop-rail
 834e2a7ba250  .workshop-rail.is-collapsed
 7b1afda7c325  .workshop-rail.is-expanded
+83e744ad8159  .workshop-rail.is-browser
+d08a4a64563e  .pane-tabbar
+f872ef486df8  .pane-tabs
+03f0ccc42d12  .pane-tab
+6d21ea3019d4  .pane-tab.is-active
+c1c893edce8d  .pane-tab button
+44b22d5dac9a  .pane-tab button[role="tab"]
+c803653ab3ba  .pane-tab .pane-tab-close, .pane-tabbar .pane-tab-add
+d200cb6f96b0  .pane-tabbar .pane-tab-add
+477eb67bcc22  .pane-tab-mark
+a45d00d89394  .pane-tab-mark-ring
+5276bd3db6e8  .pane-tab-mark path
+79b1b5670952  .pane-tab-add:hover, .pane-tab-close:hover
+89676d89f601  .pane-tab-add:hover .pane-tab-mark-ring, .pane-tab-close:hover .pane-tab-mark-ring, .pane-tab-add:focus-visible .pane-tab-mark-ring, .pane-tab-close:focus-visible .pane-tab-mark-ring
+91e59c9d4935  .pane-tab-add:focus-visible, .pane-tab-close:focus-visible
+ba1b3fbd31ce  .browser-notice
+3b31ad588a92  .browser-notice p
+6e22c58a7a6a  .workshop-rail .pane-browser-slot .file-close-x
+bee27f534441  .browser-start
+f6869948e164  .browser-start-option
+566952eb2f83  .browser-start-option strong
+234f9b1947ec  .browser-start-option span
+2d787250282c  .browser-start-option:hover
+26bd7731ca99  .workshop-rail.is-browser .workshop-rail-body
+e3a380722806  .pane-browser-slot
+220ffee0a1f9  .workshop-rail .pane-browser-slot .file-review, .workshop-rail .pane-browser-slot .viewer-panel, .workshop-rail .pane-browser-slot .terminal-pane
+89a911999e56  .workshop-rail .pane-browser-slot .file-review-body
+455d90b86c99  .workshop-rail .pane-browser-slot .terminal-pane
+31e287396650  .blender-page
+a46c84a38e66  .blender-page header
+2828e5e9f4d6  .blender-page p
+4fa00029d5b1  .browser-menu
+877198a636e3  .browser-menu-pop
+461bfbdbd4c3  .browser-menu-pop button
 28540252436f  .workshop-rail-head
 f90069fd534a  .workshop-rail-head .section-label, .workshop-rail-head .workshop-chip
 6b277e379b16  .workshop-rail-head button, .workshop-rail-head a
@@ -1641,6 +1829,7 @@ c44008f7e87f  .workshop-section-title:focus
 fe56f8011506  .workshop-section-title:focus-visible
 93e5d15d24f6  .workshop-settings
 5c3b25dae71d  .workshop-settings .workshop-section-title.section-label, .workshop-section-title.section-label
+5c1f301e12df  .workshop-settings .workshop-section-title.section-label
 5642aa0c3bb8  .workshop-catalog-empty
 c804002a4185  .workshop-advanced
 4d15d63f7dcb  .workshop-add
@@ -1663,6 +1852,7 @@ ff9b6fe78a40  .workshop-row-action-slot .tiny.primary
 11c2d4338333  .workshop-pack-mark
 eca859d622c1  .workshop-row-copy
 938c9e70951a  .workshop-row-title
+4e9f2a6acf5d  .workshop-settings .pack-card .workshop-row-title
 3471be0ccdc2  .workshop-row-one-liner
 a93c33507fc3  .workshop-row-detail
 c7009853f77a  .workshop-row-detail > .row-meta, .workshop-row-detail > .workshop-pack-summary
@@ -1684,14 +1874,35 @@ c550b8c1677a  .workshop-sources
 93e5d15d24f6  .workshop-settings
 6e7202d3fced  .workshop-invite-head
 9c30e9dcf1d7  .workshop-empty-on
+5456d92b2558  .workshop-settings .workshop-empty-on
 757204c3dfaa  .workshop-empty-on .workshop-active-empty
 55e0cd3db5a4  .workshop-settings .pack-row.pack-card
 d23a7572616c  .workshop-settings .pack-row.pack-card.is-expanded
 d2a2c32afc65  .workshop-settings .pack-row.pack-card .workshop-row-one-liner
 22bf918435dd  .workshop-catalog-search
+a477915d04b9  .workshop-catalog-tools
+0812fe44e1be  .workshop-catalog-tools .workshop-catalog-search
+20af698e92cd  .workshop-filter-row
+872c7ec78524  .workshop-filter[aria-pressed="true"]
+84462c6280db  .workshop-catalog-count
+8af700cbcd2c  .workshop-card-facts
+7e74e55aae89  .workshop-facts
+ebcc21ec48cc  .workshop-fact
+b9e2e46038f7  .workshop-fact-k
+8e04cfaa4be8  .workshop-fact-v
+5313025c2edb  .workshop-settings .pack-card > .workshop-row-one-liner
+f346ab10b2ec  .workshop-invite-actions
 4efc9de4bd56  .workshop-settings .pack-card-grid
 8e5f7e7bd9e1  .workshop-settings .pack-card-grid > .pack-row.pack-card
+703cb67b197b  .workshop-settings .pack-card-grid > .pack-row.pack-card
 2dea5d1b61f3  .workshop-pack-status
+7b695570c5c3  .workshop-title-line
+d0ec5580ca11  .workshop-title-line .workshop-row-title
+3b779e0cefa4  .workshop-settings .pack-card .workshop-pack-status
+aa027550ed66  .workshop-settings .pack-card.is-installed .workshop-pack-status
+3d5c1231adf4  .workshop-settings .pack-card.is-available
+2da3e15dc2f7  .workshop-settings .pack-card.is-installed .workshop-row-action-slot
+f46ca474822c  .workshop-installed-note
 1b69e69c7960  .workshop-grant-refuse
 f27b77866727  .workshop-grant-refuse .row-meta
 020fc4a5d8c7  .workshop-catalog-no-match

@@ -15,6 +15,7 @@ import { observedMcpServer, probeMcpServer } from "./mcp-tool-bridge";
 import { mcpInventorySnapshot } from "./mcp-inventory";
 import { applyCursorMcpHandoff, loadCursorMcpHandoff, type HandoffVendor } from "./mcp-foreign-load";
 import { boundLinkRead } from "../src/lib/link-read";
+import { BROWSER_PANE, clampPaneWidth } from "../src/lib/pane";
 import { guardIpcSender, guardNavigation, isDeskPage } from "./ipc-sender";
 import { detectGrokLogin } from "./grok-login";
 import { detectCodexLogin } from "./codex-login";
@@ -59,10 +60,12 @@ import { listWindowsMics, pauseMacDictation, startMacDictation, stopMacDictation
 import { LocalCapabilityHostClient } from "./local-capability-host";
 
 import { displaySrcForHref, mediaByteRange, mediaContentType, openableHtmlPath, openableMediaPath, resolveMediaProtocolFile, safeLocalPath } from "./media-src";
+import { parseAudioTracks, peaksFromPcm, trackLabel } from "./media-probe";
 import { watchViewerFolder } from "./viewer-watch";
 import { createViewerHost, viewerSession, resolveViewerWatchFolder } from "./viewer-host";
 import { pathToMediaUrl } from "../src/lib/media-display";
 import { findSourceFile, listGitChanges, readEditStatsAsync, readFileDiff, readGitHead, readSourceText, recordFileInstance } from "./project-diff";
+import { armRewindCheckpoint, captureRewindFile, loadRewindCheckpoints, restoreRewindFiles } from "./rewind-files";
 import { TerminalHost, type TerminalEvent } from "./terminal-host";
 import { BackgroundBrowserHost, type BackgroundBrowserEvent, type BackgroundBrowserStartInput } from "./background-browser-host";
 import { attachChromeTools, createGrantedChromeLauncher } from "./chrome-host";
@@ -1020,8 +1023,13 @@ function fromDesk(event: Electron.IpcMainInvokeEvent): boolean {
   return Boolean(desk && event.sender === desk.webContents);
 }
 
+function isInstalledDevExe(): boolean {
+  return path.win32.basename(path.win32.dirname(process.execPath)) === "Go7 Workhorse Dev";
+}
+
 function createWindow() {
   const dark = nativeTheme.shouldUseDarkColors;
+  const development = isInstalledDevExe();
 
   const win = new BrowserWindow({
     width: 1280,
@@ -1030,7 +1038,7 @@ function createWindow() {
     minHeight: 640,
     backgroundColor: dark ? "#1d1d1f" : "#f5f5f7",
     icon: appIconPath(),
-    title: "Workhorse",
+    title: development ? "Workhorse DEV" : "Workhorse",
     show: false,
     frame: false,
     autoHideMenuBar: true,
@@ -1050,6 +1058,9 @@ function createWindow() {
 
   installDeskMediaPermissions(win.webContents.session, isDeskAppUrl);
   win.setMenu(null);
+  win.on("page-title-updated", (event) => {
+    event.preventDefault();
+  });
   win.once("ready-to-show", () => {
     win.show();
   });
@@ -1151,6 +1162,10 @@ app.whenReady().then(async () => {
   protocol.handle("workhorse-media", handleMediaProtocol);
   claimLinkedFolders();
   fileInstances = boundInstances(readStringMapFile(fileInstancesPath()));
+  loadRewindCheckpoints(app.getPath("userData"));
+  ipcMain.on("workhorse:development", (event) => {
+    event.returnValue = isInstalledDevExe();
+  });
   void archiveWorkhorseWorkerThreads()
     .then((result) => {
       if (result.archived > 0) console.info(`Archived ${result.archived} Workhorse Codex worker logs.`);
@@ -1368,6 +1383,17 @@ app.whenReady().then(async () => {
     const win = liveDeskWindow();
     if (!win || win.webContents.isDestroyed()) return { error: "Workhorse window is closed" };
     if (ask.action === "viewer") return viewerHost.handle(ask);
+    if (ask.action === "open-media") {
+      const file = ask.message.trim();
+      if (!file) return { error: "No photo was supplied." };
+      win.webContents.send("media:open", file);
+      return { text: "opened" };
+    }
+    if (ask.action === "resize-browser") {
+      const width = clampPaneWidth(Number(ask.message), BROWSER_PANE);
+      win.webContents.send("browser:resize", width);
+      return { text: String(width) };
+    }
     if (ask.action === "computer") {
       let raw: Record<string, unknown> = {};
       try {
@@ -1902,6 +1928,49 @@ app.whenReady().then(async () => {
     return result.filePaths[0];
   });
 
+  ipcMain.handle("media:tracks", (_event, filePath: unknown) => {
+    if (typeof filePath !== "string" || !filePath.trim() || !fs.existsSync(filePath)) return [];
+    const probe = spawnSync(
+      "ffprobe",
+      ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name,channels:stream_tags=title", "-of", "json", filePath],
+      { encoding: "utf8", windowsHide: true },
+    );
+    if (probe.status !== 0 || !probe.stdout) return [];
+    return parseAudioTracks(probe.stdout);
+  });
+
+  ipcMain.handle("media:wave", (_event, filePath: unknown) => {
+    if (typeof filePath !== "string" || !filePath.trim() || !fs.existsSync(filePath)) return [];
+    const probe = spawnSync(
+      "ffprobe",
+      ["-v", "error", "-select_streams", "a", "-show_entries", "stream=index:stream_tags=title", "-of", "json", filePath],
+      { encoding: "utf8", windowsHide: true },
+    );
+    let streams: Array<{ tags?: { title?: string } }> = [];
+    try {
+      streams = (JSON.parse(probe.stdout || "{}") as { streams?: Array<{ tags?: { title?: string } }> }).streams ?? [];
+    } catch {
+      streams = [];
+    }
+    if (!streams.length) return [];
+    const peaksFor = (map: string) => {
+      const decoded = spawnSync(
+        "ffmpeg",
+        ["-v", "error", "-i", filePath, "-map", map, "-ac", "1", "-ar", "4000", "-f", "s16le", "pipe:1"],
+        { windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+      );
+      const raw = decoded.stdout;
+      if (decoded.status !== 0 || !Buffer.isBuffer(raw)) return [];
+      return peaksFromPcm(raw);
+    };
+    return streams
+      .map((stream, index) => ({
+        label: trackLabel(stream.tags?.title, index, streams.length),
+        peaks: peaksFor(`0:a:${index}`),
+      }))
+      .filter((row) => row.peaks.length > 0);
+  });
+
   ipcMain.handle("media:src", async (_event, href: string, cwd?: string, vendorSessionId?: string) =>
     readMediaSrc(href, cwd, vendorSessionId),
   );
@@ -1926,6 +1995,25 @@ app.whenReady().then(async () => {
     if (!url) return false;
     await shell.openExternal(url);
     return true;
+  });
+
+  ipcMain.handle("rewind:arm", (_event, raw: { sessionId?: string; userMessageId?: string }) => {
+    armRewindCheckpoint(
+      typeof raw?.sessionId === "string" ? raw.sessionId : "",
+      typeof raw?.userMessageId === "string" ? raw.userMessageId : "",
+    );
+  });
+  ipcMain.handle("rewind:capture", (_event, raw: { sessionId?: string; filePath?: string }) => {
+    captureRewindFile(
+      typeof raw?.sessionId === "string" ? raw.sessionId : "",
+      typeof raw?.filePath === "string" ? raw.filePath : "",
+    );
+  });
+  ipcMain.handle("rewind:restore", (_event, raw: { sessionId?: string; userMessageIds?: unknown }) => {
+    const ids = Array.isArray(raw?.userMessageIds)
+      ? raw.userMessageIds.filter((item): item is string => typeof item === "string")
+      : [];
+    return restoreRewindFiles(typeof raw?.sessionId === "string" ? raw.sessionId : "", ids);
   });
 
   ipcMain.handle("project:file-diff", (_event, filePath: string, roots: string[] = [], created = false) => {
@@ -2282,7 +2370,6 @@ app.whenReady().then(async () => {
     if (!entry.ok) {
       const fixed =
         entry.reason === "Yanked from catalog" ||
-        entry.reason === "Catalog stale" ||
         entry.reason === "Catalog expired" ||
         entry.reason === "Catalog unreachable" ||
         entry.reason === "catalog pin mismatch" ||

@@ -4,6 +4,7 @@ import type { GrokCompactInput, GrokIpcEvent, GrokPromptInput } from "./grok-hos
 import type { CodexPromptInput } from "./codex-host";
 
 contextBridge.exposeInMainWorld("workhorse", {
+  development: ipcRenderer.sendSync("workhorse:development") === true,
   pickFolder: () =>
     ipcRenderer.invoke("folder:pick") as Promise<import("../src/lib/project").PickedFolder | null>,
   pickExportFolder: () =>
@@ -84,6 +85,15 @@ contextBridge.exposeInMainWorld("workhorse", {
   pickLocalComputeTokenFile: () => ipcRenderer.invoke("localCompute:pickTokenFile") as Promise<string | null>,
   mediaSrc: (href: string, cwd?: string, vendorSessionId?: string) =>
     ipcRenderer.invoke("media:src", href, cwd, vendorSessionId) as Promise<string | null>,
+  mediaTracks: (filePath: string) =>
+    ipcRenderer.invoke("media:tracks", filePath) as Promise<Array<{ index: number; codec: string; channels: number; label: string }>>,
+  mediaWave: (filePath: string) =>
+    ipcRenderer.invoke("media:wave", filePath) as Promise<Array<{ label: string; peaks: number[] }>>,
+  onMediaOpen: (handler: (filePath: string) => void) => {
+    const listener = (_event: IpcRendererEvent, filePath: string) => handler(filePath);
+    ipcRenderer.on("media:open", listener);
+    return () => ipcRenderer.removeListener("media:open", listener);
+  },
   pathForFile: (file: File) => {
     try {
       return webUtils.getPathForFile(file);
@@ -98,6 +108,12 @@ contextBridge.exposeInMainWorld("workhorse", {
   openLocalHtml: (filePath: string) => ipcRenderer.invoke("desk:open-local-html", filePath) as Promise<boolean>,
   fileDiff: (filePath: string, roots: string[] = [], created = false) =>
     ipcRenderer.invoke("project:file-diff", filePath, roots, created),
+  armRewindCheckpoint: (input: { sessionId: string; userMessageId: string }) =>
+    ipcRenderer.invoke("rewind:arm", input) as Promise<void>,
+  captureRewindFile: (sessionId: string, filePath: string) =>
+    ipcRenderer.invoke("rewind:capture", { sessionId, filePath }) as Promise<void>,
+  restoreRewindFiles: (input: { sessionId: string; userMessageIds: string[] }) =>
+    ipcRenderer.invoke("rewind:restore", input) as Promise<string[]>,
   recordFileWrite: (filePath: string, roots: string[] = []) =>
     ipcRenderer.invoke("project:record-write", filePath, roots) as Promise<string>,
   readSourceFile: (filePath: string, roots: string[] = []) =>
@@ -434,6 +450,11 @@ contextBridge.exposeInMainWorld("workhorse", {
     const listener = (_event: IpcRendererEvent, request: import("./viewer-host").ViewerRequest) => handler(request);
     ipcRenderer.on("viewer:request", listener);
     return () => ipcRenderer.removeListener("viewer:request", listener);
+  },
+  onBrowserResize: (handler: (width: number) => void) => {
+    const listener = (_event: IpcRendererEvent, width: number) => handler(width);
+    ipcRenderer.on("browser:resize", listener);
+    return () => ipcRenderer.removeListener("browser:resize", listener);
   },
   viewerReplyRequest: (reply: import("./viewer-host").ViewerReply) =>
     ipcRenderer.invoke("viewer:reply-request", reply) as Promise<boolean>,

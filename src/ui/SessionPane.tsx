@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { canPlaceInProject, omitQueuedUserMessages } from "../lib/chats";
 import { mergeTranscriptRows, type TranscriptSidecar } from "../lib/transcript-sidecar";
 import { primaryFolder } from "../lib/project";
@@ -39,6 +40,7 @@ import { EditedList } from "./EditedList";
 import { FileOpenProvider } from "./FileOpen";
 import { FileViewer } from "./FileViewer";
 import { MediaPaintProvider } from "./MediaPaint";
+import { PhotoEditProvider } from "./PhotoEdit";
 import { MessageBody } from "./MessageBody";
 import { PlaceInProject } from "./PlaceInProject";
 import { SessionSetup } from "./SessionSetup";
@@ -49,10 +51,11 @@ import { UserTurn } from "./UserTurn";
 import { WorkPopout } from "./WorkPopout";
 import { TerminalPane } from "./TerminalPane";
 import { WorkshopPanel } from "./WorkshopPanel";
+import { closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 import { ViewerPanel } from "./ViewerPanel";
 import { pinNoticesDock } from "../lib/session-dock";
 import { presetOn } from "../lib/environment-presets";
-import { previewAsset, viewerWatchFolder, type ViewerAsset } from "../lib/viewer";
+import { previewAsset, previewFileName, viewerWatchFolder, type ViewerAsset } from "../lib/viewer";
 import { useSessionViewer } from "./useSessionViewer";
 import {
   countTurnsAboveViewport,
@@ -198,15 +201,24 @@ const AssistantTurn = memo(function AssistantTurn({
 
 const EMPTY_WORKSHOP_PACKS: string[] = [];
 
+function filePageId(path: string) {
+  return `file:${path}`;
+}
+
 export function SessionPane() {
   const desk = useStoreSelector(selectSessionPaneDesk, sameSessionPaneDesk);
   const session = desk.session;
   const [setupOpen, setSetupOpen] = useState(false);
   const [open, setOpen] = useState<ProjectEdit | null>(null);
+  const [openFiles, setOpenFiles] = useState<ProjectEdit[]>([]);
+  const browserAddRef = useRef<(kind: BrowserAdd) => void>(() => {});
+  const previewSeen = useRef(false);
+  const terminalSeen = useRef(false);
   const [fileOut, setFileOut] = useState(false);
   const [fileWidth, setFileWidth] = useState(() => FILE_PANE.fallback);
   const [extraEdits, setExtraEdits] = useState<ProjectEdit[]>([]);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [paneNote, setPaneNote] = useState("");
   const [workshopOpen, setWorkshopOpen] = useState(false);
   const [workshopOut, setWorkshopOut] = useState(false);
   const workshopToggle = useRef<HTMLButtonElement>(null);
@@ -357,6 +369,15 @@ export function SessionPane() {
 
   useEffect(() => {
     setOpen(null);
+    setOpenFiles([]);
+    closeBrowserPages("file:");
+    closeBrowserPage("terminal");
+    closeBrowserPage("preview");
+    closeBrowserPage("blender");
+    closeBrowserPage("start");
+    closeBrowserPage("workshop");
+    previewSeen.current = false;
+    terminalSeen.current = false;
     setFileOut(false);
     setExtraEdits([]);
     setTerminalOpen(false);
@@ -506,9 +527,144 @@ export function SessionPane() {
     return () => observer.disconnect();
   }, [session?.id]);
 
+  const browser = useBrowserSnap();
+  useEffect(() => {
+    if (!browser.host) return;
+    for (const file of openFiles) openBrowserPage({ id: filePageId(file.path), title: file.name }, false);
+  }, [browser.host, openFiles]);
+  useEffect(() => {
+    if (!viewerOpen) return;
+    const focus = !previewSeen.current;
+    previewSeen.current = true;
+    openBrowserPage({ id: "preview", title: viewer.asset ? previewFileName(viewer.asset.path) : "3D" }, focus);
+  }, [viewerOpen, viewer.asset]);
+  useEffect(() => {
+    if (!terminalOpen) return;
+    const focus = !terminalSeen.current;
+    terminalSeen.current = true;
+    openBrowserPage({ id: "terminal", title: "Terminal" }, focus);
+  }, [terminalOpen]);
+  useEffect(
+    () =>
+      subscribeBrowserClose((id) => {
+        if (id.startsWith("file:")) {
+          setOpenFiles((current) => current.filter((file) => filePageId(file.path) !== id));
+          setOpen((current) => (current && filePageId(current.path) === id ? null : current));
+        }
+        if (id === "preview") viewer.close();
+        if (id === "terminal") setTerminalOpen(false);
+        if (id === "blender") desk.setChatPreset("blender", false);
+      }),
+    [viewer, desk],
+  );
+  useEffect(() => subscribeBrowserAdd((kind) => browserAddRef.current(kind)), []);
+
   if (!session) return null;
   const crewNames = crewNamesFromTitles((session.lineup?.rows ?? []).map((row) => row.title));
+  const previewInBrowser = browser.host && browser.pages.some((page) => page.id === "preview");
+  const terminalInBrowser = browser.host && browser.pages.some((page) => page.id === "terminal");
+  const activeFile = openFiles.find((file) => filePageId(file.path) === browser.activeId) ?? null;
+  const liveActive = activeFile
+    ? (displayEdits.find((item) => sameEditPath(item.path, activeFile.path)) ?? activeFile)
+    : null;
+  const rememberFile = (file: ProjectEdit) => {
+    setOpenFiles((current) => {
+      const known = current.find((item) => sameEditPath(item.path, file.path));
+      if (!known) return [...current, file];
+      return current.map((item) => (sameEditPath(item.path, file.path) ? { ...item, ...file, kind: file.kind ?? item.kind } : item));
+    });
+  };
+  const revealFile = (file: ProjectEdit) => {
+    const id = filePageId(file.path);
+    if (browser.host && browser.activeId === id) {
+      closeBrowserPage(id);
+      return;
+    }
+    setFileOut(false);
+    setOpen(file);
+    if (!browser.host) return;
+    rememberFile(file);
+    openBrowserPage({ id, title: file.name });
+  };
+  const reviewChanges = () => {
+    if (!cwd || !window.workhorse?.listGitChanges) {
+      setPaneNote("This chat isn't in a project. Link a folder, then Review lists the changed files.");
+      openBrowserPage({ id: "review", title: "Review" });
+      return;
+    }
+    void window.workhorse.listGitChanges(cwd).then((changes) => {
+      const found = changes.map<ProjectEdit>((change) => ({
+        path: change.path,
+        name: fileNameFromPath(change.path),
+        folder: fileFolderFromPath(change.path, roots),
+        edits: 1,
+        at: Date.now(),
+        provider: session.provider,
+        customBotId: session.customBotId,
+      }));
+      setExtraEdits((current) => mergeEdits(current, found));
+      if (found.length === 0) {
+        setPaneNote("No changed files in this folder.");
+        openBrowserPage({ id: "review", title: "Review" });
+        return;
+      }
+      closeBrowserPage("review");
+      setFileOut(false);
+      setOpen(found[0]);
+      setOpenFiles((current) => {
+        const next = [...current];
+        for (const file of found) {
+          const index = next.findIndex((item) => sameEditPath(item.path, file.path));
+          if (index === -1) next.push(file);
+          else next[index] = { ...next[index], ...file };
+        }
+        return next;
+      });
+      found.forEach((file, index) => openBrowserPage({ id: filePageId(file.path), title: file.name }, index === 0));
+    });
+  };
+  const openTerminalTab = () => {
+    if (browser.host && browser.activeId === "terminal") {
+      closeBrowserPage("terminal");
+      return;
+    }
+    if (browser.host && terminalInBrowser) {
+      selectBrowserPage("terminal");
+      return;
+    }
+    if (!cwd) {
+      openBrowserPage({ id: "terminal", title: "Terminal" });
+      return;
+    }
+    setTerminalOpen(true);
+  };
+  const openPreviewTab = () => {
+    if (browser.host && browser.activeId === "preview") {
+      closeBrowserPage("preview");
+      return;
+    }
+    if (viewerOpen) {
+      selectBrowserPage("preview");
+      openBrowserPage({ id: "preview", title: viewer.asset ? previewFileName(viewer.asset.path) : "3D" });
+      return;
+    }
+    desk.retainChatPreview(sessionId);
+    viewer.show();
+    openBrowserPage({ id: "preview", title: viewer.asset ? previewFileName(viewer.asset.path) : "3D" });
+  };
+  const openBlenderTab = () => {
+    if (browser.host && browser.activeId === "blender") {
+      closeBrowserPage("blender");
+      return;
+    }
+    if (!blenderOn) desk.setChatPreset("blender", true);
+    openBrowserPage({ id: "blender", title: "Blender" });
+  };
   const closeFilePane = () => {
+    if (browser.host && browser.activeId.startsWith("file:")) {
+      closeBrowserPage(browser.activeId);
+      return;
+    }
     if (!open || fileOut) return;
     if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setOpen(null);
@@ -527,20 +683,13 @@ export function SessionPane() {
     }
     setWorkshopOut(true);
   };
-  const openWorkshopPane = () => {
-    if (open) {
-      setOpen(null);
-      setFileOut(false);
-    }
-    setWorkshopOut(false);
-    setWorkshopOpen(true);
-  };
-  const toggleWorkshopPane = () => {
-    if (workshopOpen && !workshopOut) {
-      closeWorkshopPane();
+  const openBrowser = () => {
+    if (!browser.workshop && browser.pages.length === 0) {
+      openBrowserPage({ id: "start", title: "New tab" });
       return;
     }
-    openWorkshopPane();
+    const showing = browser.activeId === "workshop" ? browser.workshop : browser.pages.some((page) => page.id === browser.activeId);
+    selectBrowserPage(showing ? browser.activeId : "start");
   };
   const dismissFile = (file: ProjectEdit) => {
     setHiddenByChat((current) => {
@@ -550,15 +699,19 @@ export function SessionPane() {
     });
     if (open && sameEditPath(open.path, file.path)) closeFilePane();
   };
+  browserAddRef.current = (kind) => {
+    if (kind === "review") reviewChanges();
+    else if (kind === "terminal") openTerminalTab();
+    else if (kind === "preview") openPreviewTab();
+    else if (kind === "blender") openBlenderTab();
+    else selectBrowserPage("workshop");
+  };
   const openFile = (file: ProjectEdit) => {
-    if (open && sameEditPath(open.path, file.path)) {
+    if (!browser.host && open && sameEditPath(open.path, file.path)) {
       closeFilePane();
       return;
     }
-    setWorkshopOpen(false);
-    setWorkshopOut(false);
-    setFileOut(false);
-    setOpen(file);
+    revealFile(file);
   };
   const liveIndex = working ? lastReplyIndex(blocks) : -1;
   const suggestIndex = working ? -1 : lastReplyIndex(blocks);
@@ -574,19 +727,19 @@ export function SessionPane() {
       onOpen={(file) => {
         const known = edits.find((item) => sameEditPath(item.path, file.path));
         const next = known ? { ...file, kind: file.kind ?? known.kind } : file;
-        if (open && sameEditPath(open.path, next.path)) {
+        if (!browser.host && open && sameEditPath(open.path, next.path)) {
           closeFilePane();
           return;
         }
         setWorkshopOpen(false);
         setWorkshopOut(false);
-        setFileOut(false);
-        setOpen(next);
+        revealFile(next);
       }}
     >
     <MediaPaintProvider resetKey={session.id}>
+    <PhotoEditProvider>
     <section
-      className={`session${open ? " has-file" : ""}${workshopOpen ? " has-workshop" : ""}${viewerOpen ? " has-viewer" : ""}`}
+      className={`session${open && !browser.host ? " has-file" : ""}${workshopOpen ? " has-workshop" : ""}${viewerOpen && !previewInBrowser ? " has-viewer" : ""}`}
       ref={pane}
       style={
         open || workshopOpen
@@ -607,69 +760,14 @@ export function SessionPane() {
           </div>
         </div>
         <div className="session-header-tools">
-          {project ? (
-            <>
-              <button
-                className="tiny"
-                type="button"
-                disabled={!cwd}
-                onClick={() => {
-                  if (!cwd || !window.workhorse?.listGitChanges) return;
-                  void window.workhorse.listGitChanges(cwd).then((changes) => {
-                    const found = changes.map<ProjectEdit>((change) => ({
-                      path: change.path,
-                      name: fileNameFromPath(change.path),
-                      folder: fileFolderFromPath(change.path, roots),
-                      edits: 1,
-                      at: Date.now(),
-                      provider: session.provider,
-                      customBotId: session.customBotId,
-                    }));
-                    setExtraEdits((current) => mergeEdits(current, found));
-                    if (found[0]) {
-                      setWorkshopOpen(false);
-                      setWorkshopOut(false);
-                      setFileOut(false);
-                      setOpen(found[0]);
-                    }
-                  });
-                }}
-              >
-                Review
-              </button>
-              <button className={`tiny${terminalOpen ? " active-kind" : ""}`} type="button" disabled={!cwd} onClick={() => setTerminalOpen((value) => !value)}>
-                Terminal
-              </button>
-            </>
-          ) : null}
           <button
-            className={`tiny${viewerOpen ? " active-kind" : ""}`}
+            className={`tiny${browser.host ? " active-kind" : ""}`}
             type="button"
-            aria-pressed={viewerOpen}
-            onClick={() => {
-              if (viewerOpen) viewer.close();
-              else { desk.retainChatPreview(sessionId); viewer.show(); }
-            }}
+            aria-pressed={browser.host}
+            title="Open the browser"
+            onClick={openBrowser}
           >
-            3D
-          </button>
-          <button
-            className={`tiny${blenderOn ? " active-kind" : ""}`}
-            type="button"
-            aria-pressed={blenderOn}
-            title="Off leaves Blender closed. On hands it to the next turn only."
-            onClick={() => desk.setChatPreset("blender", !blenderOn)}
-          >
-            Blender
-          </button>
-          <button
-            ref={workshopToggle}
-            className={`tiny${workshopOpen && !workshopOut ? " active-kind" : ""}`}
-            type="button"
-            aria-pressed={workshopOpen && !workshopOut}
-            onClick={toggleWorkshopPane}
-          >
-            Workshop
+            Browser
           </button>
           <ContextMeter />
         </div>
@@ -816,9 +914,9 @@ export function SessionPane() {
         onToggleSetup={toggleSetup}
         stage={chatStage}
       />
-      {project && terminalOpen && cwd ? <TerminalPane sessionId={session.id} cwd={cwd} onClose={() => setTerminalOpen(false)} /> : null}
+      {project && terminalOpen && cwd && !terminalInBrowser ? <TerminalPane sessionId={session.id} cwd={cwd} onClose={() => setTerminalOpen(false)} /> : null}
       </div>
-      {open ? (
+      {open && !browser.host ? (
         <aside
           className={`session-file${fileOut ? " out" : ""}`}
           style={{ width: fileWidth }}
@@ -870,7 +968,75 @@ export function SessionPane() {
           />
         </aside>
       ) : null}
-      {viewerOpen ? (
+      {terminalInBrowser && browser.activeId === "terminal" && browser.slot && cwd
+        ? createPortal(
+            <TerminalPane sessionId={session.id} cwd={cwd} onClose={() => closeBrowserPage("terminal")} />,
+            browser.slot,
+          )
+        : null}
+      {browser.host && browser.activeId === "terminal" && browser.slot && !cwd
+        ? createPortal(
+            <section className="browser-notice" aria-label="Terminal">
+              <strong>Terminal</strong>
+              <p>This chat isn't in a project. Link a folder and the shell starts there.</p>
+            </section>,
+            browser.slot,
+          )
+        : null}
+      {browser.host && browser.activeId === "review" && browser.slot
+        ? createPortal(
+            <section className="browser-notice" aria-label="Review">
+              <strong>Review</strong>
+              <p>{paneNote || "No changed files."}</p>
+            </section>,
+            browser.slot,
+          )
+        : null}
+      {liveActive && browser.slot
+        ? createPortal(
+            <FileViewer key={liveActive.path} file={liveActive} roots={fileRoots} onClose={closeFilePane} />,
+            browser.slot,
+          )
+        : null}
+      {browser.host && browser.activeId === "blender" && browser.slot
+        ? createPortal(
+            <section className="blender-page" aria-label="Blender">
+              <header>
+                <strong>Blender</strong>
+                <button className="tiny" type="button" aria-pressed={blenderOn} onClick={() => desk.setChatPreset("blender", !blenderOn)}>
+                  {blenderOn ? "On" : "Off"}
+                </button>
+              </header>
+              <p>On hands Blender to the next turn. Off leaves it closed.</p>
+            </section>,
+            browser.slot,
+          )
+        : null}
+      {previewInBrowser && browser.activeId === "preview" && browser.slot
+        ? createPortal(
+            <ViewerPanel
+              sessionId={session.id}
+              asset={
+                viewer.asset &&
+                hiddenPreview &&
+                samePreviewPath(hiddenPreview.path, viewer.asset.path) &&
+                viewer.asset.loadedAt === hiddenPreview.loadedAt
+                  ? null
+                  : viewer.asset
+              }
+              annotations={viewer.annotations}
+              onAnnotation={viewer.addAnnotation}
+              onSendMarks={sendMarksToChat}
+              onClearMarks={viewer.clearMarks}
+              onOpenFile={() => { desk.retainChatPreview(sessionId); void viewer.openFile(); }}
+              onClose={viewer.close}
+              onStatus={viewer.onStatus}
+              canMark={viewer.ready}
+            />,
+            browser.slot,
+          )
+        : null}
+      {viewerOpen && !previewInBrowser ? (
         <aside className="session-viewer" aria-label="3D preview">
           <ViewerPanel
             sessionId={session.id}
@@ -895,6 +1061,7 @@ export function SessionPane() {
         </aside>
       ) : null}
     </section>
+    </PhotoEditProvider>
     </MediaPaintProvider>
     </FileOpenProvider>
   );

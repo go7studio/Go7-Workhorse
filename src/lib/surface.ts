@@ -19,11 +19,20 @@ export function titlebarLabel(
   projectName?: string | null,
   sessionTitle?: string | null,
   panel?: Panel,
+  mark?: string | null,
 ): string {
   const named = sessionTitle && !isDefaultTitle(sessionTitle) ? sessionTitle : null;
-  if (panel === "add-bot") return "Add a bot";
-  if (panel === "settings") return "Settings";
-  if (projectName && named) return `${projectName}  ·  ${named}`;
-  if (named) return named;
-  return projectName ?? "";
+  const body =
+    panel === "add-bot"
+      ? "Add a bot"
+      : panel === "settings"
+        ? "Settings"
+        : projectName && named
+          ? `${projectName}  ·  ${named}`
+          : named
+            ? named
+            : projectName ?? "";
+  const stamp = mark?.trim() ?? "";
+  if (!stamp) return body;
+  return body ? `${stamp}  ·  ${body}` : stamp;
 }

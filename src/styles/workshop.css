@@ -5,6 +5,7 @@
    an optional detach of the same cards. Hairlines are --line so the rail takes
    the desk theme; the accent is the one colour. */
 .workshop-rail {
+  position: relative;
   min-width: 0;
   min-height: 0;
   height: 100%;
@@ -16,8 +17,226 @@
   transition: width 160ms var(--ease);
 }
 
+html.pane-dragging .workshop-rail {
+  transition: none;
+}
+
 .workshop-rail.is-collapsed { width: 76px; }
 .workshop-rail.is-expanded { width: 296px; }
+.workshop-rail.is-browser {
+  width: 100%;
+  max-width: 100%;
+}
+.pane-tabbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 8px 0;
+  flex-shrink: 0;
+  position: relative;
+  background: color-mix(in srgb, var(--bg-sidebar) 72%, black);
+  border-bottom: 1px solid var(--line);
+  -webkit-app-region: no-drag;
+}
+.pane-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 36px);
+  overflow: hidden;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.pane-tab {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 11rem;
+  flex: 0 1 auto;
+  height: 30px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.pane-tab.is-active {
+  background: var(--bg-sidebar);
+  color: var(--text);
+  border-color: var(--line);
+}
+.pane-tab button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-12);
+}
+.pane-tab button[role="tab"] {
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.pane-tab .pane-tab-close,
+.pane-tabbar .pane-tab-add {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  margin: 0 4px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-tertiary);
+  line-height: 0;
+}
+.pane-tabbar .pane-tab-add {
+  margin: 0 0 6px 2px;
+  color: var(--text-secondary);
+}
+/* The ring and the mark share one viewBox, so the disk cannot sit off the glyph. */
+.pane-tab-mark {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+.pane-tab-mark-ring {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 1;
+  transition: fill 160ms var(--ease), stroke 160ms var(--ease);
+}
+.pane-tab-mark path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.35;
+  stroke-linecap: round;
+}
+.pane-tab-add:hover,
+.pane-tab-close:hover {
+  background: transparent;
+  color: var(--text);
+}
+.pane-tab-add:hover .pane-tab-mark-ring,
+.pane-tab-close:hover .pane-tab-mark-ring,
+.pane-tab-add:focus-visible .pane-tab-mark-ring,
+.pane-tab-close:focus-visible .pane-tab-mark-ring {
+  fill: var(--bg-hover);
+  stroke: var(--line);
+}
+.pane-tab-add:focus-visible,
+.pane-tab-close:focus-visible {
+  outline: 1px solid var(--text-tertiary);
+  outline-offset: 0;
+}
+.browser-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 22px 16px;
+}
+.browser-notice p { margin: 0; color: var(--text-secondary); font-size: var(--text-12); }
+.workshop-rail .pane-browser-slot .file-close-x { display: none; }
+.browser-start {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 22px 16px;
+}
+.browser-start-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.browser-start-option strong { font-size: var(--text-13); font-weight: 590; }
+.browser-start-option span { color: var(--text-secondary); font-size: var(--text-12); }
+.browser-start-option:hover { background: var(--bg-hover); }
+.workshop-rail.is-browser .workshop-rail-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.pane-browser-slot {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.workshop-rail .pane-browser-slot .file-review,
+.workshop-rail .pane-browser-slot .viewer-panel,
+.workshop-rail .pane-browser-slot .terminal-pane {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.workshop-rail .pane-browser-slot .file-review-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+.workshop-rail .pane-browser-slot .terminal-pane {
+  margin: 0;
+  max-height: none;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.blender-page {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+}
+.blender-page header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.blender-page p { margin: 0; color: var(--text-secondary); }
+.browser-menu { position: relative; }
+.browser-menu-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  min-width: 9rem;
+  padding: 4px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.browser-menu-pop button {
+  justify-content: flex-start;
+  text-align: left;
+}
 
 /* Head: the word, the feed age, the way out.
    The desk window has no frame, so this bar is what a pointer drag moves.
@@ -809,6 +1028,15 @@
   text-transform: uppercase;
   color: var(--text-tertiary);
 }
+.workshop-settings .workshop-section-title.section-label {
+  margin: 20px 0 12px;
+  font-size: var(--text-20);
+  line-height: var(--leading-20);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--text);
+}
 .workshop-catalog-empty { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .workshop-advanced { margin-bottom: 12px; }
 
@@ -915,6 +1143,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
+}
+.workshop-settings .pack-card .workshop-row-title {
+  font-size: var(--text-20);
+  line-height: var(--leading-20);
 }
 /* Structured one-liner under title — JS clamps ~90 chars; CSS line-clamp 1 is backup. */
 .workshop-row-one-liner {
@@ -1023,6 +1255,12 @@
   border-radius: var(--radius-sm);
   background: var(--bg-solid);
 }
+.workshop-settings .workshop-empty-on {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+}
 .workshop-empty-on .workshop-active-empty { margin: 0; flex: 1 1 16rem; }
 .workshop-settings .pack-row.pack-card {
   padding: 10px 12px;
@@ -1043,6 +1281,70 @@
   max-width: 22rem;
   margin: 0 0 10px;
 }
+.workshop-catalog-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.workshop-catalog-tools .workshop-catalog-search {
+  max-width: 28rem;
+  margin: 0;
+}
+.workshop-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.workshop-filter[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--bg-active);
+}
+.workshop-catalog-count { margin: 0 0 0 4px; }
+.workshop-card-facts {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  white-space: normal;
+}
+.workshop-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.workshop-fact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  line-height: 1.3;
+}
+.workshop-fact-k {
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+  font-weight: 500;
+}
+.workshop-fact-v {
+  color: var(--text);
+  font-size: var(--text-12);
+  font-weight: 590;
+  font-variant-numeric: tabular-nums;
+}
+.workshop-settings .pack-card > .workshop-row-one-liner {
+  margin-top: 8px;
+}
+.workshop-invite-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
 .workshop-settings .pack-card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr));
@@ -1054,10 +1356,50 @@
   min-height: 9.5rem;
   height: 100%;
 }
+.workshop-settings .pack-card-grid > .pack-row.pack-card {
+  min-height: 0;
+}
 .workshop-pack-status {
   font-size: var(--text-11);
   letter-spacing: 0.02em;
   color: var(--text-tertiary);
+}
+.workshop-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.workshop-title-line .workshop-row-title {
+  flex: 0 1 auto;
+}
+.workshop-settings .pack-card .workshop-pack-status {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  background: transparent;
+}
+.workshop-settings .pack-card.is-installed .workshop-pack-status {
+  color: var(--text);
+  background: var(--bg-active);
+  border-color: transparent;
+}
+.workshop-settings .pack-card.is-available {
+  box-shadow: inset 2px 0 0 var(--line);
+}
+.workshop-settings .pack-card.is-installed .workshop-row-action-slot {
+  flex-basis: auto;
+  width: auto;
+}
+.workshop-installed-note {
+  margin: -4px 0 12px;
 }
 .workshop-grant-refuse {
   display: flex;

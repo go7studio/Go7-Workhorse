@@ -12,6 +12,8 @@ export type CursorCatalogRow = {
   name: string;
   effort: boolean;
   contextWindow: number;
+  /** Sizes this family can run at. Cursor's text list never prints them. */
+  contextWindows?: number[];
   aliases?: string[];
   /**
    * Every slug Cursor actually listed for this family, in listing order.
@@ -36,6 +38,29 @@ export type CursorVariant = {
 
 /** CLI rows that do not report a window stay on this default. A name that says 1M is not a meter. */
 export const CURSOR_DEFAULT_WINDOW = 200_000;
+
+/**
+ * Cursor Grok 4.7's published sizes: 256k standard, 500k long context.
+ * The `cursor-agent models` text list does not print either one, so the
+ * unread default of 200k is not this model's window.
+ */
+export const CURSOR_GROK_47_WINDOWS = [256_000, 500_000] as const;
+
+const CURSOR_GROK_47_FAMILIES = new Set(["grok-4.7", "cursor-grok-4.7"]);
+
+/** Families whose CLI list includes a `-fast` variant even before that list is read. */
+const CURSOR_FAST_FAMILIES = new Set([
+  "composer-2.5",
+  "grok-4.7",
+  "cursor-grok-4.7",
+  "cursor-grok-4.6",
+  "cursor-grok-4.5",
+]);
+
+export function cursorContextChoices(family: string): { contextWindow: number; contextWindows: number[] } | undefined {
+  if (!CURSOR_GROK_47_FAMILIES.has(family)) return undefined;
+  return { contextWindow: 500_000, contextWindows: [...CURSOR_GROK_47_WINDOWS] };
+}
 
 const EFFORT_FROM_SUFFIX: Record<string, CursorEffortName> = {
   none: "none",
@@ -181,11 +206,13 @@ export function collapseCursorCatalog(rows: CursorCatalogRow[]): CursorCatalogRo
       .filter((window) => window !== CURSOR_DEFAULT_WINDOW);
     const listed = [...new Set(variants.map((item) => item.id))];
     const aliases = listed.filter((id) => id !== family);
+    const choices = cursorContextChoices(family);
     bases.push({
       id: family,
       name: variants[0]?.name || family,
       effort: true,
-      contextWindow: reported.length > 0 ? Math.max(...reported) : CURSOR_DEFAULT_WINDOW,
+      contextWindow: choices?.contextWindow ?? (reported.length > 0 ? Math.max(...reported) : CURSOR_DEFAULT_WINDOW),
+      ...(choices ? { contextWindows: choices.contextWindows } : {}),
       launchIds: listed,
       ...(aliases.length > 0 ? { aliases } : {}),
     });
@@ -201,6 +228,29 @@ export function rememberCursorBases(rows: CursorCatalogRow[]): void {
 
 export function rememberedCursorBases(): CursorCatalogRow[] {
   return rememberedBases;
+}
+
+/**
+ * True when this Cursor family has a fast tier.
+ * A row that already lists its slugs is trusted. A row with none yet falls
+ * back to the families the CLI is known to offer as `-fast`.
+ */
+export function cursorOffersFast(
+  modelId: string,
+  rows?: ReadonlyArray<Pick<CursorCatalogRow, "id" | "aliases" | "launchIds">>,
+): boolean {
+  const family = cursorFamilyId(modelId);
+  const known = rows ?? rememberedBases;
+  const row = known.find(
+    (item) =>
+      item.id === family ||
+      item.id === modelId ||
+      item.aliases?.includes(modelId) === true ||
+      item.aliases?.includes(family) === true,
+  );
+  const listed = row?.launchIds?.length ? row.launchIds : row?.aliases?.length ? [row.id, ...row.aliases] : [];
+  if (listed.length > 0) return listed.some((id) => parseCursorVariant(id).fast);
+  return CURSOR_FAST_FAMILIES.has(family);
 }
 
 export function resetCursorBases(): void {

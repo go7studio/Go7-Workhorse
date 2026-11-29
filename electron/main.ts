@@ -10,7 +10,7 @@ import { ClaudeSessionHost, type ClaudePromptInput } from "./claude-host";
 import { resolveClaudeModel } from "./claude-launch";
 import { CursorSessionHost, type CursorPromptInput } from "./cursor-host";
 import { CustomSessionHost, type CustomPromptInput } from "./custom-host";
-import { bindDefaultComputerIo, deskComputerAnswer } from "./computer-host";
+import { bindDefaultComputerIo, cancelComputerWaits, deskComputerAnswer, disposeComputerHost } from "./computer-host";
 import { observedMcpServer, probeMcpServer } from "./mcp-tool-bridge";
 import { mcpInventorySnapshot } from "./mcp-inventory";
 import { applyCursorMcpHandoff, loadCursorMcpHandoff, type HandoffVendor } from "./mcp-foreign-load";
@@ -60,7 +60,7 @@ import { listWindowsMics, pauseMacDictation, startMacDictation, stopMacDictation
 import { LocalCapabilityHostClient } from "./local-capability-host";
 
 import { displaySrcForHref, mediaByteRange, mediaContentType, openableHtmlPath, openableMediaPath, resolveMediaProtocolFile, safeLocalPath } from "./media-src";
-import { parseAudioTracks, peaksFromPcm, trackLabel } from "./media-probe";
+import { extractAudioWaveforms, probeMediaFile } from "./media-bridge";
 import { watchViewerFolder } from "./viewer-watch";
 import { createViewerHost, viewerSession, resolveViewerWatchFolder } from "./viewer-host";
 import { pathToMediaUrl } from "../src/lib/media-display";
@@ -121,7 +121,12 @@ import { createSaveQueue, dueByInterval, migrateState, readComposerDraftFile, re
   worktreeResumableSet, worktreePruneDecision, writeComposerDraftFile, writeStringMapFile, writeVersionedState, writeVersionedStateAsync } from "./state-persistence";
 import { createDebouncedWrite, setAsideNewerState } from "./state-persistence";
 import { boundInstances } from "../src/lib/file-instances";
-import { workhorseUserDataOverride, workhorseVolatileCredentials } from "../src/lib/user-data";
+import {
+  isWorkhorseKeychainBlocked,
+  setWorkhorseKeychainBlocked,
+  workhorseUserDataOverride,
+  workhorseVolatileCredentials,
+} from "../src/lib/user-data";
 import {
   bookmarksFromProjects,
   claimFolderBookmarks,
@@ -258,6 +263,8 @@ function useVolatileCredentials() {
   return runtimeIdentity.volatileCredentials || workhorseVolatileCredentials();
 }
 
+setWorkhorseKeychainBlocked(useVolatileCredentials());
+
 function pinUserData() {
   const isolated = workhorseUserDataOverride();
   const dest = isolated ? path.resolve(isolated) : path.join(app.getPath("appData"), runtimeIdentity.userDataDirectory);
@@ -352,6 +359,9 @@ mainLog.record("startup", isMcpHelper ? `version=${APP_VERSION} pid=${process.pi
 
 try {
   app.commandLine.appendSwitch("disk-cache-size", String(64 * 1024 * 1024));
+  if (process.platform === "darwin" && isWorkhorseKeychainBlocked()) {
+    app.commandLine.appendSwitch("use-mock-keychain");
+  }
   // Unpackaged only. A dev run sets WORKHORSE_DEBUG_PORT to drive this desk
   // over CDP. A packaged build and the MCP helper never open the port.
   const debugPort = !isMcpHelper && !app.isPackaged ? process.env.WORKHORSE_DEBUG_PORT?.trim() ?? "" : "";
@@ -692,6 +702,15 @@ function handleMediaProtocol(request: Request): Promise<Response> | Response {
     "Accept-Ranges": "bytes",
     "Content-Type": mediaContentType(file),
   };
+  if (request.method === "HEAD") {
+    return new Response(null, {
+      status: 200,
+      headers: {
+        ...headers,
+        "Content-Length": String(size),
+      },
+    });
+  }
   const range = request.headers.get("range");
   if (range) {
     const parsed = mediaByteRange(range, size);
@@ -1127,6 +1146,7 @@ disposeAtQuit("grok", () => grokHost.disposeAll());
 disposeAtQuit("codex", () => codexHost.disposeAll());
 disposeAtQuit("terminal", () => terminalHost.disposeAll());
 disposeAtQuit("background-browser", () => backgroundBrowserHost.disposeAll());
+disposeAtQuit("computer", () => disposeComputerHost());
 disposeAtQuit("file-instances", () => fileInstanceWrites.flush());
 const peerWaiters = new Map<string, (result: PeerAskResult) => void>();
 
@@ -1928,47 +1948,15 @@ app.whenReady().then(async () => {
     return result.filePaths[0];
   });
 
-  ipcMain.handle("media:tracks", (_event, filePath: unknown) => {
-    if (typeof filePath !== "string" || !filePath.trim() || !fs.existsSync(filePath)) return [];
-    const probe = spawnSync(
-      "ffprobe",
-      ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name,channels:stream_tags=title", "-of", "json", filePath],
-      { encoding: "utf8", windowsHide: true },
-    );
-    if (probe.status !== 0 || !probe.stdout) return [];
-    return parseAudioTracks(probe.stdout);
+  ipcMain.handle("media:tracks", async (_event, filePath: unknown) => {
+    if (typeof filePath !== "string" || !filePath.trim()) return [];
+    const probe = await probeMediaFile(filePath);
+    return probe.ok ? probe.audioTracks : [];
   });
 
-  ipcMain.handle("media:wave", (_event, filePath: unknown) => {
-    if (typeof filePath !== "string" || !filePath.trim() || !fs.existsSync(filePath)) return [];
-    const probe = spawnSync(
-      "ffprobe",
-      ["-v", "error", "-select_streams", "a", "-show_entries", "stream=index:stream_tags=title", "-of", "json", filePath],
-      { encoding: "utf8", windowsHide: true },
-    );
-    let streams: Array<{ tags?: { title?: string } }> = [];
-    try {
-      streams = (JSON.parse(probe.stdout || "{}") as { streams?: Array<{ tags?: { title?: string } }> }).streams ?? [];
-    } catch {
-      streams = [];
-    }
-    if (!streams.length) return [];
-    const peaksFor = (map: string) => {
-      const decoded = spawnSync(
-        "ffmpeg",
-        ["-v", "error", "-i", filePath, "-map", map, "-ac", "1", "-ar", "4000", "-f", "s16le", "pipe:1"],
-        { windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
-      );
-      const raw = decoded.stdout;
-      if (decoded.status !== 0 || !Buffer.isBuffer(raw)) return [];
-      return peaksFromPcm(raw);
-    };
-    return streams
-      .map((stream, index) => ({
-        label: trackLabel(stream.tags?.title, index, streams.length),
-        peaks: peaksFor(`0:a:${index}`),
-      }))
-      .filter((row) => row.peaks.length > 0);
+  ipcMain.handle("media:wave", async (_event, filePath: unknown) => {
+    if (typeof filePath !== "string" || !filePath.trim()) return [];
+    return extractAudioWaveforms(filePath);
   });
 
   ipcMain.handle("media:src", async (_event, href: string, cwd?: string, vendorSessionId?: string) =>
@@ -2984,6 +2972,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle("codex:cancel", (_event, sessionId: string) => {
+    cancelComputerWaits(sessionId);
     codexHost.cancel(sessionId);
   });
 
@@ -3008,6 +2997,7 @@ app.whenReady().then(async () => {
     return claudeHost.answerPermission(payload.requestId, payload.answer);
   });
   ipcMain.handle("claude:cancel", (_event, sessionId: string) => {
+    cancelComputerWaits(sessionId);
     claudeHost.cancel(sessionId);
   });
 
@@ -3032,6 +3022,7 @@ app.whenReady().then(async () => {
     return cursorHost.answerPermission(payload.requestId, payload.answer);
   });
   ipcMain.handle("cursor:cancel", (_event, sessionId: string) => {
+    cancelComputerWaits(sessionId);
     cursorHost.cancel(sessionId);
   });
 
@@ -3077,6 +3068,7 @@ app.whenReady().then(async () => {
     return result;
   });
   ipcMain.handle("custom:cancel", (_event, sessionId: string) => {
+    cancelComputerWaits(sessionId);
     customHost.cancel(sessionId);
   });
   ipcMain.handle("custom:answer-permission", (_event, payload: { requestId: string; answer: PermissionAnswer }) => {
@@ -3103,6 +3095,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle("grok:cancel", (_event, sessionId: string) => {
+    cancelComputerWaits(sessionId);
     grokHost.cancel(sessionId);
   });
 

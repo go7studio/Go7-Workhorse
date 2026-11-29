@@ -189,6 +189,7 @@ internal static class WindowsDictation
         if (msg.message == WM_QUIT)
         {
             pipeClose = true;
+            Stop();
             PostThreadMessage(staThreadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
             return;
         }
@@ -380,13 +381,30 @@ internal static class WindowsDictation
             EmitReady();
             return;
         }
-        if (listening) Stop();
+        if (listening)
+        {
+            Stop();
+            var stopWait = DateTime.UtcNow.AddMilliseconds(250);
+            while (Thread.VolatileRead(ref pipeReadDepth) > 0 && DateTime.UtcNow < stopWait)
+            {
+                DrainDeferredEngineDispose();
+                Thread.Sleep(10);
+            }
+            DrainDeferredEngineDispose();
+        }
         else lock (Gate) committed = "";
         if (startDepth > 0) return;
         startDepth++;
         try
         {
             engineReported = false;
+            var installed = SpeechRecognitionEngine.InstalledRecognizers();
+            if (installed == null || installed.Count == 0)
+            {
+                engineReported = true;
+                Emit("{\"type\":\"error\",\"message\":\"Speech recognition is off. Turn it on in Windows Speech settings, then try the mic again.\",\"openSettings\":true,\"settingsUrl\":\"ms-settings:speech\"}");
+                return;
+            }
             // This PC already has a local recognizer. Do not fall through to
             // online voice typing.
             CloseCapture();
@@ -401,13 +419,24 @@ internal static class WindowsDictation
             if (!capture.Open(chosen))
             {
                 var reason = capture.Failure;
+                var openPrivacy = capture.OpenPrivacySettings;
                 Note(new InvalidOperationException("capture open failed: " + (reason ?? "")));
                 CloseCapture();
-                FailMic(string.IsNullOrEmpty(reason) ? null : reason);
+                FailMic(string.IsNullOrEmpty(reason) ? null : reason, openPrivacy);
                 return;
             }
             openDeviceId = capture.DeviceId;
             openDeviceName = capture.DeviceName;
+            float endpointVol;
+            bool endpointMuted;
+            WasapiMics.ReadVolume(openDeviceId, out endpointVol, out endpointMuted);
+            if (endpointMuted || (endpointVol >= 0f && endpointVol < 0.01f))
+            {
+                CloseCapture();
+                FailMic("The selected microphone (" + (openDeviceName ?? "Microphone") + ") is muted or set to zero volume in Windows Sound settings.", true, "ms-settings:sound");
+                return;
+            }
+            pipeClose = false;
             // Arm before the recognizer reads. A read on this thread has to pump
             // the timer, and the timer is what pulls the next buffer.
             ArmMicTimer();
@@ -452,7 +481,7 @@ internal static class WindowsDictation
     /// </summary>
     private static bool EnsureEngine(Stream pcm)
     {
-        if (engine != null) return true;
+        if (engine != null) DisposeEngine();
         try
         {
             engine = CreateEngine(pcm);
@@ -518,7 +547,7 @@ internal static class WindowsDictation
     private static void EmitDevices()
     {
         var rows = WasapiMics.List();
-        var chosen = WasapiMics.Choose(rows, "");
+        var chosen = WasapiMics.Choose(rows, openDeviceId ?? "");
         var sb = new StringBuilder();
         sb.Append("{\"type\":\"devices\",\"selected\":").Append(Json(chosen == null ? "" : chosen.Id)).Append(",\"devices\":[");
         for (var i = 0; i < rows.Count; i++)
@@ -804,7 +833,7 @@ internal static class WindowsDictation
         Emit("{\"type\":\"error\",\"message\":" + Json(message) + "}");
     }
 
-    private static void FailMic(string reason)
+    private static void FailMic(string reason, bool openPrivacy = true, string settingsUrl = "ms-settings:privacy-microphone")
     {
         if (reason == "No microphone is connected.")
         {
@@ -814,7 +843,12 @@ internal static class WindowsDictation
         var message = string.IsNullOrEmpty(reason)
             ? "The microphone did not open. Allow microphone access, then try the mic again."
             : reason;
-        Emit("{\"type\":\"error\",\"message\":" + Json(message) + ",\"openSettings\":true,\"settingsUrl\":\"ms-settings:privacy-microphone\"}");
+        if (!openPrivacy)
+        {
+            Emit("{\"type\":\"error\",\"message\":" + Json(message) + "}");
+            return;
+        }
+        Emit("{\"type\":\"error\",\"message\":" + Json(message) + ",\"openSettings\":true,\"settingsUrl\":" + Json(settingsUrl) + "}");
     }
 
     private static int SelfTest()
@@ -1310,6 +1344,30 @@ internal sealed class WasapiCapture
     private PcmConvert converter;
     private IntPtr mixCopy = IntPtr.Zero;
     private bool held;
+    public bool OpenPrivacySettings = true;
+    private int silentBuffers;
+    private bool silentWarned;
+
+    private static string DescribeHr(int hr, out bool openPrivacy)
+    {
+        if (hr == unchecked((int)0x80070005))
+        {
+            openPrivacy = true;
+            return "Microphone access is blocked in Windows Privacy settings. Allow desktop apps to access your microphone, then try again.";
+        }
+        if (hr == unchecked((int)0x8889000A))
+        {
+            openPrivacy = false;
+            return "That microphone is currently in exclusive use by another application.";
+        }
+        if (hr == unchecked((int)0x88890004))
+        {
+            openPrivacy = false;
+            return "That microphone was disconnected or invalidated by Windows. Pick another microphone or replug it.";
+        }
+        openPrivacy = true;
+        return "The microphone did not open. Allow microphone access, then try the mic again.";
+    }
 
     public bool Open(MicRow row)
     {
@@ -1377,6 +1435,19 @@ internal sealed class WasapiCapture
                 try
                 {
                     var silent = (flags & 2) != 0 || data == IntPtr.Zero;
+                    if (silent)
+                    {
+                        silentBuffers++;
+                        if (silentBuffers == 65 && !silentWarned)
+                        {
+                            silentWarned = true;
+                            WasapiMics.Note(new InvalidOperationException("AUDCLNT_BUFFERFLAGS_SILENT sustained on " + DeviceId));
+                        }
+                    }
+                    else
+                    {
+                        silentBuffers = 0;
+                    }
                     byte[] pcm;
                     if (converter == null)
                     {
@@ -1417,15 +1488,21 @@ internal sealed class WasapiCapture
     private bool StartClient()
     {
         held = false;
+        OpenPrivacySettings = true;
+        silentBuffers = 0;
+        silentWarned = false;
+        IMMDeviceEnumerator enumerator = null;
+        IMMDevice device = null;
         try
         {
-            var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
-            IMMDevice device;
+            enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
             var found = enumerator.GetDevice(DeviceId, out device);
             if (found < 0 || device == null)
             {
                 WasapiMics.Note(new InvalidOperationException("GetDevice " + found.ToString("X8") + " " + DeviceId));
-                Failure = "The microphone did not open. Allow microphone access, then try the mic again.";
+                bool openPrivacy;
+                Failure = DescribeHr(found, out openPrivacy);
+                OpenPrivacySettings = openPrivacy;
                 return false;
             }
             var audioClientId = new Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2");
@@ -1434,7 +1511,9 @@ internal sealed class WasapiCapture
             if (activatedHr < 0 || activated == null)
             {
                 WasapiMics.Note(new InvalidOperationException("Activate " + activatedHr.ToString("X8")));
-                Failure = "The microphone did not open. Allow microphone access, then try the mic again.";
+                bool openPrivacy;
+                Failure = DescribeHr(activatedHr, out openPrivacy);
+                OpenPrivacySettings = openPrivacy;
                 return false;
             }
             client = activated;
@@ -1461,7 +1540,9 @@ internal sealed class WasapiCapture
                 if (mixHr < 0 || mix == IntPtr.Zero)
                 {
                     WasapiMics.Note(new InvalidOperationException("GetMixFormat " + mixHr.ToString("X8")));
-                    Failure = "The microphone did not open. Allow microphone access, then try the mic again.";
+                    bool openPrivacy;
+                    Failure = DescribeHr(mixHr, out openPrivacy);
+                    OpenPrivacySettings = openPrivacy;
                     return false;
                 }
                 var extra = Marshal.ReadInt16(mix, 16);
@@ -1480,7 +1561,9 @@ internal sealed class WasapiCapture
                 if (activatedHr < 0 || activated == null)
                 {
                     WasapiMics.Note(new InvalidOperationException("Activate mix " + activatedHr.ToString("X8")));
-                    Failure = "The microphone did not open. Allow microphone access, then try the mic again.";
+                    bool openPrivacy;
+                    Failure = DescribeHr(activatedHr, out openPrivacy);
+                    OpenPrivacySettings = openPrivacy;
                     return false;
                 }
                 client = activated;
@@ -1490,7 +1573,9 @@ internal sealed class WasapiCapture
                 if (mixInit < 0)
                 {
                     WasapiMics.Note(new InvalidOperationException("Initialize mix " + mixInit.ToString("X8")));
-                    Failure = "The microphone did not open. Allow microphone access, then try the mic again.";
+                    bool openPrivacy;
+                    Failure = DescribeHr(mixInit, out openPrivacy);
+                    OpenPrivacySettings = openPrivacy;
                     return false;
                 }
                 convert = true;
@@ -1500,15 +1585,20 @@ internal sealed class WasapiCapture
             var serviceHr = audio.GetService(ref serviceId, out service);
             if (serviceHr < 0 || service == null)
             {
-                Failure = "The microphone did not open. Allow microphone access, then try the mic again.";
+                bool openPrivacy;
+                Failure = DescribeHr(serviceHr, out openPrivacy);
+                OpenPrivacySettings = openPrivacy;
                 return false;
             }
             captureClient = service;
             packets = (IAudioCaptureClient)service;
-            if (audio.Start() < 0)
+            var startHr = audio.Start();
+            if (startHr < 0)
             {
-                WasapiMics.Note(new InvalidOperationException("Start"));
-                Failure = "The microphone did not open. Allow microphone access, then try the mic again.";
+                WasapiMics.Note(new InvalidOperationException("Start " + startHr.ToString("X8")));
+                bool openPrivacy;
+                Failure = DescribeHr(startHr, out openPrivacy);
+                OpenPrivacySettings = openPrivacy;
                 return false;
             }
             converter = convert ? PcmConvert.FromMix(mixCopy) : null;
@@ -1543,6 +1633,8 @@ internal sealed class WasapiCapture
         }
         finally
         {
+            WasapiMics.Release(device);
+            WasapiMics.Release(enumerator);
             if (mixCopy != IntPtr.Zero) Marshal.FreeHGlobal(mixCopy);
             mixCopy = IntPtr.Zero;
             if (!held) StopClient();
@@ -1591,7 +1683,7 @@ internal sealed class WasapiCapture
                 floating = sub == 3;
             }
         }
-        if (block <= 0) block = (floating || bits >= 32 ? 4 : 2) * Math.Max(1, channels);
+        if (block <= 0) block = (floating || bits >= 32 ? 4 : bits == 24 ? 3 : bits <= 8 ? 1 : 2) * Math.Max(1, channels);
     }
 
     private static bool TryInitSpeechFormat(IAudioClient audio)
@@ -1651,24 +1743,30 @@ internal static class WasapiMics
         volume = -1;
         muted = false;
         if (string.IsNullOrEmpty(deviceId)) return;
+        IMMDeviceEnumerator enumerator = null;
+        IMMDevice device = null;
+        object activated = null;
         try
         {
-            var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
-            IMMDevice device;
+            enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
             if (enumerator.GetDevice(deviceId, out device) < 0 || device == null) return;
             var volumeId = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A");
-            object activated;
             if (device.Activate(ref volumeId, 23, IntPtr.Zero, out activated) < 0 || activated == null) return;
             var endpoint = (IAudioEndpointVolume)activated;
             float level;
             if (endpoint.GetMasterVolumeLevelScalar(out level) >= 0) volume = level;
             int mute;
             if (endpoint.GetMute(out mute) >= 0) muted = mute != 0;
-            Release(activated);
         }
         catch (Exception)
         {
             volume = -1;
+        }
+        finally
+        {
+            Release(activated);
+            Release(device);
+            Release(enumerator);
         }
     }
 
@@ -1678,6 +1776,8 @@ internal static class WasapiMics
         string[] markers =
         {
             "virtual mixer",
+            "virtual desktop",
+            "oculus virtual",
             "sonic studio",
             "steam streaming",
             "stereo mix",
@@ -1685,6 +1785,7 @@ internal static class WasapiMics
             "cable output",
             "vb-audio",
             "voicemeeter",
+            "blackhole",
         };
         foreach (var marker in markers)
         {
@@ -1722,10 +1823,11 @@ internal static class WasapiMics
     public static System.Collections.Generic.List<MicRow> List()
     {
         var rows = new System.Collections.Generic.List<MicRow>();
+        IMMDeviceEnumerator enumerator = null;
+        IMMDeviceCollection collection = null;
         try
         {
-            var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
-            IMMDeviceCollection collection;
+            enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
             if (enumerator.EnumAudioEndpoints(1, 1, out collection) < 0 || collection == null) return rows;
             var consoleId = DefaultId(enumerator, 0);
             var communicationsId = DefaultId(enumerator, 2);
@@ -1734,34 +1836,46 @@ internal static class WasapiMics
             if (count > 32) count = 32;
             for (var i = 0; i < count; i++)
             {
-                IMMDevice device;
-                if (collection.Item(i, out device) < 0 || device == null) continue;
-                string id;
-                if (device.GetId(out id) < 0 || string.IsNullOrEmpty(id)) continue;
-                var name = ReadName(device);
-                if (string.IsNullOrEmpty(name)) name = "Microphone";
-                rows.Add(new MicRow
+                IMMDevice device = null;
+                try
                 {
-                    Id = id,
-                    Name = name,
-                    ConsoleDefault = string.Equals(id, consoleId, StringComparison.Ordinal),
-                    CommunicationsDefault = string.Equals(id, communicationsId, StringComparison.Ordinal),
-                    Virtual = IsVirtual(name),
-                });
+                    if (collection.Item(i, out device) < 0 || device == null) continue;
+                    string id;
+                    if (device.GetId(out id) < 0 || string.IsNullOrEmpty(id)) continue;
+                    var name = ReadName(device);
+                    if (string.IsNullOrEmpty(name)) name = "Microphone";
+                    rows.Add(new MicRow
+                    {
+                        Id = id,
+                        Name = name,
+                        ConsoleDefault = string.Equals(id, consoleId, StringComparison.Ordinal),
+                        CommunicationsDefault = string.Equals(id, communicationsId, StringComparison.Ordinal),
+                        Virtual = IsVirtual(name),
+                    });
+                }
+                finally
+                {
+                    Release(device);
+                }
             }
         }
         catch (Exception)
         {
             return rows;
         }
+        finally
+        {
+            Release(collection);
+            Release(enumerator);
+        }
         return rows;
     }
 
     private static string DefaultId(IMMDeviceEnumerator enumerator, int role)
     {
+        IMMDevice device = null;
         try
         {
-            IMMDevice device;
             if (enumerator.GetDefaultAudioEndpoint(1, role, out device) < 0 || device == null) return "";
             string id;
             if (device.GetId(out id) < 0 || id == null) return "";
@@ -1771,13 +1885,17 @@ internal static class WasapiMics
         {
             return "";
         }
+        finally
+        {
+            Release(device);
+        }
     }
 
     private static string ReadName(IMMDevice device)
     {
+        IPropertyStore store = null;
         try
         {
-            IPropertyStore store;
             if (device.OpenPropertyStore(0, out store) < 0 || store == null) return "";
             var key = new PropertyKey
             {
@@ -1799,6 +1917,10 @@ internal static class WasapiMics
         catch (Exception)
         {
             return "";
+        }
+        finally
+        {
+            Release(store);
         }
     }
 
@@ -1936,6 +2058,7 @@ internal sealed class PcmConvert
     private readonly int rate;
     private readonly int bits;
     private readonly bool floating;
+    private readonly byte[] sampleBuf = new byte[4];
     private double cursor;
     private float previous;
     private bool hasPrevious;
@@ -1957,8 +2080,12 @@ internal sealed class PcmConvert
         var floating = tag == 3;
         if (tag == 0xFFFE && format != IntPtr.Zero)
         {
-            var sub = Marshal.ReadInt32(format, 24);
-            floating = sub == 3;
+            var extra = Marshal.ReadInt16(format, 16);
+            if (extra >= 22)
+            {
+                var sub = Marshal.ReadInt32(format, 24);
+                floating = sub == 3;
+            }
         }
         return new PcmConvert(channels, rate, bits, floating);
     }
@@ -1967,7 +2094,7 @@ internal sealed class PcmConvert
     {
         if (frames <= 0) return new byte[0];
         var mono = new float[frames];
-        var block = floating || bits >= 32 ? 4 : (bits <= 8 ? 1 : 2);
+        var block = floating || bits >= 32 ? 4 : (bits == 24 ? 3 : (bits <= 8 ? 1 : 2));
         for (var frame = 0; frame < frames; frame++)
         {
             if (silent || data == IntPtr.Zero)
@@ -1981,13 +2108,20 @@ internal sealed class PcmConvert
                 var index = (frame * channels + channel) * block;
                 if (floating)
                 {
-                    var sample = new byte[4];
-                    Marshal.Copy(IntPtr.Add(data, index), sample, 0, 4);
-                    sum += BitConverter.ToSingle(sample, 0);
+                    Marshal.Copy(IntPtr.Add(data, index), sampleBuf, 0, 4);
+                    sum += BitConverter.ToSingle(sampleBuf, 0);
                 }
                 else if (bits <= 8)
                 {
                     sum += (Marshal.ReadByte(data, index) - 128) / 128f;
+                }
+                else if (bits == 24)
+                {
+                    var b0 = Marshal.ReadByte(data, index);
+                    var b1 = Marshal.ReadByte(data, index + 1);
+                    var b2 = Marshal.ReadByte(data, index + 2);
+                    var raw24 = b0 | (b1 << 8) | ((sbyte)b2 << 16);
+                    sum += raw24 / 8388608f;
                 }
                 else if (bits >= 32)
                 {
@@ -2007,7 +2141,7 @@ internal sealed class PcmConvert
         {
             var i0 = (int)cursor;
             var frac = (float)(cursor - i0);
-            var a = i0 <= 0 ? (hasPrevious ? previous : mono[0]) : mono[Math.Min(i0, frames - 1)];
+            var a = i0 < 0 ? (hasPrevious ? previous : mono[0]) : mono[Math.Min(i0, frames - 1)];
             var b = Math.Min(i0 + 1, frames - 1);
             var sample = a + (mono[b] - a) * frac;
             if (sample > 1) sample = 1;

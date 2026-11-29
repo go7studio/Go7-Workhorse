@@ -133,6 +133,8 @@ export type PeerAsk = {
   capabilities?: string[];
   tools?: string[];
   constraints?: string[];
+  doneWhen?: string;
+  verifyCommand?: string;
   exclude?: string[];
   /** spawn: this chat's workers (by name) that must finish before this one starts. */
   after?: string[];

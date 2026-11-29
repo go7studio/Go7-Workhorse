@@ -10,11 +10,13 @@ import {
 import { uid } from "../src/lib/id";
 import { deskRoleOf, parseProviderId } from "../src/lib/subagents";
 import { vendorDeclinedForBot } from "../src/lib/vendor-decline";
-import { judgeComputerTool, userDeclinedComputer } from "../src/lib/computer-seat";
+import { judgeComputerTool, residentComputerSeat, userDeclinedComputer } from "../src/lib/computer-seat";
 import { answerComputerPermission } from "./computer-host";
 import type { ComputerSeat } from "../src/lib/computer-seat";
 import { withCrewModeHint, withCustomPeerHint, withLooseDeleteHint, withPermissionHint, withSpawnHint, withWriteLimitHint } from "../src/lib/workhorse-rules";
 import { hydrateChatImages, hydrateHistoryMessage } from "./attachment-store";
+import { enrichAttachmentsForTurn } from "./media-bridge";
+import { resolveCustomApi } from "./custom-http";
 import { spawnCwd } from "./spawn-cwd";
 import type { GrokPromptResult } from "./grok-agent";
 import type { GrokEventSink } from "./grok-host";
@@ -155,11 +157,11 @@ export function spawnDispatchStarted(result: { name?: string; content?: string; 
   }
 }
 
-/** After wait=false spawn results, the orchestrator turn is over. Do not call the model again. */
+/** After all spawn calls in a dispatch round succeed with wait=false, the orchestrator turn is over. */
 export function shouldEndDispatchTurn(
   results: Array<{ name?: string; content?: string; isError?: boolean }>,
 ): boolean {
-  return results.some(spawnDispatchStarted);
+  return results.length > 0 && results.every(spawnDispatchStarted);
 }
 
 /**
@@ -253,7 +255,16 @@ export function customToolRoundFingerprint(toolUses: CustomToolUse[], results: C
 }
 
 function transcriptChars(messages: CustomChatMessage[]): number {
-  return messages.reduce((total, message) => total + JSON.stringify(message).length, 0);
+  return messages.reduce((total, message) => {
+    let size = message.text.length;
+    if (message.toolUses?.length) size += JSON.stringify(message.toolUses).length;
+    if (message.toolResults?.length) {
+      for (const result of message.toolResults) {
+        size += result.content.length + result.name.length + 32;
+      }
+    }
+    return total + size;
+  }, 0);
 }
 
 function checkpointLine(message: CustomChatMessage): string {
@@ -415,8 +426,22 @@ export class CustomSessionHost {
     const priorUserTexts = history.filter((item) => item.role === "user").map((item) => item.text ?? "");
     let mode = input.mode ?? "ask";
     let sandbox = input.sandbox ?? "off";
-    const computer = input.computer === "on" ? "on" : "off";
+    const computerSeatNow = () => residentComputerSeat(input.sessionId)?.computer ?? (input.computer === "on" ? "on" : "off");
     const role = input.role ?? deskRoleOf({ parentId: input.parentId, hidden: input.hidden });
+    const turnImages = input.images?.length
+      ? hydrateChatImages(
+          await enrichAttachmentsForTurn(input.images, {
+            allowImages: input.config.inputs?.images !== false,
+            allowAudio: input.config.inputs?.audio === true,
+            api: resolveCustomApi(input.config),
+          }),
+        )
+      : [];
+    const allowedMediaPaths = [...new Set(
+      [...(input.images ?? []), ...turnImages]
+        .flatMap((img) => [img.sourcePath, img.mediaPath])
+        .filter((p): p is string => Boolean(p?.trim())),
+    )];
     let messages: CustomChatMessage[] = [
       ...history,
       {
@@ -433,7 +458,7 @@ export class CustomSessionHost {
           role,
           input.spawnNames,
         ),
-        ...(input.images?.length ? { images: hydrateChatImages(input.images) } : {}),
+        ...(turnImages.length > 0 ? { images: turnImages } : {}),
       },
     ];
     const baseMessageCount = messages.length;
@@ -593,6 +618,7 @@ export class CustomSessionHost {
               hidden: input.hidden,
               role,
               signal: abort.signal,
+              allowedMediaPaths,
             }),
           );
           emit({
@@ -782,11 +808,12 @@ export class CustomSessionHost {
             continue;
           }
           if (normalizeCustomToolName(use.name) === "computer") {
+            const liveSeat = residentComputerSeat(input.sessionId);
             const verdict = judgeComputerTool(use.input, {
-              computer,
-              mode,
-              sandbox,
-              grants: input.permissionGrants,
+              computer: computerSeatNow(),
+              mode: liveSeat?.mode ?? mode,
+              sandbox: liveSeat?.sandbox ?? sandbox,
+              grants: liveSeat?.permissionGrants ?? input.permissionGrants,
             });
             if (verdict.kind === "block") {
               results.push({ id: use.id, name: use.name, content: verdict.message, isError: true });
@@ -808,6 +835,7 @@ export class CustomSessionHost {
             path: detail.path,
             roots: [toolCwd(), ...(input.folders ?? [])],
           });
+          const liveSeat = residentComputerSeat(input.sessionId);
           const decision = security.answer === "deny"
             ? "deny"
             : mcp?.has(use.name)
@@ -817,10 +845,12 @@ export class CustomSessionHost {
                 ? "deny"
                 : "ask"
             : customToolPolicy(use, {
-                mode,
-                sandbox,
-                computer,
-                grants: input.permissionGrants,
+                mode: liveSeat?.mode ?? mode,
+                sandbox: liveSeat?.sandbox ?? sandbox,
+                computer: computerSeatNow(),
+                grants: liveSeat?.permissionGrants
+                  ? (liveSeat.permissionGrants as import("../src/lib/types").PermissionGrant[])
+                  : input.permissionGrants,
                 cwd: toolCwd(),
                 sessionId: input.sessionId,
                 folders: input.folders,
@@ -901,9 +931,9 @@ export class CustomSessionHost {
           const executed = limitCustomToolResult(mcp !== null && mcp.has(use.name)
             ? await mcp.call(use)
             : await this.executeTool(use, {
-                mode,
-                sandbox,
-                computer,
+                mode: liveSeat?.mode ?? mode,
+                sandbox: liveSeat?.sandbox ?? sandbox,
+                computer: computerSeatNow(),
                 cwd: toolCwd(),
                 sessionId: input.sessionId,
                 folders: input.folders,
@@ -911,6 +941,7 @@ export class CustomSessionHost {
                 hidden: input.hidden,
                 role,
                 signal: abort.signal,
+                allowedMediaPaths,
               }));
           results.push(executed);
           emit({

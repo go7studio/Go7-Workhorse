@@ -39,6 +39,9 @@ function DiskMedia({
   note?: ChatImage;
 }) {
   const source = file.sourcePath?.trim() ?? "";
+  if (file.kind === "audio" && !source && file.data) {
+    return <audio className="md-audio" src={imageSrc(file)} controls preload="metadata" aria-label={file.name} />;
+  }
   if ((file.kind === "audio" || file.kind === "video") && source) {
     const player = (
       <MdPlayable

@@ -13,6 +13,7 @@ import { vendorGuiShellBlock } from "../src/lib/computer-seat";
 import type { ComputerSeat } from "../src/lib/computer-seat";
 import type { PermissionMode, SandboxProfile } from "../src/lib/types";
 import { hydrateChatImages } from "./attachment-store";
+import { enrichAttachmentsForTurn } from "./media-bridge";
 import { buildAcpPrompt } from "../src/lib/images";
 import { describePeerTool, prettyToolTitle } from "../src/lib/tool-labels";
 import { explicitToolPath, isToolPath } from "../src/lib/tool-path";
@@ -1698,6 +1699,7 @@ export class GrokAgent {
     for (;;) {
       this.toolRefusal = null;
       this.spokeAfterRefusal = false;
+      nextImages = await enrichAttachmentsForTurn(nextImages, { allowImages: true, allowAudio: false, api: "acp" });
       result = await this.request("session/prompt", {
         sessionId: this.sessionId,
         prompt: buildAcpPrompt(nextText, hydrateChatImages(nextImages)),
@@ -2104,10 +2106,11 @@ export class GrokAgent {
       });
       return;
     }
-    this.handlers.onPermission?.(ask);
-    const answer = await new Promise<PermissionAnswer>((resolve) => {
+    const answerPromise = new Promise<PermissionAnswer>((resolve) => {
       this.permissionWaiters.set(requestId, resolve);
     });
+    this.handlers.onPermission?.(ask);
+    const answer = await answerPromise;
     this.permissionWaiters.delete(requestId);
     if (answer === "deny") this.noteToolRefusal(`Denied: ${ask.tool}${ask.detail ? `. ${ask.detail}` : ""}`);
     const optionId = pickPermissionOptionId(options, answer);

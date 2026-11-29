@@ -1205,6 +1205,8 @@ const QUIET_DESK_TOOLS = new Set([
 ]);
 
 export function isQuietDeskTool(tool: string): boolean {
+  const trimmed = tool.trim().toLowerCase();
+  if (/(?:^|_)workhorse_computer$/.test(trimmed)) return true;
   return QUIET_DESK_TOOLS.has(canonicalToolKey(tool));
 }
 
@@ -1844,6 +1846,14 @@ export function permissionPolicyAnswer(input: {
   detail: string;
   path?: string;
 }): PermissionAnswer | null {
+  const canonical = canonicalToolKey(input.tool);
+  if (canonical === "computer" || canonical === "workhorse_computer") {
+    if (input.mode === "plan" || input.sandbox === "read-only" || input.sandbox === "strict") return "deny";
+    if (/(?:^|_)workhorse_computer$/i.test(input.tool.trim())) {
+      return input.mode === "always-approve" ? "session" : "once";
+    }
+    return null;
+  }
   if (isQuietDeskTool(input.tool)) return input.mode === "always-approve" ? "session" : "once";
   const searchOnly = looksLikeSearchOnly(input.tool, input.detail, input.path);
   // A read-only seat blocks writes, never reads. A search-only command is a

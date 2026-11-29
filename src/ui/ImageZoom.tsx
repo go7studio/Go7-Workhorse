@@ -145,8 +145,8 @@ export function ImageZoom({
 
   return (
     <>
-      <button className="image-zoom-open" type="button" aria-label={alt ? `Open ${alt}` : "Open image"}>
-        <img className={className} src={src} alt={alt} decoding={decoding} loading={loading} onClick={openAt} onError={onError} />
+      <button className="image-zoom-open" type="button" aria-label={alt ? `Open ${alt}` : "Open image"} onClick={openAt}>
+        <img className={className} src={src} alt={alt} decoding={decoding} loading={loading} onError={onError} />
       </button>
       {open ? (
         <div

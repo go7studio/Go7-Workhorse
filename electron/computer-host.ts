@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -128,6 +129,18 @@ async function windowForAction(
   return undefined;
 }
 
+let computerLock: Promise<void> = Promise.resolve();
+
+/** Serialize OS-level desktop inspections and input across concurrent sessions. */
+export function withComputerLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = computerLock.then(fn, fn);
+  computerLock = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
 /**
  * One desktop action. The IO is injected so tests never click, type, or read
  * the machine. A missing OS grant opens the settings pane and does not report
@@ -142,103 +155,105 @@ export async function runComputerAction(
   if (!isComputerAction(input.action)) {
     return { ok: false, message: "Computer action must be frontmost, screenshot, click, type, key, or scroll.", ran: false };
   }
-  const action = input.action;
-  if (io.platform !== "darwin" && io.platform !== "win32") {
-    return { ok: false, message: "Computer runs on macOS and Windows.", ran: false };
-  }
-  if (!io.accessibility()) {
-    const grant = io.platform === "win32" ? "privacy" : "accessibility";
-    return openBlocked(io, grant, `The OS is blocking Computer. ${blockedPane(io.platform, grant)} This call did not run.`);
-  }
+  return withComputerLock(async () => {
+    const action = input.action as ComputerAction;
+    if (io.platform !== "darwin" && io.platform !== "win32") {
+      return { ok: false, message: "Computer runs on macOS and Windows.", ran: false };
+    }
+    if (!io.accessibility()) {
+      const grant = io.platform === "win32" ? "privacy" : "accessibility";
+      return openBlocked(io, grant, `The OS is blocking Computer. ${blockedPane(io.platform, grant)} This call did not run.`);
+    }
 
-  let front = "";
-  try {
-    front = io.frontmost().trim();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (io.platform === "win32" && !windowsAccessDenied(message)) {
-      return { ok: false, message: `The OS did not name the frontmost app (${message}). This call did not run.`, ran: false };
+    let front = "";
+    try {
+      front = io.frontmost().trim();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (io.platform === "win32" && !windowsAccessDenied(message)) {
+        return { ok: false, message: `The OS did not name the frontmost app (${message}). This call did not run.`, ran: false };
+      }
+      const grant = io.platform === "win32" ? "privacy" : "accessibility";
+      return openBlocked(
+        io,
+        grant,
+        `The OS did not name the frontmost app (${message}). ${blockedPane(io.platform, grant)} This call did not run.`,
+      );
     }
-    const grant = io.platform === "win32" ? "privacy" : "accessibility";
-    return openBlocked(
-      io,
-      grant,
-      `The OS did not name the frontmost app (${message}). ${blockedPane(io.platform, grant)} This call did not run.`,
-    );
-  }
-  if (!front) {
-    const grant = io.platform === "win32" ? "privacy" : "accessibility";
-    return openBlocked(
-      io,
-      grant,
-      `The OS did not name the frontmost app. ${blockedPane(io.platform, grant)} This call did not run.`,
-    );
-  }
-  const frontLabel = io.platform === "win32" ? displayComputerApp(front) : front;
-  if (action === "frontmost") return { ok: true, message: frontLabel, ran: false, app: frontLabel };
+    if (!front) {
+      const grant = io.platform === "win32" ? "privacy" : "accessibility";
+      return openBlocked(
+        io,
+        grant,
+        `The OS did not name the frontmost app. ${blockedPane(io.platform, grant)} This call did not run.`,
+      );
+    }
+    const frontLabel = io.platform === "win32" ? displayComputerApp(front) : front;
+    if (action === "frontmost") return { ok: true, message: frontLabel, ran: false, app: frontLabel };
 
-  const app = (input.app?.trim() || frontLabel).trim();
-  if (input.declined) return { ok: false, message: userDeclinedComputer(app), ran: false, app };
-  const named = actionOnApp(action, app);
-  if (!named.ok) return { ok: false, message: named.message, ran: false, app };
-  const live = actionOnApp(action, frontLabel);
-  if (!live.ok) return { ok: false, message: live.message, ran: false, app: frontLabel };
-  if (!sameComputerApp(front, app) && !sameComputerApp(frontLabel, app)) {
-    return {
-      ok: false,
-      message: `The frontmost app is ${frontLabel}. Computer was asked for ${app}. This call did not run.`,
-      ran: false,
-      app: frontLabel,
-    };
-  }
-  if (action === "click" || action === "type" || action === "key") {
-    const hit = await windowForAction(action, input, io);
-    if (hit !== undefined) {
-      const match = windowMatchesGrant({
-        grantedApp: app,
-        window: hit,
-        ownPid: io.ownPid,
-        focus: action !== "click",
-      });
-      if (!match.ok) return { ok: false, message: match.message, ran: false, app };
+    const app = (input.app?.trim() || frontLabel).trim();
+    if (input.declined) return { ok: false, message: userDeclinedComputer(app), ran: false, app };
+    const named = actionOnApp(action, app);
+    if (!named.ok) return { ok: false, message: named.message, ran: false, app };
+    const live = actionOnApp(action, frontLabel);
+    if (!live.ok) return { ok: false, message: live.message, ran: false, app: frontLabel };
+    if (!sameComputerApp(front, app) && !sameComputerApp(frontLabel, app)) {
+      return {
+        ok: false,
+        message: `The frontmost app is ${frontLabel}. Computer was asked for ${app}. This call did not run.`,
+        ran: false,
+        app: frontLabel,
+      };
     }
-  }
-  if (!input.allowed) {
-    return { ok: false, message: `${app} needs a permission card before Computer runs.`, ran: false, app };
-  }
+    if (action === "click" || action === "type" || action === "key") {
+      const hit = await windowForAction(action, input, io);
+      if (hit !== undefined) {
+        const match = windowMatchesGrant({
+          grantedApp: app,
+          window: hit,
+          ownPid: io.ownPid,
+          focus: action !== "click",
+        });
+        if (!match.ok) return { ok: false, message: match.message, ran: false, app };
+      }
+    }
+    if (!input.allowed) {
+      return { ok: false, message: `${app} needs a permission card before Computer runs.`, ran: false, app };
+    }
 
-  if (action === "screenshot") {
-    if (!io.screenCapture()) {
-      const grant = io.platform === "win32" ? "privacy" : "screen";
-      return openBlocked(io, grant, `Screen recording is blocking Computer. ${blockedPane(io.platform, grant)} This call did not run.`);
+    if (action === "screenshot") {
+      if (!io.screenCapture()) {
+        const grant = io.platform === "win32" ? "privacy" : "screen";
+        return openBlocked(io, grant, `Screen recording is blocking Computer. ${blockedPane(io.platform, grant)} This call did not run.`);
+      }
+      const bounds = io.windowBounds ? io.windowBounds(app) : undefined;
+      if (io.windowBounds) {
+        const plan = planDeskScreenshot(bounds ?? null);
+        if (!plan.ok) return { ok: false, message: plan.message, ran: false, app };
+      }
+      const accepted = acceptDeskScreenshot(await io.screenshot(app, bounds));
+      if (!accepted.ok) return { ok: false, message: accepted.message, ran: false, app };
+      return { ok: true, message: accepted.path, ran: true, app };
     }
-    const bounds = io.windowBounds ? io.windowBounds(app) : undefined;
-    if (io.windowBounds) {
-      const plan = planDeskScreenshot(bounds ?? null);
-      if (!plan.ok) return { ok: false, message: plan.message, ran: false, app };
-    }
-    const accepted = acceptDeskScreenshot(await io.screenshot(app, bounds));
-    if (!accepted.ok) return { ok: false, message: accepted.message, ran: false, app };
-    return { ok: true, message: accepted.path, ran: true, app };
-  }
 
-  const perform = performInput(action, input);
-  if ("error" in perform) return { ok: false, message: perform.error, ran: false, app };
-  try {
-    await io.perform(perform.input);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (io.platform === "win32" && windowsAccessDenied(message)) {
-      return openBlocked(io, "privacy", `The OS is blocking Computer. ${blockedPane(io.platform, "privacy")} This call did not run.`);
+    const perform = performInput(action, input);
+    if ("error" in perform) return { ok: false, message: perform.error, ran: false, app };
+    try {
+      await io.perform(perform.input);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (io.platform === "win32" && windowsAccessDenied(message)) {
+        return openBlocked(io, "privacy", `The OS is blocking Computer. ${blockedPane(io.platform, "privacy")} This call did not run.`);
+      }
+      return {
+        ok: false,
+        message: `Computer did not ${action} ${app}: ${message}`,
+        ran: false,
+        app,
+      };
     }
-    return {
-      ok: false,
-      message: `Computer did not ${action} ${app}: ${message}`,
-      ran: false,
-      app,
-    };
-  }
-  return { ok: true, message: `${action} ${app}`, ran: true, app };
+    return { ok: true, message: `${action} ${app}`, ran: true, app };
+  });
 }
 
 function performInput(
@@ -414,6 +429,7 @@ type ElectronLike = {
   desktopCapturer: {
     getSources: (options: { types: Array<"screen">; thumbnailSize: { width: number; height: number } }) => Promise<
       Array<{
+        display_id?: string;
         thumbnail: {
           toPNG: () => Buffer;
           isEmpty?: () => boolean;
@@ -424,7 +440,8 @@ type ElectronLike = {
     >;
   };
   screen?: {
-    getPrimaryDisplay: () => { size: { width: number; height: number }; scaleFactor: number; bounds: WindowRect };
+    getPrimaryDisplay: () => { id?: number; size: { width: number; height: number }; scaleFactor: number; bounds: WindowRect };
+    getDisplayMatching?: (rect: WindowRect) => { id?: number; size: { width: number; height: number }; scaleFactor: number; bounds: WindowRect };
   };
   shell: { openExternal: (url: string) => Promise<void> };
   BrowserWindow?: {
@@ -504,6 +521,8 @@ function ensureMacHelper(): ChildProcessWithoutNullStreams {
   return child;
 }
 
+const MAC_HELPER_TIMEOUT_MS = 15_000;
+
 /** One line to the resident helper. The main process does not spawnSync swiftc per click. */
 export function askMacHelper(line: string): Promise<string> {
   const run = macChain.then(
@@ -516,9 +535,22 @@ export function askMacHelper(line: string): Promise<string> {
           reject(error instanceof Error ? error : new Error(String(error)));
           return;
         }
-        const fail = (error: Error) => {
+        let settled = false;
+        let timer: NodeJS.Timeout | undefined;
+        const cleanup = () => {
+          if (timer) clearTimeout(timer);
+          child.off("error", fail);
+          child.off("exit", onExit);
           child.stdout.off("data", onData);
+        };
+        const fail = (error: Error) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
           reject(error);
+        };
+        const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+          fail(new Error(`Computer helper exited (${code ?? signal ?? "unknown"}).`));
         };
         const onData = (chunk: Buffer) => {
           macBuffer += chunk.toString("utf8");
@@ -526,10 +558,22 @@ export function askMacHelper(line: string): Promise<string> {
           if (nl < 0) return;
           const reply = macBuffer.slice(0, nl).trim();
           macBuffer = macBuffer.slice(nl + 1);
-          child.stdout.off("data", onData);
+          if (settled) return;
+          settled = true;
+          cleanup();
           resolve(reply);
         };
+        timer = setTimeout(() => {
+          if (settled) return;
+          try {
+            child.kill();
+          } catch {
+            /* ignore */
+          }
+          fail(new Error("Computer helper timed out."));
+        }, MAC_HELPER_TIMEOUT_MS);
         child.once("error", fail);
+        child.once("exit", onExit);
         child.stdout.on("data", onData);
         child.stdin.write(`${line}\n`, (error) => {
           if (error) fail(error);
@@ -559,6 +603,15 @@ export async function macFrontWindow(): Promise<ComputerWindowHit | null> {
   return parseWindowLine(await askMacHelper("front"));
 }
 
+const WIN_APP_PROCESS_ALIASES: Record<string, string[]> = {
+  "file explorer": ["explorer"],
+  explorer: ["explorer"],
+  "system settings": ["SystemSettings"],
+  settings: ["SystemSettings"],
+  "command prompt": ["cmd"],
+  powershell: ["powershell", "pwsh"],
+};
+
 function readWindowBounds(platform: NodeJS.Platform, app: string): WindowRect | null {
   if (platform === "darwin") {
     const script = `tell application "System Events" to tell (first application process whose name is "${osascriptQuote(app)}") to get {position, size} of window 1`;
@@ -569,9 +622,13 @@ function readWindowBounds(platform: NodeJS.Platform, app: string): WindowRect | 
     return { x: nums[0]!, y: nums[1]!, width: nums[2]!, height: nums[3]! };
   }
   if (platform !== "win32") return null;
-  const name = app.replace(/'/g, "''");
+  const trimmed = app.trim();
+  const aliases = WIN_APP_PROCESS_ALIASES[trimmed.toLowerCase()] ?? [];
+  const names = [...new Set([trimmed, ...aliases])].map((item) => item.replace(/'/g, "''"));
+  const procMatch = names.map((item) => `$_.ProcessName -eq '${item}'`).join(" -or ");
+  const escaped = trimmed.replace(/'/g, "''");
   const script = [
-    "$p = Get-Process | Where-Object { $_.MainWindowTitle -ne '' -and ($_.ProcessName -eq '" + name + "' -or $_.MainWindowTitle -like '*" + name + "*') } | Select-Object -First 1;",
+    `$p = Get-Process | Where-Object { $_.MainWindowTitle -ne '' -and (${procMatch} -or $_.MainWindowTitle -like '*${escaped}*') } | Select-Object -First 1;`,
     "if (-not $p) { exit 1 };",
     "Add-Type -AssemblyName UIAutomationClient;",
     "$el = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle);",
@@ -593,23 +650,29 @@ async function captureGrantedWindowPng(
   electron: ElectronLike,
   bounds: WindowRect,
 ): Promise<string> {
-  const display = electron.screen?.getPrimaryDisplay();
+  const display = electron.screen?.getDisplayMatching?.(bounds) ?? electron.screen?.getPrimaryDisplay();
   const scale = display?.scaleFactor && display.scaleFactor > 0 ? display.scaleFactor : 1;
+  const displayX = display?.bounds?.x ?? 0;
+  const displayY = display?.bounds?.y ?? 0;
   const width = Math.max(1, Math.round((display?.size.width ?? bounds.x + bounds.width) * scale));
   const height = Math.max(1, Math.round((display?.size.height ?? bounds.y + bounds.height) * scale));
   const sources = await electron.desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width, height } });
-  const image = sources[0]?.thumbnail;
+  const matched =
+    display?.id !== undefined
+      ? sources.find((src) => src.display_id === String(display.id)) ?? sources[0]
+      : sources[0];
+  const image = matched?.thumbnail;
   if (!image || image.isEmpty?.()) return "";
   const rect = {
-    x: Math.max(0, Math.round(bounds.x * scale)),
-    y: Math.max(0, Math.round(bounds.y * scale)),
+    x: Math.max(0, Math.round((bounds.x - displayX) * scale)),
+    y: Math.max(0, Math.round((bounds.y - displayY) * scale)),
     width: Math.max(1, Math.round(bounds.width * scale)),
     height: Math.max(1, Math.round(bounds.height * scale)),
   };
   const cropped = image.crop ? image.crop(rect) : image;
   const png = cropped.toPNG();
   if (!png.length) return "";
-  const file = path.join(os.tmpdir(), `workhorse-computer-${process.pid}-${Date.now()}.png`);
+  const file = path.join(os.tmpdir(), `workhorse-computer-${randomUUID()}.png`);
   fs.writeFileSync(file, png);
   return file;
 }
@@ -617,7 +680,7 @@ async function captureGrantedWindowPng(
 export type ComputerCardAsk = (input: { sessionId: string; app: string; detail: string }) => Promise<"once" | "session" | "deny">;
 
 let boundComputerAsk: ComputerCardAsk | null = null;
-const computerWaits = new Map<string, (answer: "once" | "session" | "deny") => void>();
+const computerWaits = new Map<string, { sessionId: string; resolve: (answer: "once" | "session" | "deny") => void }>();
 
 export function bindComputerCardAsk(ask: ComputerCardAsk | null): void {
   boundComputerAsk = ask;
@@ -627,8 +690,30 @@ export function answerComputerPermission(requestId: string, answer: "once" | "se
   const wait = computerWaits.get(requestId);
   if (!wait) return false;
   computerWaits.delete(requestId);
-  wait(answer);
+  wait.resolve(answer);
   return true;
+}
+
+/** Resolve any pending Computer permission prompts for a cancelled or closed session. */
+export function cancelComputerWaits(sessionId?: string): void {
+  for (const [requestId, wait] of [...computerWaits.entries()]) {
+    if (sessionId && wait.sessionId !== sessionId) continue;
+    computerWaits.delete(requestId);
+    wait.resolve("deny");
+  }
+}
+
+/** Dispose resident OS input helpers and deny any pending Computer prompts at shutdown. */
+export function disposeComputerHost(): void {
+  cancelComputerWaits();
+  if (macHelper) {
+    try {
+      macHelper.kill();
+    } catch {
+      /* ignore */
+    }
+    macHelper = null;
+  }
 }
 
 /** Binds the real OS. Call this from Electron main only. Tests never call it. */
@@ -652,7 +737,7 @@ export async function bindDefaultComputerIo(): Promise<void> {
     if (!windows.length || !input.sessionId.trim()) throw new Error("Computer could not ask this chat.");
     const requestId = `cmp_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const answer = new Promise<"once" | "session" | "deny">((resolve) => {
-      computerWaits.set(requestId, resolve);
+      computerWaits.set(requestId, { sessionId: input.sessionId, resolve });
     });
     const payload = {
       type: "permission",

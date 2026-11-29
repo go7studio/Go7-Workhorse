@@ -591,7 +591,9 @@ export function routingProfileForModel(
   } else if (slug === "auto" || slug === "auto-smart" || slug.startsWith("auto-")) {
     base = profile(7, 5, 2);
   } else if (slug.includes("gemini")) {
-    base = slug.includes("pro") ? profile(8, 4, 3) : profile(5, 5, 2);
+    base = slug.includes("pro")
+      ? profile(8, 4, 3, { inputs: { audio: true, video: true } })
+      : profile(5, 5, 2, { inputs: { audio: true, video: true } });
   } else if (slug.includes("kimi-k3")) {
     // Balanced band, beside Terra and Sonnet 4.6, and cheaper than both. Kimi
     // and GLM shared one row at 7 and both missed the bar of 8, so Auto could
@@ -709,7 +711,10 @@ export function attachmentRequirements(attachments: ChatImage[] = []): Partial<M
   const required: Partial<ModelInputCapabilities> = {};
   for (const attachment of attachments) {
     if (attachment.kind === "audio") required.audio = true;
-    else if (attachment.kind === "video") required.video = true;
+    else if (attachment.kind === "video") {
+      // Workhorse bridges attached video into timestamped keyframes for vision-capable models.
+      required.images = true;
+    }
     else if (attachment.kind === "document") required.documents = true;
     else if (attachment.kind === "image" || (!attachment.kind && attachment.mimeType.startsWith("image/"))) required.images = true;
   }

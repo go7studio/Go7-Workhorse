@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import type { GrokPlanProduct, GrokPlanUsage } from "../src/lib/types";
 import { readClaudeDesktopOauth } from "./claude-desktop-auth";
+import { isWorkhorseKeychainBlocked } from "../src/lib/user-data";
 import { storedClaudeToken } from "./claude-stored-token";
 import { oauthNotExpired, resolveClaudeCliBinary } from "./claude-login";
 import { deskHelperEnv } from "./desk-path";
@@ -96,8 +97,8 @@ function accessTokenFromOauth(raw: unknown, now = Date.now()): string {
   return token;
 }
 
-function defaultMacClaudeKeychain(): string | null {
-  if (process.platform !== "darwin") return null;
+function defaultMacClaudeKeychain(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (process.platform !== "darwin" || isWorkhorseKeychainBlocked(env)) return null;
   try {
     return execFileSync("security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"], {
       encoding: "utf8",
@@ -110,8 +111,8 @@ function defaultMacClaudeKeychain(): string | null {
   }
 }
 
-function persistMacClaudeKeychain(contents: string): void {
-  if (process.platform !== "darwin") return;
+function persistMacClaudeKeychain(contents: string, env: NodeJS.ProcessEnv = process.env): void {
+  if (process.platform !== "darwin" || isWorkhorseKeychainBlocked(env)) return;
   execFileSync(
     "security",
     ["add-generic-password", "-U", "-s", "Claude Code-credentials", "-a", os.userInfo().username, "-w", contents],
@@ -206,12 +207,12 @@ export async function resolveClaudePlanToken(input: ClaudePlanTokenInput = {}): 
   if (fromEnv) return fromEnv;
   const platform = input.platform ?? process.platform;
   if (platform === "darwin") {
-    const dump = input.readKeychain ? input.readKeychain() : defaultMacClaudeKeychain();
+    const dump = input.readKeychain ? input.readKeychain() : defaultMacClaudeKeychain(env);
     const parsed = parseKeychainDump(dump);
     if (parsed != null) {
       const fromKeychain = await tokenFromOauthStore(
         parsed,
-        input.writeKeychain ?? persistMacClaudeKeychain,
+        input.writeKeychain ?? ((contents) => persistMacClaudeKeychain(contents, env)),
         input,
       );
       if (fromKeychain) return fromKeychain;

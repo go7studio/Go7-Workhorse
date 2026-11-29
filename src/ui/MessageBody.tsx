@@ -127,7 +127,7 @@ export function MdPlayable({
   const load = useMediaLoad(src);
   if (!src || load.waiting) return <span className="md-image-pending" aria-hidden="true" />;
   if (load.failed) return <MediaFallback label={alt} path={href} />;
-  if (kind === "video") return <MediaFocus image={chatClip(href, alt)} src={load.src} onDrop={sendMediaNote} />;
+  if (kind === "video") return <MediaFocus image={chatClip(href, alt)} src={load.src} onDrop={sendMediaNote} onError={load.onError} />;
   const media = <audio className="md-audio" src={load.src} controls preload="metadata" aria-label={alt || undefined} onError={load.onError} />;
   if (!caption) return media;
   return (

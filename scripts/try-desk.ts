@@ -19,6 +19,12 @@ import {
   workhorseInstallTarget,
   type WorkhorseBuildChannel,
 } from "../src/lib/app-identity";
+import {
+  devCodesignArgs,
+  parseCodesignIdentities,
+  selectDevMacSignIdentity,
+  type CodesignIdentity,
+} from "../src/lib/dev-sign";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CHANNEL: WorkhorseBuildChannel = "development";
@@ -59,14 +65,27 @@ function parseArgs(argv: string[]) {
   return args;
 }
 
+function discoverMacCodesignIdentities(): CodesignIdentity[] {
+  if (process.platform !== "darwin") return [];
+  const res = spawnSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], {
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  return res.status === 0 ? parseCodesignIdentities(res.stdout ?? "") : [];
+}
+
 function planLines(applicationsDir: string): string[] {
   const target = workhorseInstallTarget({ channel: CHANNEL, applicationsDir });
-  return [
+  const lines = [
     `try desk → ${target.dest}`,
     `channel ${target.channel}`,
     `userData ${target.userDataDirectory}`,
     `does not replace ${target.productionApp}`,
   ];
+  if (process.platform === "darwin") {
+    lines.push(`sign ${selectDevMacSignIdentity(discoverMacCodesignIdentities(), process.env).label}`);
+  }
+  return lines;
 }
 
 function builtAppPath(arch: "arm64" | "x64"): string | null {
@@ -165,8 +184,37 @@ function stampDevBundle(dest: string) {
     const changed = spawnSync("/usr/bin/plutil", ["-replace", key, "-string", value, plist], { stdio: "inherit" });
     if (changed.status !== 0) die(`Could not stamp ${key} on the development app.`);
   }
-  const signed = spawnSync("/usr/bin/codesign", ["--force", "--sign", "-", dest], { stdio: "inherit" });
-  if (signed.status !== 0) die("Could not sign the development app.");
+  const choice = selectDevMacSignIdentity(discoverMacCodesignIdentities(), process.env);
+  const entitlements = path.join(ROOT, "build", "entitlements.mac.plist");
+  const hasEntitlements = fs.existsSync(entitlements);
+  const signBundle = (targetChoice: { identity: string; stable: boolean }) => {
+    if (targetChoice.stable) {
+      const helper = path.join(dest, "Contents", "Resources", "mac-dictation");
+      if (fs.existsSync(helper)) {
+        const helperSigned = spawnSync(
+          "/usr/bin/codesign",
+          devCodesignArgs(helper, targetChoice, hasEntitlements ? entitlements : undefined),
+          { stdio: "inherit" },
+        );
+        if (helperSigned.status !== 0) return false;
+      }
+    }
+    const appSigned = spawnSync(
+      "/usr/bin/codesign",
+      devCodesignArgs(dest, targetChoice, targetChoice.stable && hasEntitlements ? entitlements : undefined),
+      { stdio: "inherit" },
+    );
+    return appSigned.status === 0;
+  };
+
+  say(`Signing development app (${choice.label})...`);
+  if (!signBundle(choice)) {
+    if (choice.stable && !choice.explicit) {
+      process.stderr.write(`warning: stable dev sign (${choice.label}) failed; falling back to ad-hoc.\n`);
+      if (signBundle({ identity: "-", stable: false })) return;
+    }
+    die("Could not sign the development app.");
+  }
 }
 
 function quitWinDevApp(dest: string) {

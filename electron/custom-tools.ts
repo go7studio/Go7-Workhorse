@@ -13,12 +13,13 @@ import {
   workerOmittedToolError,
   type DeskRole,
 } from "../src/lib/subagents";
-import type { PermissionGrant, PermissionMode, SandboxProfile } from "../src/lib/types";
+import type { ChatImage, PermissionGrant, PermissionMode, SandboxProfile } from "../src/lib/types";
 import type { CustomHttpTool } from "./custom-http";
 import { handleWorkhorseRpc } from "./workhorse-mcp";
 import { CHROME_DESK_TOOLS, classifyChromeTool } from "../src/lib/browser-access";
 import { captureRewindFile } from "./rewind-files";
 import { attachedChromeTools } from "./chrome-host";
+import { extractVideoFrames, formatMediaSummary, probeMediaFile } from "./media-bridge";
 
 export type CustomToolUse = {
   id: string;
@@ -31,6 +32,7 @@ export type CustomToolResult = {
   name: string;
   content: string;
   isError?: boolean;
+  images?: ChatImage[];
 };
 
 export const MAX_CUSTOM_TOOL_RESULT_CHARS = 64_000;
@@ -81,7 +83,7 @@ export function limitCustomToolResult(
 
 /** What `run_command` keeps and how long it may run. Both were `exec` defaults. */
 const RUN_COMMAND_MAX_OUTPUT = 1024 * 1024;
-const RUN_COMMAND_TIMEOUT_MS = 30_000;
+const RUN_COMMAND_TIMEOUT_MS = 120_000;
 
 export type CustomToolPolicy = {
   mode?: PermissionMode;
@@ -98,6 +100,8 @@ export type CustomToolPolicy = {
   hidden?: boolean;
   role?: DeskRole;
   signal?: AbortSignal;
+  /** Paths of media attached to this chat session so inspect_media can inspect them even with Sandbox on. */
+  allowedMediaPaths?: string[];
 };
 
 const WORKSPACE_TOOLS: { name: string; description: string; input_schema: Record<string, unknown> }[] = [
@@ -117,14 +121,30 @@ const WORKSPACE_TOOLS: { name: string; description: string; input_schema: Record
   },
   {
     name: "read_file",
-    description: "Read a text file from the linked workspace.",
+    description: "Read a text file from the linked workspace. Supports optional 1-based startLine/endLine slicing.",
     input_schema: {
       type: "object",
       properties: {
         path: { type: "string", description: "File path" },
+        startLine: { type: "number", description: "Optional 1-based start line (inclusive)" },
+        endLine: { type: "number", description: "Optional 1-based end line (inclusive)" },
         limit: { type: "number", description: "Optional max characters" },
       },
       required: ["path"],
+    },
+  },
+  {
+    name: "edit_file",
+    description: "Replace an exact string block in an existing workspace file without rewriting the whole file.",
+    input_schema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "File path" },
+        oldText: { type: "string", description: "Exact existing text to replace" },
+        newText: { type: "string", description: "Replacement text" },
+        replaceAll: { type: "boolean", description: "Optional: replace every occurrence instead of requiring a single match" },
+      },
+      required: ["path", "oldText", "newText"],
     },
   },
   {
@@ -137,6 +157,20 @@ const WORKSPACE_TOOLS: { name: string; description: string; input_schema: Record
         content: { type: "string", description: "Full file contents" },
       },
       required: ["path", "content"],
+    },
+  },
+  {
+    name: "search_files",
+    description: "Search text across files in a workspace directory (ignores node_modules and .git).",
+    input_schema: {
+      type: "object",
+      properties: {
+        pattern: { type: "string", description: "Literal substring or regex pattern to match" },
+        path: { type: "string", description: "Directory or file to search (defaults to cwd)" },
+        regex: { type: "boolean", description: "Treat pattern as a regular expression" },
+        maxResults: { type: "number", description: "Maximum matching lines to return (default 60, max 200)" },
+      },
+      required: ["pattern"],
     },
   },
   {
@@ -170,6 +204,23 @@ const WORKSPACE_TOOLS: { name: string; description: string; input_schema: Record
       required: ["command"],
     },
   },
+  {
+    name: "inspect_media",
+    description:
+      "Inspect a local video or audio file. mode='probe' returns duration, resolution, fps, and audio tracks; mode='frames' extracts up to 8 timestamped JPEG frames from a time range (startSec..endSec) so vision models can see video footage; mode='audio' returns audio stream metadata.",
+    input_schema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Path to the local video or audio file" },
+        mode: { type: "string", description: "probe | frames | audio (default: frames)" },
+        startSec: { type: "number", description: "Optional start timestamp in seconds" },
+        endSec: { type: "number", description: "Optional end timestamp in seconds" },
+        count: { type: "number", description: "Number of frames to extract (1-8, default 6)" },
+        maxWidth: { type: "number", description: "Max frame width in pixels (320-1280, default 1024)" },
+      },
+      required: ["path"],
+    },
+  },
   ...CHROME_DESK_TOOLS,
 ];
 
@@ -178,6 +229,12 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
     name: "workhorse_list_tools",
     description:
       "List every tool this Workhorse chat can call (workspace + desk). Call this first if you are unsure what is available.",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "workhorse_capabilities",
+    description:
+      "Return the Workhorse Link contract: protocolVersion, desk status, offered capabilities, and exact callable tool names.",
     input_schema: { type: "object", properties: {} },
   },
   {
@@ -233,6 +290,7 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
             "Omit to hand this chat's Computer down to the worker. Pass false to leave Computer off on that worker. Passing true cannot turn Computer on when this chat has it off.",
         },
         route: { type: "string", description: "auto, quick, balanced, or deep" },
+        role: { type: "string", description: "Optional: auditor when this slice checks another worker's output" },
         domain: {
           type: "string",
           description: "Optional: coding, image-generation, writing, visual, data, or general. The kind of work this slice is; omit to read it from the prompt",
@@ -243,6 +301,10 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
         capabilities: { type: "array", items: { type: "string" }, description: "Desired expertise; free-form" },
         tools: { type: "array", items: { type: "string" }, description: "Required tools" },
         constraints: { type: "array", items: { type: "string" }, description: "Assignment boundaries" },
+        paths: { type: "array", items: { type: "string" }, description: "Expected repo-relative paths this worker owns and may modify" },
+        doneWhen: { type: "string", description: "Explicit completion condition for this slice" },
+        verifyCommand: { type: "string", description: "Exact command the worker should run before reporting complete" },
+        exclude: { type: "array", items: { type: "string" }, description: "Provider, model, or bot terms this worker and its descendants must avoid" },
         after: {
           type: "array",
           items: { type: "string" },
@@ -272,6 +334,14 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
           type: "object",
           description: "Bounded report for seed=fresh: status, summary, evidence, nextSteps, blocker.",
         },
+        loop: {
+          type: "object",
+          description: "Opt-in adaptive sequential mission config (acceptanceCriteria, maxIterations, maxCostUsd, maxTokens).",
+        },
+        missionIteration: {
+          type: "object",
+          description: "Optional inherited adaptive mission manifest.",
+        },
         folder: { type: "string", description: "Optional absolute folder the worker must use as cwd" },
         wait: {
           type: "boolean",
@@ -290,7 +360,33 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
       properties: {
         wait: { type: "boolean", description: "false (default) status now. true wait until terminal or timeoutSeconds." },
         timeoutSeconds: { type: "number", description: "Only with wait=true. 30-3600 seconds. Default 600." },
+        workerIds: { type: "array", items: { type: "string" }, description: "Optional subset of worker IDs from this wave" },
       },
+    },
+  },
+  {
+    name: "workhorse_agent_status",
+    description:
+      "Follow through on a delegated worker or asked chat by session/task id: returns status, next (wait, done, failed), spend, and report.",
+    input_schema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Task, worker, or asked-chat id" },
+        fromSessionId: { type: "string", description: "Optional parent chat id" },
+      },
+      required: ["id"],
+    },
+  },
+  {
+    name: "workhorse_cancel_agent",
+    description: "Cancel a running Workhorse worker or external task by id.",
+    input_schema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Task or worker id" },
+        fromSessionId: { type: "string", description: "Optional parent chat id" },
+      },
+      required: ["id"],
     },
   },
   {
@@ -298,6 +394,26 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
     description:
       "List built-in vendors and custom desk slots with leftover/Watch status. leftoverPercent is that vendor’s plan remaining overall, not this prompt. Do not spawn or ask a row whose canCall is false. To choose who should take a task, call workhorse_find_bots.",
     input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "workhorse_query_capacity",
+    description:
+      "Discover Workhorse subscriptions, models, authentication readiness, client transport, leftover and callability, plus separate custom API accounts.",
+    input_schema: {
+      type: "object",
+      properties: {
+        provider: { type: "string", description: "Optional vendor or custom account id" },
+        callableOnly: { type: "boolean", description: "If true, return only rows you can call now" },
+      },
+    },
+  },
+  {
+    name: "workhorse_mcp_inventory",
+    description: "Read configured MCP servers and observed tool schemas without starting servers or granting access.",
+    input_schema: {
+      type: "object",
+      properties: { sessionId: { type: "string", description: "Optional Workhorse chat id" } },
+    },
   },
   {
     name: "workhorse_find_bots",
@@ -332,13 +448,21 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
       type: "object",
       properties: {
         previousWorkerIds: { type: "array", items: { type: "string" }, description: "Worker ids from the pass that just finished" },
-        previousPass: { type: "number", description: "Pass number that wave reported" },
+        previousPass: { type: "number", description: "Pass number reported by that worker wave" },
         remainingWork: { type: "string", description: "What remains after weighing the evidence" },
         evidence: { type: "array", items: { type: "string" }, description: "Optional verified facts" },
         description: { type: "string", description: "Short 3-5 word label" },
+        loop: {
+          type: "object",
+          description: "Optional raised maxCostUsd / maxTokens ceilings",
+          properties: { maxCostUsd: { type: "number" }, maxTokens: { type: "number" } },
+        },
+        computer: { type: "boolean", description: "Omit to keep Computer inheritance; false leaves Computer off on the next wave" },
+        isolation: { type: "string", description: "worktree or shared" },
+        folder: { type: "string", description: "Optional absolute working folder" },
         route: { type: "string", description: "Omit to keep the prior brain; auto, quick, balanced, or deep opts into routing" },
       },
-      required: ["previousWorkerIds", "remainingWork"],
+      required: ["previousWorkerIds", "previousPass", "remainingWork"],
     },
   },
   {
@@ -585,9 +709,17 @@ export function normalizeCustomToolName(name: string): string {
     return "workhorse_request_vendor";
   }
   if (lower === "workhorselistprojects" || lower === "workhorse_listprojects") return "workhorse_list_projects";
+  if (lower === "workhorsecapabilities" || lower === "workhorse_capabilities") return "workhorse_capabilities";
+  if (lower === "workhorseagentstatus" || lower === "workhorse_agentstatus") return "workhorse_agent_status";
+  if (lower === "workhorsecancelagent" || lower === "workhorse_cancelagent") return "workhorse_cancel_agent";
+  if (lower === "workhorsequerycapacity" || lower === "workhorse_querycapacity") return "workhorse_query_capacity";
+  if (lower === "workhorsemcpinventory" || lower === "workhorse_mcpinventory") return "workhorse_mcp_inventory";
   if (lower === "listdir" || lower === "list_directory") return "list_dir";
   if (lower === "readfile" || lower === "read") return "read_file";
+  if (lower === "editfile" || lower === "edit" || lower === "str_replace") return "edit_file";
   if (lower === "writefile" || lower === "write") return "write_file";
+  if (lower === "workhorsecomputer" || lower === "workhorse_computer") return "computer";
+  if (lower === "searchfiles" || lower === "grep" || lower === "ripgrep" || lower === "rg") return "search_files";
   if (lower === "runcommand" || lower === "bash" || lower === "shell") return "run_command";
   return key;
 }
@@ -834,6 +966,9 @@ export async function executeCustomTool(
   const sandbox = policy.sandbox ?? "off";
   const role = policy.role ?? deskRoleOf({ parentId: policy.parentId, hidden: policy.hidden });
   try {
+    if (typeof use.input?.__toolArgsError === "string" && use.input.__toolArgsError) {
+      return { id: use.id, name, content: use.input.__toolArgsError, isError: true };
+    }
     const chromeInput = use.input ?? {};
     const chrome = classifyChromeTool(name, typeof chromeInput.action === "string" ? chromeInput.action : undefined);
     if (chrome.kind === "evaluate") {
@@ -894,8 +1029,158 @@ export async function executeCustomTool(
     if (name === "read_file") {
       const filePath = resolveWorkspacePath(typeof use.input.path === "string" ? use.input.path : "", cwd, folders, sandbox);
       const limit = typeof use.input.limit === "number" && use.input.limit > 0 ? Math.round(use.input.limit) : 80_000;
-      const text = fs.readFileSync(filePath, "utf8");
+      const raw = fs.readFileSync(filePath, "utf8");
+      const hasStart = typeof use.input.startLine === "number" && Number.isFinite(use.input.startLine);
+      const hasEnd = typeof use.input.endLine === "number" && Number.isFinite(use.input.endLine);
+      let text = raw;
+      if (hasStart || hasEnd) {
+        const lines = raw.split(/\r?\n/);
+        const start = hasStart ? Math.max(1, Math.floor(use.input.startLine as number)) : 1;
+        const end = hasEnd ? Math.min(lines.length, Math.max(start, Math.floor(use.input.endLine as number))) : lines.length;
+        text = lines.slice(start - 1, end).join("\n");
+      }
       return { id: use.id, name, content: text.length > limit ? `${headWithoutSplit(text, limit)}\n…` : text };
+    }
+    if (name === "edit_file") {
+      const filePath = resolveWorkspacePath(typeof use.input.path === "string" ? use.input.path : "", cwd, folders, sandbox);
+      const oldText = typeof use.input.oldText === "string" ? use.input.oldText : "";
+      const newText = typeof use.input.newText === "string" ? use.input.newText : "";
+      const replaceAll = use.input.replaceAll === true;
+      if (!oldText) throw new Error("oldText is required");
+      const current = fs.readFileSync(filePath, "utf8");
+      const firstIndex = current.indexOf(oldText);
+      if (firstIndex < 0) {
+        return { id: use.id, name, content: `oldText not found in ${filePath}`, isError: true };
+      }
+      let next = current;
+      let count = 1;
+      if (replaceAll) {
+        const parts = current.split(oldText);
+        count = parts.length - 1;
+        next = parts.join(newText);
+      } else {
+        const secondIndex = current.indexOf(oldText, firstIndex + oldText.length);
+        if (secondIndex >= 0) {
+          return {
+            id: use.id,
+            name,
+            content: `oldText matches multiple locations in ${filePath}; provide more context or set replaceAll=true`,
+            isError: true,
+          };
+        }
+        next = `${current.slice(0, firstIndex)}${newText}${current.slice(firstIndex + oldText.length)}`;
+      }
+      captureRewindFile(policy.sessionId, filePath);
+      if (sandbox === "off") fs.writeFileSync(filePath, next, "utf8");
+      else writeWithoutFollowing(filePath, next);
+      return { id: use.id, name, content: `Edited ${filePath} (${count} replacement${count === 1 ? "" : "s"})` };
+    }
+    if (name === "search_files") {
+      const root = resolveWorkspacePath(typeof use.input.path === "string" && use.input.path.trim() ? use.input.path : cwd, cwd, folders, sandbox);
+      const pattern = typeof use.input.pattern === "string" ? use.input.pattern : "";
+      if (!pattern) throw new Error("pattern is required");
+      const useRegex = use.input.regex === true;
+      const rawMax = typeof use.input.maxResults === "number" && Number.isFinite(use.input.maxResults) ? Math.floor(use.input.maxResults) : 60;
+      const maxResults = Math.min(200, Math.max(1, rawMax));
+      let re: RegExp | null = null;
+      if (useRegex) {
+        try {
+          re = new RegExp(pattern);
+        } catch (error) {
+          return { id: use.id, name, content: `Invalid regex pattern: ${error instanceof Error ? error.message : String(error)}`, isError: true };
+        }
+      }
+      const skipDirs = new Set([".git", "node_modules", "dist", "dist-electron", "release"]);
+      const matches: string[] = [];
+      let scannedFiles = 0;
+      const MAX_SCAN_FILES = 2000;
+      const MAX_FILE_BYTES = 1024 * 1024;
+      const scanFile = (file: string) => {
+        if (scannedFiles >= MAX_SCAN_FILES || matches.length >= maxResults) return;
+        scannedFiles += 1;
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(file);
+        } catch {
+          return;
+        }
+        if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return;
+        let buf: Buffer;
+        try {
+          buf = fs.readFileSync(file);
+        } catch {
+          return;
+        }
+        if (buf.includes(0)) return;
+        const lines = buf.toString("utf8").split(/\r?\n/);
+        const rel = path.relative(root, file) || path.basename(file);
+        for (let i = 0; i < lines.length; i += 1) {
+          const line = lines[i] ?? "";
+          const hit = re ? re.test(line) : line.includes(pattern);
+          if (!hit) continue;
+          matches.push(`${rel}:${i + 1}: ${line.slice(0, 240)}`);
+          if (matches.length >= maxResults) return;
+        }
+      };
+      const walk = (entry: string) => {
+        if (scannedFiles >= MAX_SCAN_FILES || matches.length >= maxResults) return;
+        let stat: fs.Stats;
+        try {
+          stat = fs.lstatSync(entry);
+        } catch {
+          return;
+        }
+        if (stat.isSymbolicLink() && sandbox !== "off") return;
+        if (stat.isFile()) {
+          scanFile(entry);
+          return;
+        }
+        if (!stat.isDirectory()) return;
+        let children: fs.Dirent[] = [];
+        try {
+          children = fs.readdirSync(entry, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const child of children) {
+          if (matches.length >= maxResults || scannedFiles >= MAX_SCAN_FILES) break;
+          if (child.isDirectory() && skipDirs.has(child.name)) continue;
+          walk(path.join(entry, child.name));
+        }
+      };
+      walk(root);
+      return { id: use.id, name, content: matches.length > 0 ? matches.join("\n") : "(no matches)" };
+    }
+    if (name === "inspect_media") {
+      const requested = typeof use.input.path === "string" ? use.input.path.trim() : "";
+      if (!requested) throw new Error("path is required");
+      const allowed = (policy.allowedMediaPaths ?? []).some(
+        (candidate) => samePathCase(path.normalize(candidate), policy.platform ?? process.platform) === samePathCase(path.normalize(requested), policy.platform ?? process.platform),
+      );
+      const filePath = allowed
+        ? path.normalize(requested)
+        : resolveWorkspacePath(requested, cwd, folders, sandbox);
+      const inspectMode = typeof use.input.mode === "string" ? use.input.mode.trim().toLowerCase() : "frames";
+      if (inspectMode === "probe" || inspectMode === "audio") {
+        const probe = await probeMediaFile(filePath);
+        if (!probe.ok) return { id: use.id, name, content: probe.message, isError: true };
+        return { id: use.id, name, content: formatMediaSummary(filePath, probe, []) };
+      }
+      const extracted = await extractVideoFrames(filePath, {
+        startSec: typeof use.input.startSec === "number" ? use.input.startSec : undefined,
+        endSec: typeof use.input.endSec === "number" ? use.input.endSec : undefined,
+        count: typeof use.input.count === "number" ? use.input.count : 6,
+        maxWidth: typeof use.input.maxWidth === "number" ? use.input.maxWidth : 1024,
+      });
+      if (!extracted.probe?.ok && !extracted.ok) {
+        return { id: use.id, name, content: extracted.error || extracted.manifest, isError: true };
+      }
+      return {
+        id: use.id,
+        name,
+        content: extracted.manifest,
+        ...(extracted.frames.length > 0 ? { images: extracted.frames } : {}),
+      };
     }
     if (name === "write_file") {
       const filePath = resolveWorkspacePath(typeof use.input.path === "string" ? use.input.path : "", cwd, folders, sandbox);

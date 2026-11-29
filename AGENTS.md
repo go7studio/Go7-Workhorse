@@ -79,8 +79,7 @@ Two mechanical passes. Do not mix them.
 `npm run try` packs a development desk and opens **Go7 Workhorse Dev**. It
 never writes `/Applications/Go7 Workhorse.app` and never uses the production
 userData directory (`Go7 Workhorse`). Hand-run Release installers (workflow
-dispatch) are also try: they attach to the run and cut no version. Local try
-packs are ad-hoc signed. That is allowed only for the Dev app.
+dispatch) are also try: they attach to the run and cut no version. Local try packs sign with a local Apple Development or Go7 Workhorse Dev certificate when present (for stable macOS permissions) and fall back to ad-hoc. Ad-hoc signing is allowed only for the Dev app.
 
 **Ship** — put what is already on `main` onto the production app. Pull latest
 `main`. Merge only the open `chore(main): release …` pull request if one

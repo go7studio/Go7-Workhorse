@@ -388,6 +388,8 @@ export function lineupJoinPrompt(
     missionCap?: string;
     /** Files each worker left changed, by child id, from git rather than from its report. */
     changed?: Record<string, string[]>;
+    /** Files modified by more than one worker in this wave. */
+    conflicts?: Record<string, string[]>;
   },
 ): string {
   const user = lineup?.userText?.trim() || "(unknown)";
@@ -423,6 +425,10 @@ export function lineupJoinPrompt(
     if (changed.length > 0) {
       const more = changed.length - JOIN_CHANGED_FILES;
       lines.push(`changed: ${changed.slice(0, JOIN_CHANGED_FILES).join(", ")}${more > 0 ? `, and ${more} more` : ""}`);
+    }
+    const conflicts = options?.conflicts?.[row.childId] ?? [];
+    if (conflicts.length > 0) {
+      lines.push(`conflicts: ${conflicts.join(", ")}`);
     }
     // A slice that stopped short says why here, so the join is written from
     // the reason rather than from a report that trails off mid-sentence.
@@ -1067,9 +1073,12 @@ export function maybeEnqueueLineupJoin(
     ? missionCapError({ sessions, parentId, mission: parent.lineup.mission, usage })
     : undefined;
   const changed: Record<string, string[]> = {};
+  const conflicts: Record<string, string[]> = {};
   for (const row of parent.lineup.rows) {
-    const files = sessions.find((session) => session.id === row.childId)?.agentRun?.changedFiles ?? [];
+    const run = sessions.find((session) => session.id === row.childId)?.agentRun;
+    const files = run?.changedFiles ?? [];
     if (files.length > 0) changed[row.childId] = files;
+    if (run?.conflictFiles?.length) conflicts[row.childId] = run.conflictFiles;
   }
   const queued = enqueuePrompt(broken, parentId, {
     text: lineupJoinPrompt(parent.lineup, {
@@ -1078,6 +1087,7 @@ export function maybeEnqueueLineupJoin(
       ...(usage ? { usage } : {}),
       ...(missionCap ? { missionCap } : {}),
       ...(Object.keys(changed).length > 0 ? { changed } : {}),
+      ...(Object.keys(conflicts).length > 0 ? { conflicts } : {}),
     }),
     hideUser: true,
     joinAttempt: 1,

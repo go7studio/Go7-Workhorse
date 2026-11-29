@@ -189,7 +189,7 @@ export function getMicrophoneAccessStatus(deps: Pick<MicAccessDeps, "platform" |
 }
 
 export async function requestMicrophoneAccess(deps: MicAccessDeps): Promise<MicAccessResult> {
-  if (deps.sessionGranted) return { status: "granted", granted: true };
+  if (deps.sessionGranted && deps.platform !== "win32") return { status: "granted", granted: true };
   if (deps.platform === "win32") {
     const current = mapMediaAccessStatus(deps.getMediaAccessStatus("microphone"));
     if (current === "denied" || current === "restricted") {

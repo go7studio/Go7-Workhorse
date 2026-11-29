@@ -10,7 +10,7 @@ import {
   type DictationLine,
   type MicDeviceInfo,
 } from "./mic-host";
-import { groupSpawnOptions, stopProcessTree } from "./process-registry";
+import { groupSpawnOptions, stopProcessTree, trackProcessGroup } from "./process-registry";
 
 const SWIFT = "/usr/bin/swift";
 
@@ -71,7 +71,7 @@ type DictationHandle = {
 };
 
 let active: DictationHandle | null = null;
-let devicesWaiter: ((line: DictationLine) => void) | null = null;
+let devicesWaiters: Array<(line: DictationLine) => void> = [];
 
 function helperIsLive(handle: DictationHandle | null): handle is DictationHandle {
   if (!handle) return false;
@@ -88,6 +88,7 @@ export function stopMacDictation(): void {
 /** Leave the helper running so the next tap does not ask for the microphone again. */
 export function pauseMacDictation(): void {
   if (!helperIsLive(active)) return;
+  active.stopped = true;
   active.child.stdin?.write("stop\n");
 }
 
@@ -105,6 +106,7 @@ export function startMacDictation(input: {
   if (helperIsLive(active)) {
     active.onLine = input.onLine;
     if (bootLine.startsWith("start")) {
+      active.stopped = false;
       active.sawReady = false;
       active.sawTranscript = false;
       active.reported = false;
@@ -136,6 +138,7 @@ export function startMacDictation(input: {
     stdio: ["pipe", "pipe", "pipe"],
     ...groupSpawnOptions(input.platform ?? process.platform),
   });
+  trackProcessGroup(child, "dictation");
   const handle: DictationHandle = {
     child,
     stop: () => undefined,
@@ -149,10 +152,9 @@ export function startMacDictation(input: {
     if (line.type === "error") handle.reported = true;
     if (line.type === "ready") handle.sawReady = true;
     if ((line.type === "partial" || line.type === "final") && line.text.trim()) handle.sawTranscript = true;
-    if (line.type === "devices" && devicesWaiter) {
-      const waiter = devicesWaiter;
-      devicesWaiter = null;
-      waiter(line);
+    if (line.type === "devices" && devicesWaiters.length > 0) {
+      const waiters = devicesWaiters.splice(0, devicesWaiters.length);
+      for (const waiter of waiters) waiter(line);
     }
     handle.onLine(line);
   };
@@ -225,25 +227,30 @@ export function listWindowsMics(input: {
     return Promise.resolve({ ok: true, devices: [], selected: "" });
   }
   return new Promise((resolve) => {
+    const removeWaiter = () => {
+      const idx = devicesWaiters.indexOf(finish);
+      if (idx >= 0) devicesWaiters.splice(idx, 1);
+    };
     const timer = setTimeout(() => {
-      if (devicesWaiter === finish) devicesWaiter = null;
+      removeWaiter();
       resolve({ ok: false, reason: "The microphone list did not arrive." });
     }, 4000);
     const finish = (line: DictationLine) => {
       clearTimeout(timer);
+      removeWaiter();
       if (line.type !== "devices") {
         resolve({ ok: false, reason: "The microphone list did not arrive." });
         return;
       }
       resolve({ ok: true, devices: line.devices, selected: line.selected });
     };
-    devicesWaiter = finish;
+    devicesWaiters.push(finish);
     if (helperIsLive(active)) {
       try {
         active.child.stdin?.write("devices\n");
       } catch {
         clearTimeout(timer);
-        devicesWaiter = null;
+        removeWaiter();
         resolve({ ok: false, reason: "The microphone list did not arrive." });
       }
       return;
@@ -255,7 +262,7 @@ export function listWindowsMics(input: {
     });
     if (!launched.ok) {
       clearTimeout(timer);
-      devicesWaiter = null;
+      removeWaiter();
       resolve(launched);
     }
   });

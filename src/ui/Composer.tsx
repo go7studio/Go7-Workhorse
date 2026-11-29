@@ -209,6 +209,7 @@ export const Composer = memo(function Composer({
   const [micMenuOpen, setMicMenuOpen] = useState(false);
   const [micDevices, setMicDevices] = useState<Array<{ id: string; name: string; default?: boolean }>>([]);
   const [micDeviceName, setMicDeviceName] = useState("");
+  const [micDeviceId, setMicDeviceId] = useState("");
   const [preserveVoiceDraft, setPreserveVoiceDraft] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const stagedId = useRef<number | null>(null);
@@ -221,6 +222,7 @@ export const Composer = memo(function Composer({
   const voiceCaretMovedRef = useRef(false);
   const applyingVoiceRef = useRef(false);
   const recordingRef = useRef(false);
+  const startingMicRef = useRef(false);
   const dictationRef = useRef(false);
   const micEpoch = useRef(0);
   const openPhoto = usePhotoEdit();
@@ -404,6 +406,8 @@ export const Composer = memo(function Composer({
   };
 
   useEffect(() => {
+    micEpoch.current += 1;
+    startingMicRef.current = false;
     setPlusOpen(false);
     setSpawnOpen(false);
     setPreserveVoiceDraft(false);
@@ -645,6 +649,7 @@ export const Composer = memo(function Composer({
       if (!dictationRef.current && !recordingRef.current) return;
       if (event.type === "ready") {
         if (event.device) setMicDeviceName(event.device);
+        if (event.deviceId) setMicDeviceId(event.deviceId);
         return;
       }
       if (event.type === "partial" || event.type === "final") {
@@ -675,121 +680,133 @@ export const Composer = memo(function Composer({
   }, []);
 
   const startMic = async () => {
-    if (recordingRef.current) return;
-    const access = await window.workhorse?.micRequestAccess?.();
-    if (access && !access.granted) return;
-    const dictate = window.workhorse?.micDictateStart;
-    if (dictate) {
-      const epoch = micEpoch.current;
+    if (recordingRef.current || startingMicRef.current) return;
+    startingMicRef.current = true;
+    try {
+      const access = await window.workhorse?.micRequestAccess?.();
+      if (access && !access.granted) {
+        setListenStatus(
+          access.status === "denied" || access.status === "restricted"
+            ? "Microphone access is turned off in system privacy settings."
+            : "Microphone access was not granted.",
+        );
+        return;
+      }
+      const dictate = window.workhorse?.micDictateStart;
+      if (dictate) {
+        const epoch = micEpoch.current;
+        const draft = field.current?.value ?? valueRef.current;
+        valueRef.current = draft;
+        voiceLockRef.current = beginVoiceDraft(draft, field.current?.selectionStart ?? draft.length);
+        voiceCaretMovedRef.current = false;
+        finalSpeechRef.current = "";
+        setListenStatus("");
+        setListenLevel(0.08);
+        dictationRef.current = true;
+        const started = await dictate();
+        if (epoch !== micEpoch.current) return;
+        if (started.ok) {
+          recordingRef.current = true;
+          setRecording(true);
+          return;
+        }
+        dictationRef.current = false;
+        setListenLevel(0);
+        setListenStatus(started.reason || "Speech recognition is not available on this PC.");
+        if (/Win/.test(navigator.platform)) return;
+      }
+      const Ctor = speechRecognitionCtor();
+      const localHostId = Ctor ? null : await resolveGrantedLocalSpeechHost();
+      if (pickSpeechEngine(Boolean(Ctor), localHostId) === "none") return;
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      } catch {
+        return;
+      }
+      streamRef.current = stream;
       const draft = field.current?.value ?? valueRef.current;
       valueRef.current = draft;
       voiceLockRef.current = beginVoiceDraft(draft, field.current?.selectionStart ?? draft.length);
       voiceCaretMovedRef.current = false;
       finalSpeechRef.current = "";
-      setListenStatus("");
-      setListenLevel(0.08);
-      dictationRef.current = true;
-      const started = await dictate();
-      if (epoch !== micEpoch.current) return;
-      if (started.ok) {
-        recordingRef.current = true;
-        setRecording(true);
-        return;
-      }
-      dictationRef.current = false;
-      setListenLevel(0);
-      setListenStatus(started.reason || "Speech recognition is not available on this PC.");
-      if (/Win/.test(navigator.platform)) return;
-    }
-    const Ctor = speechRecognitionCtor();
-    const localHostId = Ctor ? null : await resolveGrantedLocalSpeechHost();
-    if (pickSpeechEngine(Boolean(Ctor), localHostId) === "none") return;
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-    } catch {
-      return;
-    }
-    streamRef.current = stream;
-    const draft = field.current?.value ?? valueRef.current;
-    valueRef.current = draft;
-    voiceLockRef.current = beginVoiceDraft(draft, field.current?.selectionStart ?? draft.length);
-    voiceCaretMovedRef.current = false;
-    finalSpeechRef.current = "";
-    recordingRef.current = true;
-    setRecording(true);
-    if (Ctor) {
-      const rec = new Ctor();
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.lang = navigator.language || "en-US";
-      rec.onerror = (event) => {
-        if (!recordingRef.current || !osSpeechGaveUp(event.error)) return;
-        const detail =
-          event.error === "network"
-            ? "The speech service did not answer."
-            : event.error === "not-allowed" || event.error === "service-not-allowed"
-              ? "Speech recognition is blocked."
-              : event.error === "audio-capture"
-                ? "The microphone did not capture audio."
-                : "Speech recognition didn't return words.";
-        setListenStatus(`${detail} Tap the mic to stop.`);
-      };
-      rec.onresult = (event) => {
-        let interim = "";
-        for (let i = event.resultIndex; i < event.results.length; i += 1) {
-          const piece = event.results[i]![0]?.transcript ?? "";
-          if (event.results[i]!.isFinal) finalSpeechRef.current = joinVoiceDraft(finalSpeechRef.current, piece);
-          else interim += piece;
-        }
-        setListenStatus("");
-        applyVoiceHypothesis(joinVoiceDraft(finalSpeechRef.current, interim));
-      };
-      rec.onend = () => {
-        if (!recordingRef.current) return;
-        try {
-          rec.start();
-        } catch {
-          /* engine ended */
-        }
-      };
-      recognitionRef.current = rec;
-      const engine = await speechEngineAfterOsStartFailure(
-        () => rec.start(),
-        async () => {
-          recognitionRef.current = null;
-          rec.onend = null;
-          rec.onresult = null;
-          try {
-            rec.stop();
-          } catch {
-            /* start never began */
+      recordingRef.current = true;
+      setRecording(true);
+      if (Ctor) {
+        const rec = new Ctor();
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.lang = navigator.language || "en-US";
+        rec.onerror = (event) => {
+          if (!recordingRef.current || !osSpeechGaveUp(event.error)) return;
+          const detail =
+            event.error === "network"
+              ? "The speech service did not answer."
+              : event.error === "not-allowed" || event.error === "service-not-allowed"
+                ? "Speech recognition is blocked."
+                : event.error === "audio-capture"
+                  ? "The microphone did not capture audio."
+                  : "Speech recognition didn't return words.";
+          setListenStatus(`${detail} Tap the mic to stop.`);
+        };
+        rec.onresult = (event) => {
+          let interim = "";
+          for (let i = event.resultIndex; i < event.results.length; i += 1) {
+            const piece = event.results[i]![0]?.transcript ?? "";
+            if (event.results[i]!.isFinal) finalSpeechRef.current = joinVoiceDraft(finalSpeechRef.current, piece);
+            else interim += piece;
           }
-          return resolveGrantedLocalSpeechHost();
-        },
-      );
-      if (engine === "os") return;
-      recognitionRef.current = null;
-      rec.onend = null;
-      if (engine !== "local-compute") {
-        recordingRef.current = false;
-        setRecording(false);
-        releaseMic();
-        return;
+          setListenStatus("");
+          applyVoiceHypothesis(joinVoiceDraft(finalSpeechRef.current, interim));
+        };
+        rec.onend = () => {
+          if (!recordingRef.current) return;
+          try {
+            rec.start();
+          } catch {
+            /* engine ended */
+          }
+        };
+        recognitionRef.current = rec;
+        const engine = await speechEngineAfterOsStartFailure(
+          () => rec.start(),
+          async () => {
+            recognitionRef.current = null;
+            rec.onend = null;
+            rec.onresult = null;
+            try {
+              rec.stop();
+            } catch {
+              /* start never began */
+            }
+            return resolveGrantedLocalSpeechHost();
+          },
+        );
+        if (engine === "os") return;
+        recognitionRef.current = null;
+        rec.onend = null;
+        if (engine !== "local-compute") {
+          recordingRef.current = false;
+          setRecording(false);
+          releaseMic();
+          return;
+        }
       }
+      const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : "";
+      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunksRef.current.push(event.data);
+      };
+      recorderRef.current = recorder;
+      recorder.start(250);
+    } finally {
+      startingMicRef.current = false;
     }
-    const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-      ? "audio/webm;codecs=opus"
-      : MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : "";
-    const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-    chunksRef.current = [];
-    recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) chunksRef.current.push(event.data);
-    };
-    recorderRef.current = recorder;
-    recorder.start(250);
   };
 
   const submit = (text = value, mode?: "queue" | "steer") => {
@@ -1432,7 +1449,10 @@ export const Composer = memo(function Composer({
                 if (!listed?.ok) return;
                 setMicDevices(listed.devices);
                 const selected = listed.devices.find((device) => device.id === listed.selected);
-                if (selected) setMicDeviceName(selected.name);
+                if (selected) {
+                  setMicDeviceId(selected.id);
+                  setMicDeviceName(selected.name);
+                }
               });
             }}
           >
@@ -1452,12 +1472,18 @@ export const Composer = memo(function Composer({
                   key={device.id}
                   type="button"
                   role="menuitemradio"
-                  aria-checked={device.name === micDeviceName}
+                  aria-checked={micDeviceId ? device.id === micDeviceId : device.name === micDeviceName}
                   onClick={() => {
                     setMicMenuOpen(false);
+                    setMicDeviceId(device.id);
                     setMicDeviceName(device.name);
                     void window.workhorse?.micChooseDevice?.(device.id);
                     if (!recordingRef.current) return;
+                    const draft = field.current?.value ?? valueRef.current;
+                    valueRef.current = draft;
+                    voiceLockRef.current = beginVoiceDraft(draft, field.current?.selectionStart ?? draft.length);
+                    voiceCaretMovedRef.current = false;
+                    finalSpeechRef.current = "";
                     void window.workhorse?.micDictateStop?.().then(() => window.workhorse?.micDictateStart?.(device.id));
                   }}
                 >

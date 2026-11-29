@@ -268,6 +268,7 @@ export function customThinking(model: string, effort?: EffortLevel | string | nu
 }
 
 const REPLY_TOKENS = 4096;
+const CLAUDE_DEFAULT_REPLY_TOKENS = 16_384;
 
 /** Anthropic/MiniMax `max_tokens` must exceed thinking budget or the visible reply is empty. */
 export function customMaxTokens(model: string, effort?: EffortLevel | string | null, override?: number): number {
@@ -293,7 +294,14 @@ function anthropicAttachmentBlocks(
   attachment: ChatImage,
   inputs?: Partial<ModelInputCapabilities>,
 ): Record<string, unknown>[] {
-  if (isPicture(attachment) && attachment.data && inputs?.images !== false) return [imageBlock(attachment)];
+  const allowImages = inputs?.images !== false;
+  if (isPicture(attachment) && attachment.data && allowImages) {
+    if (attachment.text?.startsWith("Direct attention:")) {
+      const frames = [attachment, ...(attachment.derivedImages ?? []).filter((frame) => frame.data)];
+      return [{ type: "text", text: attachment.text }, ...frames.map(imageBlock)];
+    }
+    return [imageBlock(attachment)];
+  }
   if (
     attachment.kind === "document" &&
     attachment.mimeType === "application/pdf" &&
@@ -308,7 +316,7 @@ function anthropicAttachmentBlocks(
   }
   return [
     { type: "text", text: attachmentPromptBlock(attachment) },
-    ...(attachment.derivedImages ?? []).filter((frame) => frame.data).map(imageBlock),
+    ...(allowImages ? (attachment.derivedImages ?? []).filter((frame) => frame.data).map(imageBlock) : []),
   ];
 }
 
@@ -316,7 +324,18 @@ function openAiAttachmentBlocks(
   attachment: ChatImage,
   inputs?: Partial<ModelInputCapabilities>,
 ): Record<string, unknown>[] {
-  if (isPicture(attachment) && attachment.data && inputs?.images !== false) {
+  const allowImages = inputs?.images !== false;
+  if (isPicture(attachment) && attachment.data && allowImages) {
+    if (attachment.text?.startsWith("Direct attention:")) {
+      const frames = [attachment, ...(attachment.derivedImages ?? []).filter((frame) => frame.data)];
+      return [
+        { type: "text", text: attachment.text },
+        ...frames.map((frame) => ({
+          type: "image_url",
+          image_url: { url: `data:${frame.mimeType || "image/jpeg"};base64,${frame.data}` },
+        })),
+      ];
+    }
     return [{ type: "image_url", image_url: { url: `data:${attachment.mimeType || "image/png"};base64,${attachment.data}` } }];
   }
   if (attachment.kind === "audio" && attachment.data && inputs?.audio !== false) {
@@ -325,10 +344,12 @@ function openAiAttachmentBlocks(
   }
   return [
     { type: "text", text: attachmentPromptBlock(attachment) },
-    ...(attachment.derivedImages ?? []).filter((frame) => frame.data).map((frame) => ({
-      type: "image_url",
-      image_url: { url: `data:${frame.mimeType || "image/jpeg"};base64,${frame.data}` },
-    })),
+    ...(allowImages
+      ? (attachment.derivedImages ?? []).filter((frame) => frame.data).map((frame) => ({
+          type: "image_url",
+          image_url: { url: `data:${frame.mimeType || "image/jpeg"};base64,${frame.data}` },
+        }))
+      : []),
   ];
 }
 
@@ -394,14 +415,20 @@ export function buildAnthropicBody(input: {
         return { role: "assistant", content: item.text || "" };
       }
       if (item.toolResults?.length) {
+        const allowImages = input.inputs?.images !== false;
         return {
           role: "user",
-          content: item.toolResults.map((result) => ({
-            type: "tool_result",
-            tool_use_id: result.id,
-            content: result.content,
-            is_error: result.isError === true,
-          })),
+          content: item.toolResults.map((result) => {
+            const imgs = allowImages ? (result.images ?? []).filter((img) => img.data) : [];
+            return {
+              type: "tool_result",
+              tool_use_id: result.id,
+              content: imgs.length > 0
+                ? [{ type: "text", text: result.content }, ...imgs.map(imageBlock)]
+                : result.content,
+              is_error: result.isError === true,
+            };
+          }),
         };
       }
       const blocks: Record<string, unknown>[] = [];
@@ -411,9 +438,13 @@ export function buildAnthropicBody(input: {
     });
   markPriorTurnCache(messages);
   const thinking = customThinking(input.model, input.effort);
+  const baseMax = customMaxTokens(input.model, input.effort, input.maxTokens);
+  const maxTokens = !input.maxTokens && !input.model.trim().toLowerCase().includes("minimax")
+    ? Math.max(CLAUDE_DEFAULT_REPLY_TOKENS, baseMax)
+    : baseMax;
   const body: Record<string, unknown> = {
     model: input.model,
-    max_tokens: customMaxTokens(input.model, input.effort, input.maxTokens),
+    max_tokens: maxTokens,
     stream: true,
     messages,
     tools: anthropicCachedTools(customHttpTools(input.tools, { role: input.role })),
@@ -462,8 +493,29 @@ export function buildOpenAiBody(input: {
       continue;
     }
     if (item.toolResults?.length) {
+      const followUpImages: ChatImage[] = [];
       for (const result of item.toolResults) {
-        messages.push({ role: "tool", tool_call_id: result.id, content: result.content });
+        const content = result.isError && !result.content.startsWith("[error]")
+          ? `[error] ${result.content}`
+          : result.content;
+        messages.push({ role: "tool", tool_call_id: result.id, content });
+        if (input.inputs?.images !== false && result.images?.length) {
+          for (const img of result.images) {
+            if (img.data) followUpImages.push(img);
+          }
+        }
+      }
+      if (followUpImages.length > 0) {
+        messages.push({
+          role: "user",
+          content: [
+            { type: "text", text: "Visual frames returned by the tool call above:" },
+            ...followUpImages.map((img) => ({
+              type: "image_url",
+              image_url: { url: `data:${img.mimeType || "image/jpeg"};base64,${img.data}` },
+            })),
+          ],
+        });
       }
       continue;
     }

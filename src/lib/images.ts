@@ -346,6 +346,7 @@ export function normalizeImages(raw: unknown): ChatImage[] {
     const folder = typeof record.folder === "string" && record.folder.trim() ? record.folder.trim() : "";
     const folderPath = typeof record.folderPath === "string" && record.folderPath.trim() ? record.folderPath.trim() : "";
     const sourcePath = typeof record.sourcePath === "string" ? record.sourcePath.trim() : "";
+    const mediaPath = typeof record.mediaPath === "string" ? record.mediaPath.trim() : "";
     if (record.directory === true && sourcePath) {
       images.push({
         id: typeof record.id === "string" && record.id ? record.id : uid("file"),
@@ -370,6 +371,7 @@ export function normalizeImages(raw: unknown): ChatImage[] {
         ...(folder ? { folder } : {}),
         ...(folderPath ? { folderPath } : {}),
         ...(sourcePath ? { sourcePath } : {}),
+        ...(mediaPath ? { mediaPath } : {}),
         ...(typeof record.size === "number" && record.size >= 0 ? { size: record.size } : {}),
       });
     } else if (kind === "image") {
@@ -386,6 +388,7 @@ export function normalizeImages(raw: unknown): ChatImage[] {
         ...(folder ? { folder } : {}),
         ...(folderPath ? { folderPath } : {}),
         ...(sourcePath ? { sourcePath } : {}),
+        ...(mediaPath ? { mediaPath } : {}),
         ...(typeof record.size === "number" && record.size >= 0 ? { size: record.size } : {}),
         ...(Array.isArray(record.derivedImages) && record.derivedImages.length > 0
           ? { derivedImages: normalizeImages(record.derivedImages).filter((row) => row.kind === "image") }

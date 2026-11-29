@@ -15,6 +15,8 @@ import { answerComputerPermission } from "./computer-host";
 import type { ComputerSeat } from "../src/lib/computer-seat";
 import { withCrewModeHint, withCustomPeerHint, withLooseDeleteHint, withPermissionHint, withSpawnHint, withWriteLimitHint } from "../src/lib/workhorse-rules";
 import { hydrateChatImages, hydrateHistoryMessage } from "./attachment-store";
+import { enrichAttachmentsForTurn } from "./media-bridge";
+import { resolveCustomApi } from "./custom-http";
 import { spawnCwd } from "./spawn-cwd";
 import type { GrokPromptResult } from "./grok-agent";
 import type { GrokEventSink } from "./grok-host";
@@ -253,7 +255,16 @@ export function customToolRoundFingerprint(toolUses: CustomToolUse[], results: C
 }
 
 function transcriptChars(messages: CustomChatMessage[]): number {
-  return messages.reduce((total, message) => total + JSON.stringify(message).length, 0);
+  return messages.reduce((total, message) => {
+    let size = message.text.length;
+    if (message.toolUses?.length) size += JSON.stringify(message.toolUses).length;
+    if (message.toolResults?.length) {
+      for (const result of message.toolResults) {
+        size += result.content.length + result.name.length + 32;
+      }
+    }
+    return total + size;
+  }, 0);
 }
 
 function checkpointLine(message: CustomChatMessage): string {
@@ -417,6 +428,20 @@ export class CustomSessionHost {
     let sandbox = input.sandbox ?? "off";
     const computer = input.computer === "on" ? "on" : "off";
     const role = input.role ?? deskRoleOf({ parentId: input.parentId, hidden: input.hidden });
+    const turnImages = input.images?.length
+      ? hydrateChatImages(
+          await enrichAttachmentsForTurn(input.images, {
+            allowImages: input.config.inputs?.images !== false,
+            allowAudio: input.config.inputs?.audio === true,
+            api: resolveCustomApi(input.config),
+          }),
+        )
+      : [];
+    const allowedMediaPaths = [...new Set(
+      [...(input.images ?? []), ...turnImages]
+        .flatMap((img) => [img.sourcePath, img.mediaPath])
+        .filter((p): p is string => Boolean(p?.trim())),
+    )];
     let messages: CustomChatMessage[] = [
       ...history,
       {
@@ -433,7 +458,7 @@ export class CustomSessionHost {
           role,
           input.spawnNames,
         ),
-        ...(input.images?.length ? { images: hydrateChatImages(input.images) } : {}),
+        ...(turnImages.length > 0 ? { images: turnImages } : {}),
       },
     ];
     const baseMessageCount = messages.length;
@@ -593,6 +618,7 @@ export class CustomSessionHost {
               hidden: input.hidden,
               role,
               signal: abort.signal,
+              allowedMediaPaths,
             }),
           );
           emit({
@@ -911,6 +937,7 @@ export class CustomSessionHost {
                 hidden: input.hidden,
                 role,
                 signal: abort.signal,
+                allowedMediaPaths,
               }));
           results.push(executed);
           emit({

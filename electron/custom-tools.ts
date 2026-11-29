@@ -13,12 +13,13 @@ import {
   workerOmittedToolError,
   type DeskRole,
 } from "../src/lib/subagents";
-import type { PermissionGrant, PermissionMode, SandboxProfile } from "../src/lib/types";
+import type { ChatImage, PermissionGrant, PermissionMode, SandboxProfile } from "../src/lib/types";
 import type { CustomHttpTool } from "./custom-http";
 import { handleWorkhorseRpc } from "./workhorse-mcp";
 import { CHROME_DESK_TOOLS, classifyChromeTool } from "../src/lib/browser-access";
 import { captureRewindFile } from "./rewind-files";
 import { attachedChromeTools } from "./chrome-host";
+import { extractVideoFrames, formatMediaSummary, probeMediaFile } from "./media-bridge";
 
 export type CustomToolUse = {
   id: string;
@@ -31,6 +32,7 @@ export type CustomToolResult = {
   name: string;
   content: string;
   isError?: boolean;
+  images?: ChatImage[];
 };
 
 export const MAX_CUSTOM_TOOL_RESULT_CHARS = 64_000;
@@ -98,6 +100,8 @@ export type CustomToolPolicy = {
   hidden?: boolean;
   role?: DeskRole;
   signal?: AbortSignal;
+  /** Paths of media attached to this chat session so inspect_media can inspect them even with Sandbox on. */
+  allowedMediaPaths?: string[];
 };
 
 const WORKSPACE_TOOLS: { name: string; description: string; input_schema: Record<string, unknown> }[] = [
@@ -168,6 +172,23 @@ const WORKSPACE_TOOLS: { name: string; description: string; input_schema: Record
         cwd: { type: "string", description: "Optional working directory" },
       },
       required: ["command"],
+    },
+  },
+  {
+    name: "inspect_media",
+    description:
+      "Inspect a local video or audio file. mode='probe' returns duration, resolution, fps, and audio tracks; mode='frames' extracts up to 8 timestamped JPEG frames from a time range (startSec..endSec) so vision models can see video footage; mode='audio' returns audio stream metadata.",
+    input_schema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Path to the local video or audio file" },
+        mode: { type: "string", description: "probe | frames | audio (default: frames)" },
+        startSec: { type: "number", description: "Optional start timestamp in seconds" },
+        endSec: { type: "number", description: "Optional end timestamp in seconds" },
+        count: { type: "number", description: "Number of frames to extract (1-8, default 6)" },
+        maxWidth: { type: "number", description: "Max frame width in pixels (320-1280, default 1024)" },
+      },
+      required: ["path"],
     },
   },
   ...CHROME_DESK_TOOLS,
@@ -896,6 +917,37 @@ export async function executeCustomTool(
       const limit = typeof use.input.limit === "number" && use.input.limit > 0 ? Math.round(use.input.limit) : 80_000;
       const text = fs.readFileSync(filePath, "utf8");
       return { id: use.id, name, content: text.length > limit ? `${headWithoutSplit(text, limit)}\n…` : text };
+    }
+    if (name === "inspect_media") {
+      const requested = typeof use.input.path === "string" ? use.input.path.trim() : "";
+      if (!requested) throw new Error("path is required");
+      const allowed = (policy.allowedMediaPaths ?? []).some(
+        (candidate) => samePathCase(path.normalize(candidate), policy.platform ?? process.platform) === samePathCase(path.normalize(requested), policy.platform ?? process.platform),
+      );
+      const filePath = allowed
+        ? path.normalize(requested)
+        : resolveWorkspacePath(requested, cwd, folders, sandbox);
+      const inspectMode = typeof use.input.mode === "string" ? use.input.mode.trim().toLowerCase() : "frames";
+      if (inspectMode === "probe" || inspectMode === "audio") {
+        const probe = await probeMediaFile(filePath);
+        if (!probe.ok) return { id: use.id, name, content: probe.message, isError: true };
+        return { id: use.id, name, content: formatMediaSummary(filePath, probe, []) };
+      }
+      const extracted = await extractVideoFrames(filePath, {
+        startSec: typeof use.input.startSec === "number" ? use.input.startSec : undefined,
+        endSec: typeof use.input.endSec === "number" ? use.input.endSec : undefined,
+        count: typeof use.input.count === "number" ? use.input.count : 6,
+        maxWidth: typeof use.input.maxWidth === "number" ? use.input.maxWidth : 1024,
+      });
+      if (!extracted.probe?.ok && !extracted.ok) {
+        return { id: use.id, name, content: extracted.error || extracted.manifest, isError: true };
+      }
+      return {
+        id: use.id,
+        name,
+        content: extracted.manifest,
+        ...(extracted.frames.length > 0 ? { images: extracted.frames } : {}),
+      };
     }
     if (name === "write_file") {
       const filePath = resolveWorkspacePath(typeof use.input.path === "string" ? use.input.path : "", cwd, folders, sandbox);

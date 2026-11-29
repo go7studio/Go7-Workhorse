@@ -135,8 +135,22 @@ export function offloadChatImage(image: ChatImage, userData: string): ChatImage 
     if (!bytes.length) return next;
     const dest = writeHashedBlob(userData, bytes, extFor(next));
     if (!dest) return next;
-    return { ...next, data: "", sourcePath: dest, size: next.size ?? bytes.length };
+    const isNoteForMedia =
+      typeof next.text === "string" &&
+      next.text.startsWith("Direct attention:") &&
+      Boolean(next.sourcePath?.trim()) &&
+      !insideDir(attachmentsDir(userData), next.sourcePath!.trim());
+    return {
+      ...next,
+      data: "",
+      sourcePath: dest,
+      ...(isNoteForMedia ? { mediaPath: next.mediaPath ?? next.sourcePath!.trim() } : {}),
+      size: next.size ?? bytes.length,
+    };
   }
+  // Videos can be up to 60 MB and are never shipped as raw base64 to models;
+  // leave the user's disk path intact instead of copying 60 MB into attachments/.
+  if (next.kind === "video") return next;
   const source = next.sourcePath?.trim();
   if (!source) return next;
   if (insideDir(attachmentsDir(userData), source)) return next;
@@ -176,13 +190,14 @@ function mapSessionImages(session: Record<string, unknown>, userData: string): R
 /** True when offload would copy bytes out and clear or retarget the row. */
 function attachmentMightMove(image: unknown, userData: string): boolean {
   if (!image || typeof image !== "object") return false;
-  const row = image as { data?: unknown; sourcePath?: unknown; derivedImages?: unknown };
+  const row = image as { kind?: unknown; data?: unknown; sourcePath?: unknown; derivedImages?: unknown };
   if (Array.isArray(row.derivedImages)) {
     for (const derived of row.derivedImages) {
       if (attachmentMightMove(derived, userData)) return true;
     }
   }
   if (typeof row.data === "string" && stripDataUrl(row.data).length > 0) return true;
+  if (row.kind === "video") return false;
   const source = typeof row.sourcePath === "string" ? row.sourcePath.trim() : "";
   return source.length > 0 && !insideDir(attachmentsDir(userData), source);
 }
@@ -244,6 +259,8 @@ export function hydrateChatImage(image: ChatImage): ChatImage {
   const next: ChatImage = derived ? { ...image, derivedImages: derived } : { ...image };
   const raw = typeof next.data === "string" ? stripDataUrl(next.data) : "";
   if (raw) return raw === next.data ? next : { ...next, data: raw };
+  // Never slurp a 60 MB raw video into base64 RAM; derived keyframes carry the pixels.
+  if (next.kind === "video") return next;
   const source = next.sourcePath?.trim();
   if (!source) return next;
   let bytes: Buffer;

@@ -133,6 +133,8 @@ export type ChatImage = {
   /** True when this row is the folder itself, not a file inside it. */
   directory?: boolean;
   sourcePath?: string;
+  /** Original video or audio path when a Direct attention note's JPEG is offloaded. */
+  mediaPath?: string;
   size?: number;
   durationMs?: number;
   /** Representative video frames prepared for vision-only models. */

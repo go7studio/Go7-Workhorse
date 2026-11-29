@@ -8,6 +8,19 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.1](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.0...v0.8.1) (2026-11-29)
+
+
+### Features
+
+* edit a posted clip in the chat ([1235b43](https://github.com/go7studio/Go7-Workhorse/commit/1235b43625462beb23b0b0a546a210ff60dfacd9))
+* edit a posted clip in the chat ([24e5ad2](https://github.com/go7studio/Go7-Workhorse/commit/24e5ad2f56003c45c48359fa8222dacfb07e7c7e))
+
+
+### Bug Fixes
+
+* keep the clip editor on the desk scale ([3685ed2](https://github.com/go7studio/Go7-Workhorse/commit/3685ed21b62c490911cfd6f22731a0dab15d39ed))
+
 ## [0.8.0](https://github.com/go7studio/Go7-Workhorse/compare/v0.7.18...v0.8.0) (2026-11-28)
 
 

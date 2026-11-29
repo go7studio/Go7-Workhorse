@@ -6,6 +6,8 @@ import { peerPromptParts } from "../lib/session-bridge";
 import { useStoreSelector } from "../lib/store";
 import type { ChatImage, ChatMessage } from "../lib/types";
 import { ImageZoom } from "./ImageZoom";
+import { isMediaNote, MediaNoteCard, noteIsParked, videoNoteFor } from "./MediaFocus";
+import { usePhotoEdit } from "./PhotoEdit";
 import { useMediaPaintReady } from "./MediaPaint";
 import { MdPlayable, MessageBody } from "./MessageBody";
 import { copyText } from "../lib/copy-text";
@@ -14,22 +16,31 @@ import { TurnActions } from "./TurnActions";
 
 function DeferredChatImage({ image }: { image: ChatImage }) {
   const ready = useMediaPaintReady();
+  const openPhoto = usePhotoEdit();
   if (!ready) return <span className="say-image-pending" aria-hidden="true" />;
-  return <ImageZoom className="say-image" src={imageSrc(image)} alt={image.name} />;
+  const src = imageSrc(image);
+  return (
+    <span className="say-photo">
+      <ImageZoom className="say-image" src={src} alt={image.name} />
+      <button type="button" className="say-photo-edit" onClick={() => openPhoto(image, src)}>Edit photo</button>
+    </span>
+  );
 }
 
 function DiskMedia({
   file,
   cwd,
   vendorSessionId,
+  note,
 }: {
   file: ChatImage;
   cwd?: string;
   vendorSessionId?: string;
+  note?: ChatImage;
 }) {
   const source = file.sourcePath?.trim() ?? "";
   if ((file.kind === "audio" || file.kind === "video") && source) {
-    return (
+    const player = (
       <MdPlayable
         href={source}
         alt={file.name}
@@ -38,6 +49,16 @@ function DiskMedia({
         vendorSessionId={vendorSessionId}
         caption={false}
       />
+    );
+    if (!note) return player;
+    return (
+      <div className="say-video">
+        {player}
+        <div className="say-video-mark">
+          <MediaNoteCard image={note} />
+          <em>Modified</em>
+        </div>
+      </div>
     );
   }
   return (
@@ -180,10 +201,14 @@ export const UserTurn = memo(function UserTurn({
                       {group.files.length} file{group.files.length === 1 ? "" : "s"}
                     </em>
                   </span>
+                ) : isMediaNote(group.file) ? (
+                  noteIsParked(group.file, message.images ?? [])
+                    ? null
+                    : <MediaNoteCard key={group.file.id} image={group.file} />
                 ) : isPicture(group.file) ? (
                   <DeferredChatImage key={group.file.id} image={group.file} />
                 ) : (
-                  <DiskMedia key={group.file.id} file={group.file} cwd={cwd} vendorSessionId={vendorSessionId} />
+                  <DiskMedia key={group.file.id} file={group.file} cwd={cwd} vendorSessionId={vendorSessionId} note={videoNoteFor(group.file, message.images)} />
                 ),
               )}
             </div>

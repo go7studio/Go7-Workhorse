@@ -35,6 +35,7 @@ import {
   presetOn,
   withPreset,
 } from "./environment-presets";
+import { browserDebugSnap, openNewBrowserTab, requestBrowserAdd, type BrowserAdd } from "../ui/pane-browser";
 import { isWorkhorseGoalControl, isWorkhorseGoalIntent, parseGoalInput, parseGrokGoalLine } from "./goal";
 import { nextGoalForSend, planHaltForward, prepareVendorSend, shouldIgnoreRedirectedCancel, vendorTerminalAction } from "./vendor-send";
 import { customReplaySlice } from "./custom-history";
@@ -5158,6 +5159,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 },
               );
               await replyAsk({ text: JSON.stringify(result, null, 2) });
+              return;
+            }
+            if (action === "browser-add") {
+              const kind = (payload.name || "").trim();
+              if (kind === "start") {
+                openNewBrowserTab();
+                await replyAsk({ text: JSON.stringify({ ok: true, opened: "start", ...browserDebugSnap() }) });
+                return;
+              }
+              const kinds: BrowserAdd[] = ["review", "terminal", "preview", "blender", "workshop"];
+              if (!kinds.includes(kind as BrowserAdd)) {
+                await replyAsk({ error: "name must be start, review, terminal, preview, blender, or workshop" });
+                return;
+              }
+              requestBrowserAdd(kind as BrowserAdd);
+              await replyAsk({ text: JSON.stringify({ ok: true, opened: kind, ...browserDebugSnap() }) });
               return;
             }
             if (action === "plan") {

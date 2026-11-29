@@ -31,6 +31,12 @@ export type PeerAction =
   | "find-bots"
   | "computer"
   | "viewer"
+  /** Open a browser-rail page: start, review, terminal, preview, blender, or workshop. */
+  | "browser-add"
+  /** Open the browser pane at a width. The message is the pixel width. */
+  | "resize-browser"
+  /** Open a local picture in the photo editor. The message is the file path. */
+  | "open-media"
   /** A read route answered from the desk's live state. See src/lib/link-read.ts. */
   | "link-read";
 

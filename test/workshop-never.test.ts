@@ -57,7 +57,7 @@ test("Workshop manage: Settings tab secondary, rail Manage primary; not a dock, 
   assert.doesNotMatch(watch, /WorkshopBlock|workshop-rail/i);
   const rail = read("src/ui/WorkshopRail.tsx");
   assert.match(rail, /workshop-rail-manage/);
-  assert.match(rail, /if \(on\.length === 0\) return null/);
+  assert.match(rail, /if \(on\.length === 0 && browser\.pages\.length === 0 && !browser\.workshop\) return null/);
   assert.doesNotMatch(rail, /workshop-rail-add-packs/);
   assert.doesNotMatch(rail, /workshop-rail-turn-on/);
   assert.doesNotMatch(rail, /Add packs/);

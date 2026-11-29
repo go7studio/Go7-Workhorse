@@ -85,6 +85,15 @@ contextBridge.exposeInMainWorld("workhorse", {
   pickLocalComputeTokenFile: () => ipcRenderer.invoke("localCompute:pickTokenFile") as Promise<string | null>,
   mediaSrc: (href: string, cwd?: string, vendorSessionId?: string) =>
     ipcRenderer.invoke("media:src", href, cwd, vendorSessionId) as Promise<string | null>,
+  mediaTracks: (filePath: string) =>
+    ipcRenderer.invoke("media:tracks", filePath) as Promise<Array<{ index: number; codec: string; channels: number; label: string }>>,
+  mediaWave: (filePath: string) =>
+    ipcRenderer.invoke("media:wave", filePath) as Promise<Array<{ label: string; peaks: number[] }>>,
+  onMediaOpen: (handler: (filePath: string) => void) => {
+    const listener = (_event: IpcRendererEvent, filePath: string) => handler(filePath);
+    ipcRenderer.on("media:open", listener);
+    return () => ipcRenderer.removeListener("media:open", listener);
+  },
   pathForFile: (file: File) => {
     try {
       return webUtils.getPathForFile(file);
@@ -441,6 +450,11 @@ contextBridge.exposeInMainWorld("workhorse", {
     const listener = (_event: IpcRendererEvent, request: import("./viewer-host").ViewerRequest) => handler(request);
     ipcRenderer.on("viewer:request", listener);
     return () => ipcRenderer.removeListener("viewer:request", listener);
+  },
+  onBrowserResize: (handler: (width: number) => void) => {
+    const listener = (_event: IpcRendererEvent, width: number) => handler(width);
+    ipcRenderer.on("browser:resize", listener);
+    return () => ipcRenderer.removeListener("browser:resize", listener);
   },
   viewerReplyRequest: (reply: import("./viewer-host").ViewerReply) =>
     ipcRenderer.invoke("viewer:reply-request", reply) as Promise<boolean>,

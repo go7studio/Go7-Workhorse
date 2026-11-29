@@ -306,7 +306,7 @@ export class GrokSessionHost {
     emit: GrokEventSink,
   ) {
     return {
-      onChunk: (text: string) => emit({ type: "chunk" as const, sessionId: input.sessionId, text }),
+      onChunk: (text: string) => emit({ type: "chunk" as const, sessionId: input.sessionId, text, textMode: "delta" }),
       onThought: (text: string) => emit({ type: "thought" as const, sessionId: input.sessionId, text }),
       onUsage: (usage: {
         inputTokens: number;

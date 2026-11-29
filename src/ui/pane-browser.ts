@@ -22,6 +22,18 @@ const addListeners = new Set<(kind: BrowserAdd) => void>();
 
 export type BrowserAdd = "review" | "terminal" | "preview" | "blender" | "workshop";
 
+export function isBrowserStart(id: string): boolean {
+  return id === "start" || id.startsWith("start:");
+}
+
+let startSerial = 0;
+
+/** Another New tab. The first one keeps the id "start"; later ones are start:1, start:2, … */
+export function openNewBrowserTab() {
+  const id = snap.pages.some((page) => isBrowserStart(page.id)) ? `start:${++startSerial}` : "start";
+  openBrowserPage({ id, title: "New tab" });
+}
+
 function emit() {
   for (const listener of listeners) listener();
 }
@@ -56,8 +68,12 @@ export function closeBrowserPage(id: string) {
     return;
   }
   if (!snap.pages.some((item) => item.id === id)) return;
+  const index = snap.pages.findIndex((item) => item.id === id);
   const pages = snap.pages.filter((item) => item.id !== id);
-  const activeId = snap.activeId === id ? "workshop" : snap.activeId;
+  const neighbor = pages[index] ?? pages[index - 1];
+  const activeId = snap.activeId === id
+    ? neighbor?.id ?? (snap.workshop ? "workshop" : pages[0]?.id ?? "start")
+    : snap.activeId;
   replace({ ...snap, pages, activeId });
   for (const listener of closeListeners) listener(id);
 }
@@ -80,8 +96,45 @@ export function setBrowserSlot(slot: HTMLElement | null) {
   replace({ ...snap, slot });
 }
 
+const widthListeners = new Set<(width: number) => void>();
+let requestedWidth: number | null = null;
+
+/** Open the browser pane and set its width. A rail that is not mounted yet applies it on mount. */
+export function requestBrowserWidth(width: number) {
+  openBrowserPage({ id: "start", title: "New tab" });
+  if (widthListeners.size === 0) {
+    requestedWidth = width;
+    return;
+  }
+  requestedWidth = null;
+  for (const listener of widthListeners) listener(width);
+}
+
+export function subscribeBrowserWidth(listener: (width: number) => void) {
+  widthListeners.add(listener);
+  if (requestedWidth != null) {
+    const width = requestedWidth;
+    requestedWidth = null;
+    listener(width);
+  }
+  return () => {
+    widthListeners.delete(listener);
+  };
+}
+
 export function requestBrowserAdd(kind: BrowserAdd) {
   for (const listener of addListeners) listener(kind);
+}
+
+/** What the bridge just opened, so a desk check can see the pane without a click. */
+export function browserDebugSnap() {
+  return {
+    pages: snap.pages.map((page) => page.id),
+    activeId: snap.activeId,
+    host: snap.host,
+    workshop: snap.workshop,
+    listeners: addListeners.size,
+  };
 }
 
 export function subscribeBrowserAdd(listener: (kind: BrowserAdd) => void) {

@@ -123,11 +123,32 @@ button {
   color: var(--text);
 }
 
+@property --browser-track {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
 .workspace {
   min-height: 0;
   overflow: hidden;
   display: grid;
-  grid-template-columns: var(--sidebar) minmax(0, 1fr) auto;
+  grid-template-columns: var(--sidebar) minmax(0, 1fr) var(--browser, auto);
+}
+
+/* The open eases the track. The base rule stays on auto until the rail asks. */
+.workspace.is-browser-open {
+  grid-template-columns: var(--sidebar) minmax(0, 1fr) var(--browser-track);
+  transition: --browser-track 1400ms var(--ease);
+}
+
+html.pane-dragging .workspace.is-browser-open,
+.workspace.is-browser-open.is-browser-snap {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace.is-browser-open { transition: none; }
 }
 
 .sidebar {

@@ -1,27 +1,44 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { WORKSHOP_UNKNOWN } from "../lib/workshop-pack";
 import { feedAge, feedTone, primaryStatus, useWorkshopLive } from "./workshop-live";
 import { Chip, Module, PaintWidget, PackCards } from "./workshop-paint";
 import { MediaCreatePanel, packOffersCreate } from "./MediaCreatePanel";
 import { WorkshopBlock } from "./WorkshopBlock";
+import { BROWSER_PANE, clampPaneWidth, evenPaneWidth } from "../lib/pane";
+import { SplitHandle } from "./SplitHandle";
 import { windowDragProps } from "./window-drag";
-import { closeBrowserPage, openBrowserPage, requestBrowserAdd, selectBrowserPage, setBrowserHost, setBrowserSlot, useBrowserSnap, type BrowserAdd } from "./pane-browser";
+import { closeBrowserPage, isBrowserStart, openNewBrowserTab, requestBrowserAdd, selectBrowserPage, setBrowserHost, setBrowserSlot, subscribeBrowserWidth, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 
 /** Rail view state is local to this window. It is never journaled with the desk. */
 const VIEW_KEY = "workhorse.workshop-rail";
-type RailView = { expanded: boolean; folded: string[] };
+/** Same pixels as .workshop-rail.is-collapsed and .is-expanded. The open starts there. */
+const COLLAPSED_RAIL = 76;
+const EXPANDED_RAIL = 296;
+type RailView = { expanded: boolean; folded: string[]; browserWidth: number };
+type RailMotion = { phase: "open" | "shut"; width: number };
+
+/** The ring and the mark are one drawing, so the hover disk sits on the glyph. */
+function PaneMark({ kind }: { kind: "close" | "add" }) {
+  return (
+    <svg className="pane-tab-mark" viewBox="0 0 18 18" aria-hidden="true">
+      <circle className="pane-tab-mark-ring" cx="9" cy="9" r="8" />
+      <path d={kind === "close" ? "M5.7 5.7 L12.3 12.3 M12.3 5.7 L5.7 12.3" : "M9 5.7 V12.3 M5.7 9 H12.3"} />
+    </svg>
+  );
+}
 
 function readView(): RailView {
   try {
     const raw = window.localStorage?.getItem(VIEW_KEY);
-    if (!raw) return { expanded: false, folded: [] };
+    if (!raw) return { expanded: false, folded: [], browserWidth: BROWSER_PANE.fallback };
     const parsed = JSON.parse(raw) as Partial<RailView>;
     return {
       expanded: parsed.expanded === true,
       folded: Array.isArray(parsed.folded) ? parsed.folded.filter((id) => typeof id === "string") : [],
+      browserWidth: clampPaneWidth(parsed.browserWidth, BROWSER_PANE),
     };
   } catch {
-    return { expanded: false, folded: [] };
+    return { expanded: false, folded: [], browserWidth: BROWSER_PANE.fallback };
   }
 }
 
@@ -143,6 +160,18 @@ function BrowserStart() {
   );
 }
 
+function WorkshopEmpty({ onManage }: { onManage: () => void }) {
+  return (
+    <div className="browser-notice">
+      <strong>Workshop</strong>
+      <p>No packs are on.</p>
+      <button className="tiny" type="button" onClick={onManage}>
+        Manage
+      </button>
+    </div>
+  );
+}
+
 function BrowserSlot() {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -187,9 +216,12 @@ function ManageButton({
 export function WorkshopRail() {
   const { packs } = useWorkshopLive();
   const [view, setView] = useState<RailView>(readView);
+  const [motion, setMotion] = useState<RailMotion>({ phase: "shut", width: 0 });
   const [manageOpen, setManageOpen] = useState(false);
   const [availableFirst, setAvailableFirst] = useState(false);
   const manageOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const snapTrack = useRef(false);
+  const animToken = useRef(0);
   const openManage = useCallback((opts?: { availableFirst?: boolean }) => {
     setAvailableFirst(opts?.availableFirst === true);
     setManageOpen(true);
@@ -202,13 +234,84 @@ export function WorkshopRail() {
       return merged;
     });
   }, []);
-
+  const resizeBrowser = useCallback((next: number) => {
+    animToken.current += 1;
+    const width = clampPaneWidth(next, BROWSER_PANE);
+    setMotion({ phase: "open", width });
+    update({ browserWidth: width });
+  }, [update]);
   const browser = useBrowserSnap();
   const on = packs.filter((pack) => pack.on);
+  // The column width is the same kind of track as the sidebar. The aside fills it.
+  const dragWidth =
+    (on.length === 0 && (browser.pages.length > 0 || browser.workshop)) ||
+    (on.length > 0 && browser.pages.length > 0);
+  const phase = dragWidth ? "open" : "shut";
+  const startWidth = phase === "open" && on.length > 0 ? (view.expanded ? EXPANDED_RAIL : COLLAPSED_RAIL) : 0;
+  if (motion.phase !== phase) {
+    snapTrack.current = true;
+    setMotion({ phase, width: startWidth });
+  }
+  const liveWidth = motion.phase === phase ? motion.width : startWidth;
+  useLayoutEffect(() => {
+    const workspace = document.querySelector(".workspace");
+    if (!(workspace instanceof HTMLElement)) return;
+    if (!dragWidth) {
+      workspace.classList.remove("is-browser-open", "is-browser-snap");
+      workspace.style.removeProperty("--browser");
+      workspace.style.removeProperty("--browser-track");
+      return;
+    }
+    workspace.classList.add("is-browser-open");
+    if (snapTrack.current) workspace.classList.add("is-browser-snap");
+    workspace.style.setProperty("--browser", `${liveWidth}px`);
+    workspace.style.setProperty("--browser-track", `${liveWidth}px`);
+    if (snapTrack.current) {
+      void workspace.offsetWidth;
+      workspace.classList.remove("is-browser-snap");
+      snapTrack.current = false;
+    }
+  }, [dragWidth, liveWidth]);
   useEffect(() => {
-    setBrowserHost(on.length > 0);
-    return () => setBrowserHost(false);
-  }, [on.length]);
+    if (!dragWidth) return;
+    const workspace = document.querySelector(".workspace");
+    const sidebar = workspace instanceof HTMLElement
+      ? Number.parseFloat(getComputedStyle(workspace).getPropertyValue("--sidebar")) || 0
+      : 0;
+    const room = workspace instanceof HTMLElement ? workspace.clientWidth - sidebar : 0;
+    const target = evenPaneWidth(room);
+    update({ browserWidth: target });
+    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || liveWidth >= target) {
+      setMotion({ phase: "open", width: target });
+      return;
+    }
+    const token = ++animToken.current;
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => {
+        if (animToken.current !== token) return;
+        setMotion({ phase: "open", width: target });
+      });
+    });
+    return () => {
+      cancelAnimationFrame(outer);
+      cancelAnimationFrame(inner);
+    };
+  }, [dragWidth, update]);
+  useEffect(() => subscribeBrowserWidth(resizeBrowser), [resizeBrowser]);
+  useEffect(() => () => {
+    const workspace = document.querySelector(".workspace");
+    if (!(workspace instanceof HTMLElement)) return;
+    workspace.classList.remove("is-browser-open", "is-browser-snap");
+    workspace.style.removeProperty("--browser");
+    workspace.style.removeProperty("--browser-track");
+  }, []);
+
+  useEffect(() => {
+    setBrowserHost(on.length > 0 || browser.pages.length > 0 || browser.workshop);
+  }, [on.length, browser.pages.length, browser.workshop]);
+  useEffect(() => () => setBrowserHost(false), []);
   useEffect(() => {
     if (browser.expandTick === 0) return;
     update({ expanded: true });
@@ -217,8 +320,59 @@ export function WorkshopRail() {
     <ManageSheet open={manageOpen} onClose={closeManage} availableFirst={availableFirst} openerRef={manageOpenerRef} />
   );
 
-  // Live watch only. A cold or all-Off desk hides the rail — no stub Turn on.
-  if (on.length === 0) return null;
+  // A cold desk hides Workshop. The Browser button still opens its pages with no pack On.
+  if (on.length === 0 && browser.pages.length === 0 && !browser.workshop) return null;
+  if (on.length === 0) {
+    const tabs = [
+      ...(browser.workshop ? [{ id: "workshop", title: "Workshop" }] : []),
+      ...browser.pages,
+    ];
+    const active = tabs.some((tab) => tab.id === browser.activeId) ? browser.activeId : tabs[0]?.id ?? "start";
+    return (
+      <>
+        <aside className="workshop-rail is-expanded is-browser" aria-label="Browser">
+          <SplitHandle
+            value={view.browserWidth}
+            onChange={resizeBrowser}
+            min={BROWSER_PANE.min}
+            max={BROWSER_PANE.max}
+            reset={BROWSER_PANE.fallback}
+            invert
+            label="Resize browser"
+          />
+          <div className="pane-tabbar">
+            <div className="pane-tabs" role="tablist" aria-label="Open panes">
+              {tabs.map((tab) => (
+                <div key={tab.id} className={`pane-tab${tab.id === active ? " is-active" : ""}`}>
+                  <button type="button" role="tab" aria-selected={tab.id === active} title={tab.title} onClick={() => selectBrowserPage(tab.id)}>
+                    {tab.title}
+                  </button>
+                  <button
+                    type="button"
+                    className="pane-tab-close"
+                    aria-label={`Close ${tab.title}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      closeBrowserPage(tab.id);
+                    }}
+                  >
+                    <PaneMark kind="close" />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <button className="pane-tab-add" type="button" aria-label="New tab" onClick={() => openNewBrowserTab()}>
+              <PaneMark kind="add" />
+            </button>
+          </div>
+          <div className="workshop-rail-body">
+            {active === "workshop" ? <WorkshopEmpty onManage={() => openManage()} /> : isBrowserStart(active) ? <BrowserStart /> : <BrowserSlot />}
+          </div>
+        </aside>
+        {sheet}
+      </>
+    );
+  }
   if (!browser.workshop && browser.pages.length === 0) return null;
 
   const now = Date.now();
@@ -278,14 +432,24 @@ export function WorkshopRail() {
     );
   }
 
-  const paneWidth = tabs.length <= 1 && active === "workshop" ? undefined : Math.min(960, Math.max(520, 120 + tabs.length * 150));
+  const browserSized = !(tabs.length <= 1 && active === "workshop");
   return (
     <>
       <aside
-        className={`workshop-rail is-expanded${paneWidth ? " is-browser" : ""}`}
-        style={paneWidth ? { width: paneWidth } : undefined}
+        className={`workshop-rail is-expanded${browserSized ? " is-browser" : ""}`}
         aria-label="Workshop rail"
       >
+        {browserSized ? (
+          <SplitHandle
+            value={view.browserWidth}
+            onChange={resizeBrowser}
+            min={BROWSER_PANE.min}
+            max={BROWSER_PANE.max}
+            reset={BROWSER_PANE.fallback}
+            invert
+            label="Resize browser"
+          />
+        ) : null}
         <div className="pane-tabbar">
           <div className="pane-tabs" role="tablist" aria-label="Open panes">
             {tabs.map((tab) => (
@@ -302,7 +466,7 @@ export function WorkshopRail() {
                     closeBrowserPage(tab.id);
                   }}
                 >
-                  ×
+                  <PaneMark kind="close" />
                 </button>
               </div>
             ))}
@@ -311,9 +475,9 @@ export function WorkshopRail() {
             className="pane-tab-add"
             type="button"
             aria-label="New tab"
-            onClick={() => openBrowserPage({ id: "start", title: "New tab" })}
+            onClick={() => openNewBrowserTab()}
           >
-            +
+            <PaneMark kind="add" />
           </button>
         </div>
         {active === "workshop" ? <div className="workshop-rail-head" {...windowDragProps()}>
@@ -347,7 +511,7 @@ export function WorkshopRail() {
                 {packOffersCreate(pack.documents) ? <MediaCreatePanel pack={pack} /> : null}
               </Module>
             ))
-          ) : active === "start" ? (
+          ) : isBrowserStart(active) ? (
             <BrowserStart />
           ) : (
             <BrowserSlot />

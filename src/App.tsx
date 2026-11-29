@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { setInspectOpen, useInspectOpen } from "./lib/inspect-mode";
-import { useStoreSelector, type Store } from "./lib/store";
+import { useStoreReader, useStoreSelector, type Store } from "./lib/store";
+import { requestBrowserWidth } from "./ui/pane-browser";
 import { resolvedTheme } from "./lib/theme";
 import { selectSurface, titlebarLabel } from "./lib/surface";
 import { EditContextMenu } from "./ui/EditContextMenu";
@@ -58,11 +59,22 @@ function sameAppView(left: AppView, right: AppView): boolean {
 
 export function App() {
   const view = useStoreSelector(selectAppView, sameAppView);
+  const readStore = useStoreReader();
   const inspect = useInspectOpen();
 
   useEffect(() => {
     if (window.location.hash === "#inspect") setInspectOpen(true);
   }, []);
+
+  useEffect(() => {
+    return window.workhorse?.onBrowserResize?.((width) => {
+      const store = readStore();
+      const open = store.sessions.some((item) => item.id === store.activeSessionId);
+      const id = open ? store.activeSessionId : store.sessions[0]?.id;
+      if (id && id !== store.activeSessionId) store.selectSession(id);
+      window.setTimeout(() => requestBrowserWidth(width), 0);
+    });
+  }, [readStore]);
 
   useEffect(() => {
     const apply = () => {

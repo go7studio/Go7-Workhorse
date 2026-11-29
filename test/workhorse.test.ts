@@ -186,7 +186,7 @@ import { findSourceFile, isAbsolutePath, readFileDiff } from "../electron/projec
 import { citedAbsolutePaths, editSearchRoots, fileFolderFromPath, formatEditWhen, harvestFilePath, holdEditStats, isDirectoryEditPath, isWriteToolTitle, looksLikeSourceFile, markStatsFetched, mergeEdits, pathFromNearbyWrite, pathFromWriteTool, pathsNeedingStats, planEditStatsHarvest, projectEdits, projectFileChanges, projectWritesKey, sameEditPath, startEditStatsHarvest, statForPath, stripPathSizeSuffix, takeEditStatsChunk, writeChangeKind } from "../src/lib/project-edits";
 import { autoTitleForSend, isWorkhorseInstructionTitle, looksLikeIntentTitle, looksLikePing, looksLikePromptSlice, suggestedTitleForSession, titleAcceptsVendor, titleFromIntent, titleFromPrompt, titleNeedsUpgrade } from "../src/lib/titles";
 import { isVendorRateLimitError, vendorFailedMessage } from "../src/lib/vendor-bridge";
-import { clampPaneWidth, FILE_PANE, SIDEBAR_PANE, THREAD_PANE, WORKSHOP_PANE } from "../src/lib/pane";
+import { BROWSER_PANE, clampPaneWidth, FILE_PANE, SIDEBAR_PANE, THREAD_PANE, WORKSHOP_PANE } from "../src/lib/pane";
 import { composerMaxHeightPx, fitComposerField, isComposerTypeToFocus, pinComposerInput } from "../src/ui/Composer";
 import { selectSurface, titlebarLabel } from "../src/lib/surface";
 import {
@@ -10884,6 +10884,20 @@ test("side panes clamp and persist so you can drag them to size", () => {
   assert.equal(clampPaneWidth(420, WORKSHOP_PANE), 420);
   assert.equal(clampPaneWidth(100, WORKSHOP_PANE), WORKSHOP_PANE.min);
   assert.equal(clampPaneWidth(900, WORKSHOP_PANE), WORKSHOP_PANE.max);
+  assert.equal(clampPaneWidth(560, BROWSER_PANE), 560);
+  assert.equal(clampPaneWidth(100, BROWSER_PANE), BROWSER_PANE.min);
+  assert.equal(clampPaneWidth(2000, BROWSER_PANE), BROWSER_PANE.max);
+
+  const browserRail = readFileSync(path.join(ROOT, "src", "ui", "WorkshopRail.tsx"), "utf8");
+  assert.match(browserRail, /Resize browser/);
+  assert.match(browserRail, /BROWSER_PANE/);
+  assert.match(browserRail, /invert/);
+  assert.match(browserRail, /subscribeBrowserWidth/);
+  assert.match(browserRail, /--browser/);
+  assert.match(readFileSync(path.join(ROOT, "src", "styles", "sidebar.css"), "utf8"), /var\(--browser, auto\)/);
+  assert.match(readFileSync(path.join(ROOT, "electron", "workhorse-bridge.ts"), "utf8"), /resize-browser/);
+  assert.match(readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8"), /browser:resize/);
+  assert.match(readFileSync(path.join(ROOT, "src", "App.tsx"), "utf8"), /onBrowserResize/);
 
   const store = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
   assert.match(store, /sidebarWidth: clampPaneWidth/);

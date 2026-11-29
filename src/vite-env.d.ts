@@ -154,6 +154,9 @@ type WorkhorseBridge = {
   onMicDictation?: (handler: (event: import("../electron/mic-host").DictationLine) => void) => () => void;
   pickLocalComputeTokenFile?: () => Promise<string | null>;
   mediaSrc: (href: string, cwd?: string, vendorSessionId?: string) => Promise<string | null>;
+  mediaTracks?: (filePath: string) => Promise<Array<{ index: number; codec: string; channels: number; label: string }>>;
+  mediaWave?: (filePath: string) => Promise<Array<{ label: string; peaks: number[] }>>;
+  onMediaOpen?: (handler: (filePath: string) => void) => () => void;
   pathForFile: (file: File) => string;
   listDropFiles: (paths: string[]) => Promise<
     {
@@ -502,6 +505,7 @@ type WorkhorseBridge = {
   viewerLoadAnnotations?: (sessionId: string) => Promise<unknown[]>;
   viewerSnapshot?: (sessionId: string) => Promise<{ ok: boolean; path?: string }>;
   onViewerRequest?: (handler: (request: import("../electron/viewer-host").ViewerRequest) => void) => () => void;
+  onBrowserResize?: (handler: (width: number) => void) => () => void;
   viewerReplyRequest?: (reply: import("../electron/viewer-host").ViewerReply) => Promise<boolean>;
   onViewerFileChanged?: (
     handler: (event: { sessionId: string; path: string; format: string; type: string; initial?: boolean; scopeRoot?: string }) => void,

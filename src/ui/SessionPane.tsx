@@ -40,6 +40,7 @@ import { EditedList } from "./EditedList";
 import { FileOpenProvider } from "./FileOpen";
 import { FileViewer } from "./FileViewer";
 import { MediaPaintProvider } from "./MediaPaint";
+import { PhotoEditProvider } from "./PhotoEdit";
 import { MessageBody } from "./MessageBody";
 import { PlaceInProject } from "./PlaceInProject";
 import { SessionSetup } from "./SessionSetup";
@@ -211,10 +212,13 @@ export function SessionPane() {
   const [open, setOpen] = useState<ProjectEdit | null>(null);
   const [openFiles, setOpenFiles] = useState<ProjectEdit[]>([]);
   const browserAddRef = useRef<(kind: BrowserAdd) => void>(() => {});
+  const previewSeen = useRef(false);
+  const terminalSeen = useRef(false);
   const [fileOut, setFileOut] = useState(false);
   const [fileWidth, setFileWidth] = useState(() => FILE_PANE.fallback);
   const [extraEdits, setExtraEdits] = useState<ProjectEdit[]>([]);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [paneNote, setPaneNote] = useState("");
   const [workshopOpen, setWorkshopOpen] = useState(false);
   const [workshopOut, setWorkshopOut] = useState(false);
   const workshopToggle = useRef<HTMLButtonElement>(null);
@@ -372,6 +376,8 @@ export function SessionPane() {
     closeBrowserPage("blender");
     closeBrowserPage("start");
     closeBrowserPage("workshop");
+    previewSeen.current = false;
+    terminalSeen.current = false;
     setFileOut(false);
     setExtraEdits([]);
     setTerminalOpen(false);
@@ -522,28 +528,18 @@ export function SessionPane() {
   }, [session?.id]);
 
   const browser = useBrowserSnap();
-  const previewSeen = useRef(false);
-  const terminalSeen = useRef(false);
   useEffect(() => {
     if (!browser.host) return;
     for (const file of openFiles) openBrowserPage({ id: filePageId(file.path), title: file.name }, false);
   }, [browser.host, openFiles]);
   useEffect(() => {
-    if (!viewerOpen) {
-      closeBrowserPage("preview");
-      previewSeen.current = false;
-      return;
-    }
+    if (!viewerOpen) return;
     const focus = !previewSeen.current;
     previewSeen.current = true;
     openBrowserPage({ id: "preview", title: viewer.asset ? previewFileName(viewer.asset.path) : "3D" }, focus);
   }, [viewerOpen, viewer.asset]);
   useEffect(() => {
-    if (!terminalOpen) {
-      closeBrowserPage("terminal");
-      terminalSeen.current = false;
-      return;
-    }
+    if (!terminalOpen) return;
     const focus = !terminalSeen.current;
     terminalSeen.current = true;
     openBrowserPage({ id: "terminal", title: "Terminal" }, focus);
@@ -591,7 +587,11 @@ export function SessionPane() {
     openBrowserPage({ id, title: file.name });
   };
   const reviewChanges = () => {
-    if (!cwd || !window.workhorse?.listGitChanges) return;
+    if (!cwd || !window.workhorse?.listGitChanges) {
+      setPaneNote("This chat isn't in a project. Link a folder, then Review lists the changed files.");
+      openBrowserPage({ id: "review", title: "Review" });
+      return;
+    }
     void window.workhorse.listGitChanges(cwd).then((changes) => {
       const found = changes.map<ProjectEdit>((change) => ({
         path: change.path,
@@ -603,10 +603,14 @@ export function SessionPane() {
         customBotId: session.customBotId,
       }));
       setExtraEdits((current) => mergeEdits(current, found));
-      if (found.length === 0) return;
+      if (found.length === 0) {
+        setPaneNote("No changed files in this folder.");
+        openBrowserPage({ id: "review", title: "Review" });
+        return;
+      }
+      closeBrowserPage("review");
       setFileOut(false);
       setOpen(found[0]);
-      if (!browser.host) return;
       setOpenFiles((current) => {
         const next = [...current];
         for (const file of found) {
@@ -620,16 +624,17 @@ export function SessionPane() {
     });
   };
   const openTerminalTab = () => {
-    if (!cwd) return;
-    if (browser.host) {
-      if (browser.activeId === "terminal") {
-        closeBrowserPage("terminal");
-        return;
-      }
-      if (terminalInBrowser) {
-        selectBrowserPage("terminal");
-        return;
-      }
+    if (browser.host && browser.activeId === "terminal") {
+      closeBrowserPage("terminal");
+      return;
+    }
+    if (browser.host && terminalInBrowser) {
+      selectBrowserPage("terminal");
+      return;
+    }
+    if (!cwd) {
+      openBrowserPage({ id: "terminal", title: "Terminal" });
+      return;
     }
     setTerminalOpen(true);
   };
@@ -638,8 +643,14 @@ export function SessionPane() {
       closeBrowserPage("preview");
       return;
     }
-    if (viewerOpen) selectBrowserPage("preview");
-    else { desk.retainChatPreview(sessionId); viewer.show(); }
+    if (viewerOpen) {
+      selectBrowserPage("preview");
+      openBrowserPage({ id: "preview", title: viewer.asset ? previewFileName(viewer.asset.path) : "3D" });
+      return;
+    }
+    desk.retainChatPreview(sessionId);
+    viewer.show();
+    openBrowserPage({ id: "preview", title: viewer.asset ? previewFileName(viewer.asset.path) : "3D" });
   };
   const openBlenderTab = () => {
     if (browser.host && browser.activeId === "blender") {
@@ -647,7 +658,7 @@ export function SessionPane() {
       return;
     }
     if (!blenderOn) desk.setChatPreset("blender", true);
-    if (browser.host) openBrowserPage({ id: "blender", title: "Blender" });
+    openBrowserPage({ id: "blender", title: "Blender" });
   };
   const closeFilePane = () => {
     if (browser.host && browser.activeId.startsWith("file:")) {
@@ -672,35 +683,13 @@ export function SessionPane() {
     }
     setWorkshopOut(true);
   };
-  const openWorkshopPane = () => {
-    if (open) {
-      setOpen(null);
-      setFileOut(false);
-    }
-    setWorkshopOut(false);
-    setWorkshopOpen(true);
-  };
-  const workshopTabOn = browser.host && browser.workshop && browser.activeId === "workshop";
   const openBrowser = () => {
-    if (!browser.host) return;
     if (!browser.workshop && browser.pages.length === 0) {
       openBrowserPage({ id: "start", title: "New tab" });
       return;
     }
     const showing = browser.activeId === "workshop" ? browser.workshop : browser.pages.some((page) => page.id === browser.activeId);
     selectBrowserPage(showing ? browser.activeId : "start");
-  };
-  const toggleWorkshopPane = () => {
-    if (browser.host) {
-      if (workshopTabOn) closeBrowserPage("workshop");
-      else selectBrowserPage("workshop");
-      return;
-    }
-    if (workshopOpen && !workshopOut) {
-      closeWorkshopPane();
-      return;
-    }
-    openWorkshopPane();
   };
   const dismissFile = (file: ProjectEdit) => {
     setHiddenByChat((current) => {
@@ -715,8 +704,7 @@ export function SessionPane() {
     else if (kind === "terminal") openTerminalTab();
     else if (kind === "preview") openPreviewTab();
     else if (kind === "blender") openBlenderTab();
-    else if (browser.host) selectBrowserPage("workshop");
-    else toggleWorkshopPane();
+    else selectBrowserPage("workshop");
   };
   const openFile = (file: ProjectEdit) => {
     if (!browser.host && open && sameEditPath(open.path, file.path)) {
@@ -749,6 +737,7 @@ export function SessionPane() {
       }}
     >
     <MediaPaintProvider resetKey={session.id}>
+    <PhotoEditProvider>
     <section
       className={`session${open && !browser.host ? " has-file" : ""}${workshopOpen ? " has-workshop" : ""}${viewerOpen && !previewInBrowser ? " has-viewer" : ""}`}
       ref={pane}
@@ -985,6 +974,24 @@ export function SessionPane() {
             browser.slot,
           )
         : null}
+      {browser.host && browser.activeId === "terminal" && browser.slot && !cwd
+        ? createPortal(
+            <section className="browser-notice" aria-label="Terminal">
+              <strong>Terminal</strong>
+              <p>This chat isn't in a project. Link a folder and the shell starts there.</p>
+            </section>,
+            browser.slot,
+          )
+        : null}
+      {browser.host && browser.activeId === "review" && browser.slot
+        ? createPortal(
+            <section className="browser-notice" aria-label="Review">
+              <strong>Review</strong>
+              <p>{paneNote || "No changed files."}</p>
+            </section>,
+            browser.slot,
+          )
+        : null}
       {liveActive && browser.slot
         ? createPortal(
             <FileViewer key={liveActive.path} file={liveActive} roots={fileRoots} onClose={closeFilePane} />,
@@ -1054,6 +1061,7 @@ export function SessionPane() {
         </aside>
       ) : null}
     </section>
+    </PhotoEditProvider>
     </MediaPaintProvider>
     </FileOpenProvider>
   );

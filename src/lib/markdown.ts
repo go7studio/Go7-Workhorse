@@ -266,10 +266,22 @@ export function parseFactLine(line: string): { label: string; value: string } | 
   return label ? { label, value } : null;
 }
 
+/**
+ * A stream cut inside a path is not two words. `App` + `Data\Local\clip.mp4`
+ * must stay `AppData`. A new sentence after a finished path still gets a space.
+ */
+function continuesPath(left: string, right: string): boolean {
+  if (/^\s/.test(right) || !/[\\/]/.test(left)) return false;
+  const head = right.split(/\s/, 1)[0] ?? "";
+  if (!head || /[\\/]/.test(head)) return true;
+  return /\.(?:mp4|m4v|mov|webm|avi|mkv|mp3|wav|m4a|aac|flac|ogg|opus|png|jpe?g|gif|webp|bmp)$/i.test(head);
+}
+
 export function joinChatText(left: string, right: string): string {
   if (!left) return right;
   if (!right) return left;
   if (/\s$/.test(left) || /^\s/.test(right)) return left + right;
+  if (continuesPath(left, right)) return left + right;
   if (/[.!?:]$/.test(left) && /^[A-Z([{]/.test(right)) return `${left} ${right}`;
   if (/[a-z0-9)]$/.test(left) && /^[A-Z]/.test(right)) return `${left} ${right}`;
   return left + right;

@@ -214,6 +214,17 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   - **Folders** dropped whole, with dotfiles and build output skipped
 - A chat reads media the agent wrote, so a generated image shows in the
   transcript, not a path.
+- **Multimodal video and audio harness bridge** Attached videos and unmarked
+  `MediaFocus` video/audio ranges automatically extract timestamped JPEG
+  frames and duration/track metadata via bundled `ffprobe`/`ffmpeg` before
+  model dispatch so vision APIs (including Anthropic/Claude, OpenAI-compatible,
+  and ACP agents) can inspect video footage directly. Non-native audio
+  attachments transcode to MP3 for audio-capable routes, and models can inspect
+  specific timestamps on demand through the `inspect_media` workspace tool.
+- **MediaFocus** In-window video and photo markup annotates frames beside exact
+  aspect-preserving canvas bounds, renders labeled multi-track waveform audio
+  without stalling the main process, and displays inline playable audio/video
+  previews and notes cleanly.
 - Local HTML page links open in their default app, including Windows drive
   paths and styled link labels. Picture links still show their images.
 - **Permission modes** ask, accept-edits, always-approve, plan.
@@ -223,7 +234,11 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   app asks on the permission card. A desk chat calls it with the computer
   tool, and Electron main runs the click. Finder, Explorer, and System
   Settings can be driven. The Workhorse window, browsers, and typing into
-  terminals or IDEs stay out.
+  terminals or IDEs stay out. Multi-session OS actions serialize safely across
+  concurrent chats and workers (`workhorse_computer`), enforce the first-use
+  per-app card across permission modes, inherit active app grants onto
+  Computer-enabled workers (never auditors or helpers), and honor the Computer
+  seat on Cursor ACP launches too.
 - **Sandbox profiles** off, workspace, read-only, strict. Read-only still reads:
   gh, git and the search tools. Anything that writes or sends stops, and so does
   every interpreter, because a script cannot be read for what it will do.
@@ -468,6 +483,14 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   stays that vendor's one-shot driver.
 - **Loops** an opt-in goal that reassesses unfinished work for bounded rounds.
 - **Fresh workers** a spawn carrying only a bounded handoff (`seed: fresh`).
+- **Worker verification & Custom HTTP parity** Spawns can carry `doneWhen` and
+  `verifyCommand` checks alongside `paths` ownership and conflict reporting on
+  wave joins. Auditors and helpers receive read and verification workspace
+  tools (`list_dir`, `read_file`, `search_files`, `inspect_media`, `run_command`)
+  without write access. Custom HTTP bots match desk tool parity (`edit_file`,
+  `search_files`, `read_file` line ranges, `workhorse_agent_status`,
+  `workhorse_cancel_agent`, `workhorse_query_capacity`,
+  `workhorse_mcp_inventory`, `workhorse_capabilities`).
 - **Turn log** a chat rebuilds model history from its own turn and step log, per
   chat, never shared across vendors.
 - A finished tool result that arrives with no open turn stays in that chat's
@@ -829,4 +852,7 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
 ## Platforms
 
 - Windows and macOS. Both installers are built and tested on their own machine
-  for every release.
+  for every release. Windows dictation re-checks live microphone privacy status,
+  reports muted/in-use/disconnected endpoints clearly, supports 24-bit and
+  extensible WASAPI audio formats cleanly, and switches microphones without
+  losing the live draft.

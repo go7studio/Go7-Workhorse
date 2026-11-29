@@ -102,7 +102,7 @@ test("no pack code runs: the renderer paints a closed vocabulary and computes no
   for (const [rel, text] of [["WorkshopRail.tsx", rail], ["workshop-paint.tsx", paint], ["WorkshopBreakout.tsx", breakout], ["workshop-live.ts", live]] as const) {
     assert.doesNotMatch(text, /dangerouslySetInnerHTML|<iframe|<webview|eval\(|new Function|import\(/, rel);
     assert.doesNotMatch(text, /resolveBinding\([^)]*\)\s*[-+*/]/, `${rel}: arithmetic on a document value`);
-    assert.doesNotMatch(text, /Turn off|updateWorkshop|job\.start|job\.stop|ssh|\blease\w*\(|\broute\w*\(|\bstart\w*\(|\bstop\w*\(/, rel);
+    assert.doesNotMatch(text, /Turn off|updateWorkshop|job\.start|job\.stop|ssh|\blease\w*\(|\broute\w*\(|\bstart\w*\(|\bstop(?!Propagation)\w*\(/, rel);
     assert.doesNotMatch(text, /sparkline|history|series/i, rel);
   }
   assert.match(rail, /PaintWidget/);

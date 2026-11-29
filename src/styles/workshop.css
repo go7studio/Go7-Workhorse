@@ -60,7 +60,7 @@ html.pane-dragging .workshop-rail {
   height: 30px;
   border: 1px solid transparent;
   border-bottom: 0;
-  border-radius: 8px 8px 0 0;
+  border-radius: 10px 10px 0 0;
   background: transparent;
   color: var(--text-secondary);
 }
@@ -169,7 +169,7 @@ html.pane-dragging .workshop-rail {
   color: var(--text);
   text-align: left;
 }
-.browser-start-option strong { font-size: var(--text-14); font-weight: 590; }
+.browser-start-option strong { font-size: var(--text-13); font-weight: 590; }
 .browser-start-option span { color: var(--text-secondary); font-size: var(--text-12); }
 .browser-start-option:hover { background: var(--bg-hover); }
 .workshop-rail.is-browser .workshop-rail-body {
@@ -223,7 +223,7 @@ html.pane-dragging .workshop-rail {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 30;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   min-width: 9rem;

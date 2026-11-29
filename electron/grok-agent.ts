@@ -1366,6 +1366,47 @@ export function pickPermissionOptionId(
   return options.find((option) => option.optionId)?.optionId ?? (answer === "deny" ? "reject-once" : "allow-once");
 }
 
+/**
+ * One prompt may be reopened this many times after a refusal ended it.
+ * A launch the seat will not run is one failed command. Grok treats the
+ * reject as the end of the turn; Cursor keeps the turn and moves on.
+ */
+export const TOOL_REFUSAL_CONTINUATIONS = 2;
+
+export function shouldContinueAfterToolRefusal(input: {
+  refusal: string | null;
+  spokeAfterRefusal: boolean;
+  operatorStopped: boolean;
+  continuations: number;
+}): boolean {
+  if (input.operatorStopped) return false;
+  if (input.spokeAfterRefusal) return false;
+  if (!input.refusal?.trim()) return false;
+  return input.continuations < TOOL_REFUSAL_CONTINUATIONS;
+}
+
+/** What the model reads when a refused command ended the turn before it could go on. */
+export function toolRefusalContinuation(reason: string): string {
+  const why = reason.trim();
+  return `That command did not run. ${why} The turn is still open. Do not retry a refused launch. Continue the task from the next step.`;
+}
+
+function mergeUsage(left?: GrokUsageDraft, right?: GrokUsageDraft): GrokUsageDraft | undefined {
+  if (!left) return right;
+  if (!right) return left;
+  const cost =
+    left.costUsd !== undefined || right.costUsd !== undefined ? (left.costUsd ?? 0) + (right.costUsd ?? 0) : undefined;
+  return {
+    inputTokens: left.inputTokens + right.inputTokens,
+    outputTokens: left.outputTokens + right.outputTokens,
+    cacheReadTokens: left.cacheReadTokens + right.cacheReadTokens,
+    cacheWriteTokens: left.cacheWriteTokens + right.cacheWriteTokens,
+    ...(cost !== undefined ? { costUsd: cost } : {}),
+    contextUsed: right.contextUsed ?? left.contextUsed,
+    source: right.source ?? left.source,
+  };
+}
+
 export class GrokAgent {
   readonly spec: GrokLaunchSpec;
   /** Vendor name for errors this agent raises. */
@@ -1391,6 +1432,12 @@ export class GrokAgent {
   private computer: ComputerSeat = "off";
   private seatMode: PermissionMode = "ask";
   private seatSandbox: SandboxProfile = "off";
+  /** Set when this prompt rejected a command. Cleared at the next request. */
+  private toolRefusal: string | null = null;
+  /** The model wrote something after that refusal, so the turn already moved on. */
+  private spokeAfterRefusal = false;
+  /** Stop was the person's, not a refused command. A continuation must not undo it. */
+  private operatorStopped = false;
   /** Options from the last session/new or session/load, so a warm slot can be told a new window. */
   private configOptions: unknown;
   /** Last size this process actually handed the session, so a repeat pick does not ask again. */
@@ -1626,13 +1673,20 @@ export class GrokAgent {
     handlers: GrokAgentHandlers,
     images: ChatImage[] = [],
   ): Promise<GrokPromptResult> {
+    this.operatorStopped = false;
+    let nextText = text;
+    let nextImages = images;
+    let continuations = 0;
     let collected = "";
     let thoughts = "";
+    let merged: GrokUsageDraft | undefined;
+    let result: Record<string, unknown> = {};
     const prevChunk = handlers.onChunk;
     const prevThought = handlers.onThought;
     this.handlers = {
       ...handlers,
       onChunk: (chunk) => {
+        if (this.toolRefusal) this.spokeAfterRefusal = true;
         collected += chunk;
         prevChunk?.(chunk);
       },
@@ -1641,56 +1695,87 @@ export class GrokAgent {
         prevThought?.(chunk);
       },
     };
-    const result = await this.request("session/prompt", {
-      sessionId: this.sessionId,
-      prompt: buildAcpPrompt(text, hydrateChatImages(images)),
-    });
-    // A cancelled response can arrive before the adapter submits the prompt
-    // to its model. Keep opening context for retry until a turn was accepted.
-    const stopReason = typeof result.stopReason === "string" ? result.stopReason.toLowerCase() : "";
-    if (!VENDOR_USER_INTERRUPTION_STOP_REASONS.has(stopReason)) this.promptAccepted = true;
-    // PromptResponse.usage is the adapter's own total for this turn — Claude's
-    // adapter sums every API call it made into it. It is the one number to
-    // keep. Mid-turn snapshots are the same tokens seen early; sending the
-    // total tagged `turn` lets the store replace them rather than add to them.
-    // The old code did the reverse and zeroed the total whenever a snapshot
-    // had arrived, leaving the ledger to guess from the snapshots.
-    const usage = parseGrokUsage(result) ?? parseGrokUsage(asRecord(result._meta));
-    if (usage && handlers.emitResultUsage !== false) {
-      handlers.onUsage?.({ ...usage, source: usageHasBilledTokens(usage) ? "turn" : "gauge" });
+    for (;;) {
+      this.toolRefusal = null;
+      this.spokeAfterRefusal = false;
+      result = await this.request("session/prompt", {
+        sessionId: this.sessionId,
+        prompt: buildAcpPrompt(nextText, hydrateChatImages(nextImages)),
+      });
+      // A cancelled response can arrive before the adapter submits the prompt
+      // to its model. Keep opening context for retry until a turn was accepted.
+      const stopReason = typeof result.stopReason === "string" ? result.stopReason.toLowerCase() : "";
+      if (!VENDOR_USER_INTERRUPTION_STOP_REASONS.has(stopReason)) this.promptAccepted = true;
+      // PromptResponse.usage is the adapter's own total for this turn — Claude's
+      // adapter sums every API call it made into it. It is the one number to
+      // keep. Mid-turn snapshots are the same tokens seen early; sending the
+      // total tagged `turn` lets the store replace them rather than add to them.
+      // The old code did the reverse and zeroed the total whenever a snapshot
+      // had arrived, leaving the ledger to guess from the snapshots.
+      // A refusal continuation is the same turn, so its tokens add to the first
+      // prompt instead of replacing it.
+      const usage = parseGrokUsage(result) ?? parseGrokUsage(asRecord(result._meta));
+      merged = mergeUsage(merged, usage);
+      const titled = titleFromRecord(result) ?? titleFromRecord(asRecord(result._meta));
+      if (titled) handlers.onTitle?.(titled);
+      const fromResult = extractUpdateText({
+        ...result,
+        ...asRecord(result._meta),
+        content: result.content ?? asRecord(result._meta).content,
+        text: result.text ?? asRecord(result._meta).text,
+        message: result.message ?? asRecord(result._meta).message,
+      });
+      const reply = collected || fromResult;
+      if (isVendorRefusalResult(result, reply)) {
+        // Throw before the chunk lands so the upstream error handler fills the
+        // bubble with a short, redacted, structured reason — not the raw reply,
+        // which the transcript already has because the stream handler emitted
+        // every chunk into the chat above. The full reply is preserved where it
+        // already lives (the chat transcript); only a bounded reason is carried
+        // into worker error metadata and into the assistant's error bubble.
+        throw new Error(redactVendorRefusal(reply, this.spec.model));
+      }
+      if (!collected && fromResult) {
+        if (this.toolRefusal) this.spokeAfterRefusal = true;
+        collected = fromResult;
+        prevChunk?.(fromResult);
+      } else if (fromResult && this.toolRefusal && !collected.endsWith(fromResult)) {
+        // A closing line that arrived only on the prompt result is the model
+        // finishing after the refusal. Do not open the turn again over it.
+        this.spokeAfterRefusal = true;
+      }
+      const refusal = this.toolRefusal;
+      if (
+        this.closed ||
+        !shouldContinueAfterToolRefusal({
+          refusal,
+          spokeAfterRefusal: this.spokeAfterRefusal,
+          operatorStopped: this.operatorStopped,
+          continuations,
+        })
+      ) {
+        debugAcp({
+          prompt: "done",
+          collected: collected.length,
+          thoughts: thoughts.length,
+          fromResult: fromResult.length,
+          resultKeys: Object.keys(result),
+          stopReason: result.stopReason ?? null,
+          continuations,
+        });
+        break;
+      }
+      continuations += 1;
+      nextText = toolRefusalContinuation(refusal ?? "");
+      nextImages = [];
     }
-    const titled = titleFromRecord(result) ?? titleFromRecord(asRecord(result._meta));
-    if (titled) handlers.onTitle?.(titled);
-    const fromResult = extractUpdateText({
-      ...result,
-      ...asRecord(result._meta),
-      content: result.content ?? asRecord(result._meta).content,
-      text: result.text ?? asRecord(result._meta).text,
-      message: result.message ?? asRecord(result._meta).message,
-    });
-    const reply = collected || fromResult;
-    if (isVendorRefusalResult(result, reply)) {
-      // Throw before the chunk lands so the upstream error handler fills the
-      // bubble with a short, redacted, structured reason — not the raw reply,
-      // which the transcript already has because the stream handler emitted
-      // every chunk into the chat above. The full reply is preserved where it
-      // already lives (the chat transcript); only a bounded reason is carried
-      // into worker error metadata and into the assistant's error bubble.
-      throw new Error(redactVendorRefusal(reply, this.spec.model));
+    if (merged && handlers.emitResultUsage !== false) {
+      handlers.onUsage?.({ ...merged, source: usageHasBilledTokens(merged) ? "turn" : "gauge" });
     }
-    if (!collected && fromResult) handlers.onChunk?.(fromResult);
-    debugAcp({
-      prompt: "done",
-      collected: collected.length,
-      thoughts: thoughts.length,
-      fromResult: fromResult.length,
-      resultKeys: Object.keys(result),
-      stopReason: result.stopReason ?? null,
-    });
     return {
-      text: reply,
+      text: collected,
       stopReason: typeof result.stopReason === "string" ? result.stopReason : undefined,
-      usage,
+      usage: merged,
       vendorSessionId: this.sessionId,
       opened: this.opened,
     };
@@ -1820,9 +1905,17 @@ export class GrokAgent {
   }
 
   cancel(): void {
+    this.operatorStopped = true;
     if (!this.sessionId) return;
     this.notify("session/cancel", { sessionId: this.sessionId });
     this.denyWaitingAsks();
+  }
+
+  private noteToolRefusal(reason: string): void {
+    const text = reason.trim();
+    if (!text) return;
+    this.toolRefusal = text;
+    this.spokeAfterRefusal = false;
   }
 
   dispose(): void {
@@ -1993,7 +2086,10 @@ export class GrokAgent {
     });
     // osascript, screencapture, Start-Process, and Explorer stay on this
     // permission request and are denied here. Other shells still ask.
+    // The reject fails that one command. If the vendor then ends the turn,
+    // promptUnlocked reopens it. A refused launch is not a stop.
     if (guiBlock) {
+      this.noteToolRefusal(guiBlock);
       this.handlers.onTool?.({
         toolCallId: requestId,
         title: ask.tool,
@@ -2013,6 +2109,7 @@ export class GrokAgent {
       this.permissionWaiters.set(requestId, resolve);
     });
     this.permissionWaiters.delete(requestId);
+    if (answer === "deny") this.noteToolRefusal(`Denied: ${ask.tool}${ask.detail ? `. ${ask.detail}` : ""}`);
     const optionId = pickPermissionOptionId(options, answer);
     this.write({
       jsonrpc: "2.0",

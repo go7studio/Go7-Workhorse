@@ -1065,7 +1065,7 @@ test("dropped images become ACP image blocks and stay on the user turn", () => {
   assert.match(turn, /useMediaPaintReady/);
   assert.match(turn, /say-image-pending/);
   const agent = readFileSync(path.join(ROOT, "electron", "grok-agent.ts"), "utf8");
-  assert.match(agent, /buildAcpPrompt\(text, hydrateChatImages\(images\)\)/);
+  assert.match(agent, /buildAcpPrompt\(nextText, hydrateChatImages\(nextImages\)\)/);
   const store = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
   assert.match(store, /images,/);
   assert.match(store, /from "\.\/store-context"/);
@@ -2484,8 +2484,8 @@ test("chat markdown turns status dumps into facts and renders inline marks", () 
   assert.deepEqual(seen, ["a", "b"]);
   resetMediaPaint(queue, () => {});
   assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /image-zoom/);
-  assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /originFromClick/);
-  assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /transformOrigin/);
+  assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /anchorFromClick/);
+  assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /zoomScrollDelta/);
   assert.match(deskCss(), /\.image-zoom/);
   assert.match(readFileSync(path.join(ROOT, "src", "ui", "SessionPane.tsx"), "utf8"), /vendorSessionId/);
   const mainSrc = readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8");
@@ -4833,7 +4833,7 @@ test("project home lists edited files from write tools, not Choose a brain", () 
   assert.match(pane, /projectEdits\(\[session\]/);
   assert.match(pane, /customBotId: session.customBotId/);
   assert.match(pane, /sameEditPath/);
-  assert.match(pane, /\{project \? \(/);
+  assert.match(pane, /displayEdits\.length > 0 \? \(/);
   assert.match(pane, /project && terminalOpen && cwd/);
   assert.doesNotMatch(pane, /FileReview/);
   assert.doesNotMatch(pane, /overlay/);

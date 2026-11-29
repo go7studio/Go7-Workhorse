@@ -3573,10 +3573,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           customBotId: decision.customBotId,
           effort: decision.effort ?? withEffort(decision.provider, decision.model, session.effort),
         });
-        session = withModelComputerAlways(
-          { ...routed, routingMode: "auto" as const, routingDecision: decision },
-          current.settings.computerAlways,
-        );
+        session = { ...routed, routingMode: "auto", routingDecision: decision };
+        session = withModelComputerAlways(session, current.settings.computerAlways);
         const routedSession = session;
         const evidence = routingDecisionEvidence({
           candidates: routeCandidates,

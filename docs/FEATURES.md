@@ -130,14 +130,16 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   journal updates and presence; a write already dispatched can finish.
 - Chats belong to a project. Rename, archive, delete, or drag one to another.
 - Vendor, model, thinking effort, and Fast (where the model offers it) are set
-  per chat, not per app. Fast is on Grok, Claude, and Cursor.
+  per chat, not per app. Fast is on Grok, Claude, and Cursor. Cursor Grok 4.7
+  also offers 256k and 500k context sizes in Chat settings.
 - Changing This chat's model, effort, or Fast drops the previous vendor session,
   so a resend to Grok 4.6 High actually goes there. The thinking timer starts over.
 - A vendor session opens with your own prompt, so the vendor titles the chat
   from the task. A vendor that echoes the private context is rejected.
 - Fork a chat to try another model on the same history, in a managed worktree
   when the project has a Git folder.
-- Rewind to an earlier turn.
+- Rewind to an earlier turn. Files created or edited in the rewound turns
+  restore from per-turn checkpoints.
 - While a turn runs, Enter queues the next prompt on Next. Edit puts it back in
   the composer. Steer interrupts and sends now. × drops it. The chat never says
   Stopped.
@@ -213,17 +215,22 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
     py, rs, go, java, rb, php, c, cpp, cs, sql, yml, toml, sh, and the rest
   - **Folders** dropped whole, with dotfiles and build output skipped
 - A chat reads media the agent wrote, so a generated image shows in the
-  transcript, not a path.
+  transcript, not a path, and local video clips play in the bubble. Click a
+  posted picture or video to open the in-chat media editor: draw box, circle,
+  arrow, freehand, and text annotations with saved tool prefixes, add timed
+  note spans across video clips, and inspect multi-track audio waveforms.
 - Local HTML page links open in their default app, including Windows drive
   paths and styled link labels. Picture links still show their images.
 - **Permission modes** ask, accept-edits, always-approve, plan.
-- **Computer** is a per-chat switch beside Permission and Sandbox. It ships off.
-  Spawn does not copy it onto a worker and cannot turn it on. It runs only
-  with Sandbox off. Plan, read-only, and strict refuse it. The first use of an
-  app asks on the permission card. A desk chat calls it with the computer
-  tool, and Electron main runs the click. Finder, Explorer, and System
-  Settings can be driven. The Workhorse window, browsers, and typing into
-  terminals or IDEs stay out.
+- **Computer** is a per-chat control (`Off`, `On`, or `Always` for that model
+  across chats and restarts) beside Permission and Sandbox, with an app default
+  under Settings → LLMs (`Off` by default). Spawns inherit the parent chat's
+  Computer seat unless `computer: false` is passed, and passing `computer: true`
+  cannot turn it on when the parent is off. It runs only with Sandbox off. Plan,
+  read-only, and strict refuse it. The first use of an app asks on the
+  permission card. A desk chat calls it with the computer tool, and Electron
+  main runs the click. Finder, Explorer, and System Settings can be driven. The
+  Workhorse window, browsers, and typing into terminals or IDEs stay out.
 - **Sandbox profiles** off, workspace, read-only, strict. Read-only still reads:
   gh, git and the search tools. Anything that writes or sends stops, and so does
   every interpreter, because a script cannot be read for what it will do.
@@ -245,10 +252,14 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   folder.
 - A project with several folders runs in the first one still on disk. When none
   is there, the chat names the missing folder.
-- **Terminal** a shell scoped to that chat, in the same directory.
+- **Browser** one button in the chat header opens a tabbed right-hand pane
+  hosting **Review**, **Terminal**, **3D**, **Blender**, **Workshop**, and open
+  files or scripts, with a `+` New tab launcher.
+- **Terminal** a shell scoped to that chat, in the same directory, opened as a
+  tab in the Browser pane.
 - **Review**, and the compact **Changes** control beside the composer, open the
-  changed files and diffs. Click a row to open the file beside the chat or as
-  the project-home pane.
+  changed files and diffs. Click a row to open the file in the Browser pane or
+  as the project-home pane.
 - On the project home that card is full width and the list folds. `+0/−0` stays
   hidden, and line stats load in the background.
 - **Change instances** a created file's lines stay green; a later prompt that
@@ -660,7 +671,7 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   in the auto-load catalog. Slash commands stay the exact route.
 - **MCP servers** Settings → Skills adds and tests local stdio servers, attaches
   each to selected runtimes, and picks the tools exposed to custom HTTP models.
-- **3D preview** 3D in the chat header opens a preview. Open any file, or
+- **3D preview** Browser → 3D (or a preview tab) opens a preview. Open any file, or
   leave a GLB, glTF, PNG, or JPG in the project `.workhorse/preview/` folder.
   Click the preview to drop numbered pins and a note. To chat puts the file
   path and the pins in the composer. The model picks the tool, which can be
@@ -670,8 +681,8 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   their numbering when a file reloads. glTF buffers and textures stay within
   the project. Preview tools wait for the visible file to load and capture
   an actual PNG of the preview.
-- **Blender** stays off until `/blender on`, or Blender in the chat header and
-  in This chat. The next turn of that chat then receives `blender-mcp`
+- **Blender** stays off until `/blender on`, or Browser → Blender and Chat
+  settings. The next turn of that chat then receives `blender-mcp`
   (`uvx blender-mcp`). Cursor and a custom bot such as Grok Bot both receive
   it. Workhorse does not launch Blender and does not keep it open. `uvx` and
   Blender have to be installed, and the add-on has to be listening, before
@@ -709,8 +720,10 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   is memory-only.
 - **Workshop** an optional, read-only rail on the right edge. Settings →
   Workshop is the install and grant home, and **Manage** on the rail opens the
-  same panel. **Workshop** in a chat header, beside Review and Terminal, opens
-  a window on the right — the same slot as Review.
+  same panel. **Workshop** opens as a tab in the right-hand Browser pane
+  alongside Review, Terminal, 3D, and open files. Catalog cards show pack
+  version, contract compatibility, author, Installed and Available sections,
+  and Uninstall.
 - Skills is not the Workshop home, and there is no dock row.
 - Add a pack from that sheet: catalog Install, a public GitHub repo URL (the
   highest tagged release downloads), or a folder.
@@ -819,7 +832,8 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   environment variables, URLs or credential values.
 - Settings → Profile checks GitHub for a newer desk. A Mac installer swaps the
   app from that release's disk image; a Windows installer runs the Setup exe
-  after Workhorse quits.
+  after Workhorse quits, showing the Windows approval prompt for per-machine
+  updates.
 - When one is ready, a blue control appears at the far right of Settings. Hover
   it for Update now and the version it will install.
 - A control gets one line of explanation, then a Learn more link to the docs.

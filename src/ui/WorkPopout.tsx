@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
 import { crewWorkerLive } from "../lib/crew-live";
+import { crewActivity } from "../lib/crew-tray";
 import { collapseToolText, splitToolLine, toolIsFinished } from "../lib/grok-events";
 import { unsquashSentences } from "../lib/markdown";
 import { deskInk } from "../lib/settings";
@@ -192,6 +193,13 @@ function SubagentRow({
     : undefined;
   const childMs = childLive ? now - marker.createdAt : undefined;
   const turns = subagentTurns(child, marker.createdAt);
+  const role = child?.agentRun?.role;
+  const roleBadge = role === "auditor" ? "Auditor" : role === "helper" ? "Helper" : "";
+  const paths = child?.agentRun?.paths;
+  const constraints = child?.agentRun?.constraints;
+  const hasMeta = Boolean(roleBadge || planStep || paths?.length || constraints?.length);
+  const liveLine = child && childLive ? crewActivity(child) : "";
+  const showLiveLine = Boolean(liveLine && liveLine !== "No activity yet");
   return (
     <div className={`subagent-preview work-step${failed ? " failed" : ""}${open ? " open" : ""}`} data-kind="subagent">
       <div className="tool-line subagent-head">
@@ -208,16 +216,11 @@ function SubagentRow({
           />
           <span className="tool-name">{title}</span>
           {brain ? <span className="subagent-model">{[brain.name, child?.effort].filter(Boolean).join(" · ")}</span> : null}
-          {child?.agentRun?.constraints?.length ? (
-            <span className="subagent-scope">{child.agentRun.constraints.join(" · ")}</span>
-          ) : null}
-          {child?.agentRun?.paths?.length ? (
-            <span className="subagent-scope">Paths: {child.agentRun.paths.join(" · ")}</span>
-          ) : null}
-          {planStep ? <span className="subagent-task">{planStep.title}</span> : null}
           <span className={`tool-status${failed ? " failed" : ""}`}>
             {childLive
-              ? `working · ${formatWorked(childMs ?? 0)}`
+              ? child?.status === "needs-input"
+                ? "needs you"
+                : `working · ${formatWorked(childMs ?? 0)}`
               : child?.agentRun?.executionOwner === "parent"
                 ? "parent took over"
                 : child?.agentRun?.status === "interrupted"
@@ -226,6 +229,14 @@ function SubagentRow({
                     ? "failed"
                     : "done"}
           </span>
+          {hasMeta ? (
+            <span className="subagent-meta">
+              {roleBadge ? <span className="subagent-role">{roleBadge}</span> : null}
+              {planStep ? <span className="subagent-task">{planStep.title}</span> : null}
+              {paths?.length ? <span className="subagent-scope">Paths: {paths.join(" · ")}</span> : null}
+              {constraints?.length ? <span className="subagent-scope">{constraints.join(" · ")}</span> : null}
+            </span>
+          ) : null}
         </button>
         {child?.agentRun?.status === "interrupted" ? (
           <button
@@ -240,31 +251,38 @@ function SubagentRow({
       </div>
       <div className="subagent-thread-slot" aria-hidden={!open}>
         <div className="subagent-thread">
-          {turns.length === 0 ? (
+          {turns.length === 0 && !showLiveLine ? (
             <p className="tool-line live">
               <span className="tool-name">Waiting for the other agent</span>
             </p>
           ) : (
-            turns.map((turn) =>
-              turn.role === "user" ? (
-                <article key={turn.id} className="turn user chat peer subagent-turn">
-                  <div className="say">
-                    <span className="peer-from">From {turn.fromTitle || "another agent"}</span>
-                    {turn.text.trim() ? <MessageBody text={turn.text} vendorSessionId={child?.vendorSessionId} /> : null}
-                  </div>
-                </article>
-              ) : (
-                <article key={turn.id} className="turn assistant reply subagent-turn">
-                  <div className="say final">
-                    {turn.text.trim() ? (
-                      <MessageBody text={unsquashSentences(turn.text)} vendorSessionId={child?.vendorSessionId} />
-                    ) : (
-                      <p className="work-draft-text">Still working</p>
-                    )}
-                  </div>
-                </article>
-              ),
-            )
+            <>
+              {turns.map((turn) =>
+                turn.role === "user" ? (
+                  <article key={turn.id} className="turn user chat peer subagent-turn">
+                    <div className="say">
+                      <span className="peer-from">From {turn.fromTitle || "another agent"}</span>
+                      {turn.text.trim() ? <MessageBody text={turn.text} vendorSessionId={child?.vendorSessionId} /> : null}
+                    </div>
+                  </article>
+                ) : (
+                  <article key={turn.id} className="turn assistant reply subagent-turn">
+                    <div className="say final">
+                      {turn.text.trim() ? (
+                        <MessageBody text={unsquashSentences(turn.text)} vendorSessionId={child?.vendorSessionId} />
+                      ) : (
+                        <p className="work-draft-text">Still working</p>
+                      )}
+                    </div>
+                  </article>
+                ),
+              )}
+              {showLiveLine ? (
+                <p className="tool-line live subagent-live-activity">
+                  <span className="tool-name">{liveLine}</span>
+                </p>
+              ) : null}
+            </>
           )}
           {onOpenThread && marker.subagentSessionId ? (
             <button type="button" className="peer-open" onClick={() => onOpenThread(marker.subagentSessionId!)}>

@@ -407,8 +407,11 @@ ff4088b37ee0  .project-head .row > span
 2e63aa84884e  .subagent-preview.open .subagent-thread-slot
 8ef365476ddb  .subagent-thread-slot > .subagent-thread
 426c09a8d022  @media (prefers-reduced-motion: reduce) { .subagent-thread-slot
-7a5b0142ca3d  .subagent-open
+528b1e08189c  .subagent-open
 73b77554b7fa  .subagent-open .tool-name
+e7dc33f84035  .subagent-meta
+c3ae2d992787  .subagent-role
+0ed9f9031d54  .subagent-live-activity
 275b3a23835a  .subagent-model
 905e33a9123e  .subagent-scope
 1f094129eaab  .subagent-task
@@ -1451,7 +1454,12 @@ f1bc0c968db0  .setup-heading > div > strong, .setup-choice-title > strong
 965e8fbf19bc  .setup-current
 5313025c2edb  .setup-subgroup + .setup-subgroup
 507a7964b740  .setup-subgroup .section-label
-9f3fc412521a  .session-setup .setup-note
+1236811eaabe  .session-setup .setup-note
+a2296702220e  .setup-vendor-leftover
+bd8d09caa00a  .setup-auto-card
+99185539f2b7  .setup-auto-card strong
+6ce3545c5ea8  .setup-auto-card span
+2ae1a128902a  .setup-auto-card em
 0d1381dfdb69  .session-setup .setup-effort
 6c06aa2d122d  .session-setup .setup-effort button
 9bb664fec1fd  .setup-vendors button
@@ -1564,6 +1572,18 @@ fa1944e22b15  .goal-bar-copy strong
 9abd39d67819  .goal-action:hover
 089d5b23606b  .goal-action.primary-action
 2564c4b8b13c  .goal-action.quiet
+958f949cc357  .goal-bar-toggle
+2564c4b8b13c  .goal-bar-caret
+c53123ce3dca  .goal-plan-steps
+f6d3299cc256  .goal-plan-step
+4670df6fb3e8  .goal-step-mark
+97a5962035e6  .goal-plan-step.completed .goal-step-mark
+bfb85862280e  .goal-plan-step.running .goal-step-mark
+73750255c6d0  .goal-plan-step.failed .goal-step-mark, .goal-plan-step.blocked .goal-step-mark
+96e25a8add30  .goal-step-title
+2564c4b8b13c  .goal-plan-step.completed .goal-step-title
+112a8f86c271  .goal-step-worker
+a9fd68747ac5  .goal-step-worker:hover
 fffee46d446d  @media (max-width: 760px) { .goal-bar
 fffee46d446d  @media (max-width: 760px) { .vendor-tasks
 3319c3110775  @media (max-width: 760px) { .goal-bar-copy
@@ -1631,6 +1651,8 @@ a9fd68747ac5  .composer-crew-gear:hover, .composer-crew-gear[aria-expanded="true
 f3c409ccd7a2  .composer-spawn-menu
 7822ede8434c  .composer-spawn-menu .plus-row[aria-checked="true"]
 2edc1fc1361c  .composer-spawn-menu .plus-row[aria-checked="true"]:hover
+2a1202b8b501  .spawn-check
+9fb97fe0c1e9  .spawn-leftover
 537a54be65a2  .composer-crew
 6d8337aab3cc  .composer-crew-inner
 08eef220b09f  .composer-crew-chip

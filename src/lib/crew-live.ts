@@ -1,4 +1,5 @@
 import { toolIsFinished } from "./grok-events";
+import { formatWorkerSummary, workerFailureReason } from "./orchestration-ui";
 import type { ChatMessage, Session } from "./types";
 
 const TERMINAL_RUN = new Set([
@@ -60,7 +61,7 @@ export function crewWorkerLive(
 
 export function crewActivityLine(session: Session, live = crewTurnInFlight(session)): string {
   if (session.status === "needs-input") return "Needs you";
-  if (session.agentRun?.status === "failed") return session.agentRun.error?.trim() || "Failed";
+  if (session.agentRun?.status === "failed") return workerFailureReason(session);
   if (live) {
     const last = lastCrewActivity(session);
     if (last?.kind === "tool" && !toolIsFinished(last.toolStatus)) {
@@ -69,5 +70,5 @@ export function crewActivityLine(session: Session, live = crewTurnInFlight(sessi
     return "Thinking";
   }
   const latest = lastCrewActivity(session);
-  return latest?.text.replace(/\s+/g, " ").slice(0, 180) || "No activity yet";
+  return latest?.text ? formatWorkerSummary(latest.text) : "No activity yet";
 }

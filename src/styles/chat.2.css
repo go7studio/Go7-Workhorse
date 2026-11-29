@@ -1036,7 +1036,7 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   width: 100%;
   min-width: 0;
   padding: 0;
@@ -1044,6 +1044,7 @@
   background: none;
   color: inherit;
   font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
@@ -1054,6 +1055,32 @@
   overflow: visible;
   text-overflow: unset;
   white-space: normal;
+}
+
+.subagent-meta {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding-left: 16px;
+  font-size: var(--text-11);
+  line-height: 1.35;
+}
+
+.subagent-role {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--peer) 34%, transparent);
+  background: color-mix(in srgb, var(--peer) 10%, transparent);
+  color: var(--peer);
+  font-weight: 580;
+}
+
+.subagent-live-activity {
+  padding-left: 16px;
 }
 
 .subagent-model {

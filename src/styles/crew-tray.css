@@ -1,7 +1,7 @@
 .crew-tray {
   position: relative;
   width: max-content;
-  max-width: min(300px, calc(100% - 44px));
+  max-width: min(460px, calc(100% - 44px));
   margin: 0 22px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
@@ -72,6 +72,59 @@
 .crew-tray-copy strong { font-size: var(--text-12); font-weight: 600; }
 .crew-tray-copy > span { color: var(--text-secondary); font-size: var(--text-11); }
 .crew-tray-copy > .crew-tray-activity { color: var(--text-tertiary); }
+.crew-tray-copy > .crew-tray-activity.failed { color: var(--danger); }
+.crew-tray-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-11);
+  font-weight: 590;
+  white-space: nowrap;
+}
+.crew-tray-badge.needs-you {
+  color: var(--accent-ink, var(--accent));
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.crew-tray-badge.failed {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.crew-tray-answer {
+  color: var(--accent-ink, var(--accent));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.crew-modal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--bg-hover);
+  font-size: var(--text-11);
+}
+.crew-modal-pill {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--peer) 34%, transparent);
+  color: var(--peer);
+  font-weight: 580;
+}
+.crew-modal-field { color: var(--text-secondary); }
+.crew-modal-error { color: var(--danger); font-weight: 560; }
+.crew-tool-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-10);
+  background: var(--bg-hover);
+}
+.crew-tool-card.failed { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
+.crew-tool-card.failed .crew-message-label { color: var(--danger); }
+.crew-tool-text { font-family: var(--mono); font-size: var(--text-11); color: var(--text); }
 .crew-conversation { padding: 0; width: min(780px, calc(100vw - 40px)); height: min(740px, calc(100vh - 100px)); max-height: calc(100vh - 40px); border: 1px solid var(--line); border-radius: var(--radius-14); color: var(--text); background: var(--bg-solid); box-shadow: var(--shadow); }
 .crew-conversation::backdrop { background: rgb(0 0 0 / .38); backdrop-filter: blur(3px); }
 .crew-conversation-inner { display: flex; flex-direction: column; height: 100%; }

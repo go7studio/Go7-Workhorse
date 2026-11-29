@@ -60,7 +60,7 @@ import { listWindowsMics, pauseMacDictation, startMacDictation, stopMacDictation
 import { LocalCapabilityHostClient } from "./local-capability-host";
 
 import { displaySrcForHref, mediaByteRange, mediaContentType, openableHtmlPath, openableMediaPath, resolveMediaProtocolFile, safeLocalPath } from "./media-src";
-import { parseAudioTracks, peaksFromPcm, trackLabel } from "./media-probe";
+import { extractAudioWaveforms, probeMediaFile } from "./media-bridge";
 import { watchViewerFolder } from "./viewer-watch";
 import { createViewerHost, viewerSession, resolveViewerWatchFolder } from "./viewer-host";
 import { pathToMediaUrl } from "../src/lib/media-display";
@@ -692,6 +692,15 @@ function handleMediaProtocol(request: Request): Promise<Response> | Response {
     "Accept-Ranges": "bytes",
     "Content-Type": mediaContentType(file),
   };
+  if (request.method === "HEAD") {
+    return new Response(null, {
+      status: 200,
+      headers: {
+        ...headers,
+        "Content-Length": String(size),
+      },
+    });
+  }
   const range = request.headers.get("range");
   if (range) {
     const parsed = mediaByteRange(range, size);
@@ -1928,47 +1937,15 @@ app.whenReady().then(async () => {
     return result.filePaths[0];
   });
 
-  ipcMain.handle("media:tracks", (_event, filePath: unknown) => {
-    if (typeof filePath !== "string" || !filePath.trim() || !fs.existsSync(filePath)) return [];
-    const probe = spawnSync(
-      "ffprobe",
-      ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name,channels:stream_tags=title", "-of", "json", filePath],
-      { encoding: "utf8", windowsHide: true },
-    );
-    if (probe.status !== 0 || !probe.stdout) return [];
-    return parseAudioTracks(probe.stdout);
+  ipcMain.handle("media:tracks", async (_event, filePath: unknown) => {
+    if (typeof filePath !== "string" || !filePath.trim()) return [];
+    const probe = await probeMediaFile(filePath);
+    return probe.ok ? probe.audioTracks : [];
   });
 
-  ipcMain.handle("media:wave", (_event, filePath: unknown) => {
-    if (typeof filePath !== "string" || !filePath.trim() || !fs.existsSync(filePath)) return [];
-    const probe = spawnSync(
-      "ffprobe",
-      ["-v", "error", "-select_streams", "a", "-show_entries", "stream=index:stream_tags=title", "-of", "json", filePath],
-      { encoding: "utf8", windowsHide: true },
-    );
-    let streams: Array<{ tags?: { title?: string } }> = [];
-    try {
-      streams = (JSON.parse(probe.stdout || "{}") as { streams?: Array<{ tags?: { title?: string } }> }).streams ?? [];
-    } catch {
-      streams = [];
-    }
-    if (!streams.length) return [];
-    const peaksFor = (map: string) => {
-      const decoded = spawnSync(
-        "ffmpeg",
-        ["-v", "error", "-i", filePath, "-map", map, "-ac", "1", "-ar", "4000", "-f", "s16le", "pipe:1"],
-        { windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
-      );
-      const raw = decoded.stdout;
-      if (decoded.status !== 0 || !Buffer.isBuffer(raw)) return [];
-      return peaksFromPcm(raw);
-    };
-    return streams
-      .map((stream, index) => ({
-        label: trackLabel(stream.tags?.title, index, streams.length),
-        peaks: peaksFor(`0:a:${index}`),
-      }))
-      .filter((row) => row.peaks.length > 0);
+  ipcMain.handle("media:wave", async (_event, filePath: unknown) => {
+    if (typeof filePath !== "string" || !filePath.trim()) return [];
+    return extractAudioWaveforms(filePath);
   });
 
   ipcMain.handle("media:src", async (_event, href: string, cwd?: string, vendorSessionId?: string) =>

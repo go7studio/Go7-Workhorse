@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { imageSrc } from "../lib/images";
 import { pathToMediaUrl } from "../lib/media-display";
 import { useStoreSelector } from "../lib/store";
 import type { ChatImage } from "../lib/types";
@@ -82,16 +83,39 @@ export function isMediaNote(image: ChatImage): boolean {
   return Boolean(image.text?.startsWith("Direct attention:"));
 }
 
+/** Exact rendered box of an `object-fit: contain` media element inside its layout box. */
+export function containedMediaRect(
+  boxWidth: number,
+  boxHeight: number,
+  mediaWidth: number,
+  mediaHeight: number,
+): { left: number; top: number; width: number; height: number } {
+  const bw = Math.max(1, boxWidth);
+  const bh = Math.max(1, boxHeight);
+  if (!(mediaWidth > 0 && mediaHeight > 0)) {
+    return { left: 0, top: 0, width: bw, height: bh };
+  }
+  const scale = Math.min(bw / mediaWidth, bh / mediaHeight);
+  const width = Math.max(1, mediaWidth * scale);
+  const height = Math.max(1, mediaHeight * scale);
+  return {
+    left: (bw - width) / 2,
+    top: (bh - height) / 2,
+    width,
+    height,
+  };
+}
+
 /** The newest note written on this video, matched by its file on disk. */
 export function videoNoteFor(file: ChatImage, images: ChatImage[] | undefined): ChatImage | undefined {
   const path = file.sourcePath?.trim();
   if (file.kind !== "video" || !path) return undefined;
-  return [...(images ?? [])].reverse().find((item) => isMediaNote(item) && item.sourcePath?.trim() === path);
+  return [...(images ?? [])].reverse().find((item) => isMediaNote(item) && (item.mediaPath ?? item.sourcePath)?.trim() === path);
 }
 
 /** A note whose video sits beside it is drawn with that video, not on its own. */
 export function noteIsParked(note: ChatImage, images: ChatImage[]): boolean {
-  const path = note.sourcePath?.trim();
+  const path = (note.mediaPath ?? note.sourcePath)?.trim();
   if (!path || !isMediaNote(note)) return false;
   return images.some((item) => item.kind === "video" && item.sourcePath?.trim() === path);
 }
@@ -218,7 +242,7 @@ function preciseClock(seconds: number): string {
   return `${minutes}:${String(sec).padStart(2, "0")}.${frac}`;
 }
 
-const FILM_FRAMES = 48;
+const FILM_FRAMES = 24;
 
 function paintMarks(ctx: CanvasRenderingContext2D, marks: Mark[], width: number, height: number, hover: number | null = null) {
   ctx.clearRect(0, 0, width, height);
@@ -316,11 +340,12 @@ function paintMarks(ctx: CanvasRenderingContext2D, marks: Mark[], width: number,
 
 export function MediaNoteCard({ image }: { image: ChatImage }) {
   const [open, setOpen] = useState(false);
-  const videoFile = /\.(mp4|webm|mov|m4v|mkv)$/i.test(image.sourcePath || image.name);
-  const src = image.sourcePath && videoFile
-    ? pathToMediaUrl(image.sourcePath)
-    : `data:${image.mimeType};base64,${image.data}`;
-  const still = image.kind === "image" && image.data ? `data:${image.mimeType};base64,${image.data}` : "";
+  const mediaSource = (image.mediaPath ?? image.sourcePath ?? "").trim();
+  const videoFile = /\.(mp4|webm|mov|m4v|mkv)$/i.test(mediaSource || image.name);
+  const src = mediaSource && videoFile
+    ? pathToMediaUrl(mediaSource)
+    : imageSrc(image);
+  const still = image.kind === "image" ? imageSrc(image) : "";
   return (
     <>
       <button type="button" className="media-note-card" aria-label={`Open notes on ${image.name}`} onClick={() => setOpen(true)}>
@@ -329,11 +354,18 @@ export function MediaNoteCard({ image }: { image: ChatImage }) {
       </button>
       {open ? (
         <MediaFocus
-          image={{ ...image, kind: videoFile ? "video" : image.kind }}
+          image={{
+            ...image,
+            kind: videoFile ? "video" : image.kind,
+            ...(mediaSource ? { sourcePath: mediaSource } : {}),
+          }}
           src={src}
           saved={image}
           hideTile
           initialOpen
+          onDrop={(_text, frame) => {
+            if (frame) window.dispatchEvent(new CustomEvent("workhorse-media-note", { detail: frame }));
+          }}
           onClose={() => setOpen(false)}
         />
       ) : null}
@@ -354,6 +386,7 @@ export function MediaFocus({
   image,
   src,
   onDrop,
+  onError,
   saved,
   hideTile = false,
   initialOpen = false,
@@ -362,6 +395,7 @@ export function MediaFocus({
   image: ChatImage;
   src: string;
   onDrop?: (text: string, frame?: ChatImage) => void;
+  onError?: () => void;
   saved?: ChatImage;
   hideTile?: boolean;
   initialOpen?: boolean;
@@ -376,7 +410,10 @@ export function MediaFocus({
       ...(session.composerImages ?? []),
       ...session.messages.flatMap((message) => message.images ?? []),
     ];
-    return [...pool].reverse().find((item) => isMediaNote(item) && item.name === image.name);
+    const targetPath = (image.mediaPath ?? image.sourcePath)?.trim();
+    return [...pool].reverse().find((item) =>
+      isMediaNote(item) && (targetPath ? (item.mediaPath ?? item.sourcePath)?.trim() === targetPath : item.name === image.name),
+    );
   });
   const [open, setOpen] = useState(initialOpen);
   const [annotateOn, setAnnotateOn] = useState(false);
@@ -487,6 +524,10 @@ export function MediaFocus({
     const sample = async () => {
       const length = node.duration;
       if (!Number.isFinite(length) || length <= 0) return;
+      const shot = document.createElement("canvas");
+      shot.width = 96;
+      shot.height = 54;
+      const shotCtx = shot.getContext("2d");
       const urls: string[] = [];
       for (let index = 0; index < FILM_FRAMES; index += 1) {
         if (cancel) return;
@@ -496,11 +537,8 @@ export function MediaFocus({
           node.addEventListener("seeked", done, { once: true });
           window.setTimeout(done, 250);
         });
-        if (!node.videoWidth) continue;
-        const shot = document.createElement("canvas");
-        shot.width = 96;
-        shot.height = 54;
-        shot.getContext("2d")?.drawImage(node, 0, 0, 96, 54);
+        if (!node.videoWidth || !shotCtx) continue;
+        shotCtx.drawImage(node, 0, 0, 96, 54);
         try {
           urls.push(shot.toDataURL("image/jpeg", 0.7));
         } catch {
@@ -576,22 +614,34 @@ export function MediaFocus({
     const fit = () => {
       const box = media.getBoundingClientRect();
       const host = stage.getBoundingClientRect();
-      canvas.style.left = `${box.left - host.left}px`;
-      canvas.style.top = `${box.top - host.top}px`;
-      canvas.style.width = `${box.width}px`;
-      canvas.style.height = `${Math.max(1, box.height - (videoRef.current ? 42 : 0))}px`;
-      canvas.width = Math.max(1, Math.round(box.width));
-      canvas.height = Math.max(1, Math.round(box.height - (videoRef.current ? 42 : 0)));
+      const naturalW = media instanceof HTMLVideoElement ? media.videoWidth : media.naturalWidth;
+      const naturalH = media instanceof HTMLVideoElement ? media.videoHeight : media.naturalHeight;
+      const inner = containedMediaRect(box.width, box.height, naturalW, naturalH);
+      const dpr = Math.max(1, window.devicePixelRatio || 1);
+      canvas.style.left = `${box.left - host.left + inner.left}px`;
+      canvas.style.top = `${box.top - host.top + inner.top}px`;
+      canvas.style.width = `${inner.width}px`;
+      canvas.style.height = `${inner.height}px`;
+      canvas.width = Math.max(1, Math.round(inner.width * dpr));
+      canvas.height = Math.max(1, Math.round(inner.height * dpr));
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const shown = draft ? [...marks, draft] : marks;
-      paintMarks(ctx, shown, canvas.width, canvas.height, hover);
+      paintMarks(ctx, shown, inner.width, inner.height, hover);
     };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(media);
-    return () => observer.disconnect();
-  }, [marks, draft, hover, open, prefixOn]);
+    observer.observe(stage);
+    media.addEventListener("loadedmetadata", fit);
+    media.addEventListener("load", fit);
+    return () => {
+      observer.disconnect();
+      media.removeEventListener("loadedmetadata", fit);
+      media.removeEventListener("load", fit);
+    };
+  }, [marks, draft, hover, open, prefixOn, annotateOn, audioOn]);
 
   const point = (event: { clientX: number; clientY: number; currentTarget: HTMLCanvasElement }): Point => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -753,9 +803,12 @@ export function MediaFocus({
     let frame: ChatImage | undefined;
     try {
       const media = videoRef.current ?? stillRef.current;
-      const width = media instanceof HTMLVideoElement ? media.videoWidth : media?.naturalWidth ?? 0;
-      const height = media instanceof HTMLVideoElement ? media.videoHeight : media?.naturalHeight ?? 0;
-      if (media && width > 0 && height > 0) {
+      const rawWidth = media instanceof HTMLVideoElement ? media.videoWidth : media?.naturalWidth ?? 0;
+      const rawHeight = media instanceof HTMLVideoElement ? media.videoHeight : media?.naturalHeight ?? 0;
+      if (media && rawWidth > 0 && rawHeight > 0) {
+        const scale = Math.min(1, 1600 / Math.max(rawWidth, rawHeight));
+        const width = Math.max(1, Math.round(rawWidth * scale));
+        const height = Math.max(1, Math.round(rawHeight * scale));
         const shot = document.createElement("canvas");
         shot.width = width;
         shot.height = height;
@@ -781,6 +834,7 @@ export function MediaFocus({
           }
         }
         if (samples[0]) {
+          const mediaSource = (image.mediaPath ?? image.sourcePath)?.trim();
           frame = {
             id: `mark_${Date.now().toString(36)}`,
             name: image.name,
@@ -795,7 +849,7 @@ export function MediaFocus({
               data,
               kind: "image" as const,
             })) } : {}),
-            ...(image.sourcePath ? { sourcePath: image.sourcePath } : {}),
+            ...(mediaSource ? { sourcePath: mediaSource } : {}),
           };
         }
       }
@@ -843,7 +897,8 @@ export function MediaFocus({
               src={src}
               muted
               playsInline
-              preload="auto"
+              preload="metadata"
+              onError={onError}
               onLoadedData={(event) => {
                 const node = event.currentTarget;
                 if (node.dataset.held === "1") return;
@@ -852,7 +907,7 @@ export function MediaFocus({
               }}
             />
           ) : (
-            <img className="tool-player" src={src} alt="" />
+            <img className="tool-player" src={src} alt="" onError={onError} />
           )}
         </button>
         <button type="button" className="tool-player-name" onClick={reveal}>
@@ -961,9 +1016,10 @@ export function MediaFocus({
                     src={src}
                     crossOrigin="anonymous"
                     controls
-                    muted={!probed || heard.length === 0}
+                    muted={probed && tracks.length > 0 && heard.length === 0}
                     playsInline
                     preload="auto"
+                    onError={onError}
                     onPlay={(event) => {
                       const node = event.currentTarget;
                       if (end > start && (node.currentTime < start || node.currentTime >= end)) node.currentTime = start;
@@ -1098,7 +1154,7 @@ export function MediaFocus({
               <div className="media-timeline">
               <div className="media-row">
               <span className="media-axis">Frames</span>
-              <div className="media-lane" ref={laneRef} onPointerDown={onLaneScrub} onPointerMove={onLaneMove} onPointerUp={() => { drag.current = null; }}>
+              <div className="media-lane" ref={laneRef} onPointerDown={onLaneScrub} onPointerMove={onLaneMove} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
                 <div className="media-lane-film" aria-hidden="true">
                   {film.map((url, index) => <img key={index} src={url} alt="" />)}
                 </div>
@@ -1107,27 +1163,27 @@ export function MediaFocus({
                     key={span.id}
                     type="button"
                     className="media-lane-region is-saved"
-                    style={{ left: `${(span.start / duration) * 100}%`, width: `${((span.end - span.start) / duration) * 100}%`, ["--span" as string]: span.color }}
+                    style={duration > 0 ? { left: `${(span.start / duration) * 100}%`, width: `${((span.end - span.start) / duration) * 100}%`, ["--span" as string]: span.color } : { left: "0%", width: "0%", ["--span" as string]: span.color }}
                     aria-label={span.text}
                     onClick={() => loadSpan(span)}
                   />
                 ))}
-                <div className="media-lane-region" style={region} aria-label="Selected stretch" onPointerDown={onLaneDown("move")} onPointerMove={onLaneMove} onPointerUp={() => { drag.current = null; }} />
+                <div className="media-lane-region" style={region} aria-label="Selected stretch" onPointerDown={onLaneDown("move")} onPointerMove={onLaneMove} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} />
                 <span className="media-lane-readout" style={{ left: region.left }}>{preciseClock(start)}</span>
                 <span className="media-lane-readout" style={{ left: `calc(${region.left} + ${region.width})` }}>{preciseClock(end)}</span>
-                <button type="button" className="media-lane-handle" style={{ left: region.left }} aria-label="In point" onPointerDown={onLaneDown("start")} onPointerMove={onLaneMove} onPointerUp={() => { drag.current = null; }} />
-                <button type="button" className="media-lane-handle" style={{ left: `calc(${region.left} + ${region.width})` }} aria-label="Out point" onPointerDown={onLaneDown("end")} onPointerMove={onLaneMove} onPointerUp={() => { drag.current = null; }} />
+                <button type="button" className="media-lane-handle" style={{ left: region.left }} aria-label="In point" onPointerDown={onLaneDown("start")} onPointerMove={onLaneMove} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} />
+                <button type="button" className="media-lane-handle" style={{ left: `calc(${region.left} + ${region.width})` }} aria-label="Out point" onPointerDown={onLaneDown("end")} onPointerMove={onLaneMove} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} />
               </div>
               </div>
               {video && wave.length ? (
                 <div className={`media-wave-slot${audioOn ? " is-open" : ""}`}>
                 <div className="media-wave" aria-label="Audio">
                   <div className="media-wave-axes">
-                    {wave.map((row, rowIndex) => (
-                      <span key={row.label}>Track {rowIndex + 1}</span>
+                    {wave.map((row) => (
+                      <span key={row.label}>{row.label}</span>
                     ))}
                   </div>
-                  <div className="media-wave-field" onPointerDown={onLaneScrub} onPointerMove={onLaneMove} onPointerUp={() => { drag.current = null; }}>
+                  <div className="media-wave-field" onPointerDown={onLaneScrub} onPointerMove={onLaneMove} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
                     {wave.map((row, rowIndex) => (
                       <div key={row.label} className={`media-wave-line${rowIndex === 0 ? " is-first" : ""}`}>
                         <svg className="media-wave-shape" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
@@ -1139,7 +1195,7 @@ export function MediaFocus({
                       <b
                         key={span.id}
                         className="media-wave-span"
-                        style={{ left: `${(span.start / duration) * 100}%`, width: `${((span.end - span.start) / duration) * 100}%`, ["--span" as string]: span.color }}
+                        style={duration > 0 ? { left: `${(span.start / duration) * 100}%`, width: `${((span.end - span.start) / duration) * 100}%`, ["--span" as string]: span.color } : { left: "0%", width: "0%", ["--span" as string]: span.color }}
                       />
                     ))}
                     <b className="media-wave-live" style={region} />

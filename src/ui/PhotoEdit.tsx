@@ -75,9 +75,9 @@ export function chatClip(href: string, alt: string): ChatImage {
 
 /** Put a note in the composer beside its video. A newer note on the same video replaces the older one. */
 export function parkMediaNote(current: ChatImage[], note: ChatImage): ChatImage[] {
-  const path = note.sourcePath?.trim();
+  const path = (note.mediaPath ?? note.sourcePath)?.trim();
   if (!path || !isMediaNote(note) || !/\.(mp4|webm|mov|m4v|mkv)$/i.test(path)) return [...current, note];
-  const kept = current.filter((item) => !(isMediaNote(item) && item.sourcePath?.trim() === path));
+  const kept = current.filter((item) => !(isMediaNote(item) && (item.mediaPath ?? item.sourcePath)?.trim() === path));
   const parked = kept.some((item) => item.kind === "video" && item.sourcePath?.trim() === path);
   return parked ? [...kept, note] : [...kept, { ...chatClip(path, ""), id: `clip_${note.id}` }, note];
 }

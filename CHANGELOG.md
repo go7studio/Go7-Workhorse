@@ -8,6 +8,25 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.2](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.1...v0.8.2) (2026-11-29)
+
+
+### Features
+
+* align orchestration worker contracts and Custom HTTP tool parity ([9da1c2b](https://github.com/go7studio/Go7-Workhorse/commit/9da1c2b4af9ba39356fbc03557239824b8a143ec))
+* audit fixes across multimodal media bridge, orchestration, computer use, and Windows mic ([1e013ca](https://github.com/go7studio/Go7-Workhorse/commit/1e013ca484096c75058bcd9e7106e85139ad0604))
+* bridge video and audio through the harness for API and ACP agents ([17c2f9d](https://github.com/go7studio/Go7-Workhorse/commit/17c2f9d1ec3d94a1604b8a25ba8e12c7bebbe857))
+* harden multi-session computer use across workers, Cursor, and OS helpers ([82f688c](https://github.com/go7studio/Go7-Workhorse/commit/82f688cad0790b8330916dc170cde513acc696c9))
+
+
+### Bug Fixes
+
+* harden MediaFocus audio/geometry, async ffprobe waveforms, and inline media ([1861b70](https://github.com/go7studio/Go7-Workhorse/commit/1861b70f2cf6746eb72b9bce78291b353e23030c))
+* harden Windows/Mac microphone authorization, device switching, and PCM capture ([98c7ed1](https://github.com/go7studio/Go7-Workhorse/commit/98c7ed1a23e768d77ec71173cd397c407f2b665d))
+* preserve ACP video derivedImages with summary text and register permission waiter before emit ([48950de](https://github.com/go7studio/Go7-Workhorse/commit/48950de42d6a58d0783f2c3c58ebf25d6ea000a9))
+* preserve routingMode and opening rule sentence contracts ([fe0c7ab](https://github.com/go7studio/Go7-Workhorse/commit/fe0c7ab15c896cf2da1b34285e9bd210407ce036))
+* stabilize Dev app signing and suppress Dev Keychain prompts ([58ccf2d](https://github.com/go7studio/Go7-Workhorse/commit/58ccf2defb85fabb43d8a1a9a3bec3efbfc2d267))
+
 ## [0.8.1](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.0...v0.8.1) (2026-11-29)
 
 

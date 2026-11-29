@@ -121,7 +121,12 @@ import { createSaveQueue, dueByInterval, migrateState, readComposerDraftFile, re
   worktreeResumableSet, worktreePruneDecision, writeComposerDraftFile, writeStringMapFile, writeVersionedState, writeVersionedStateAsync } from "./state-persistence";
 import { createDebouncedWrite, setAsideNewerState } from "./state-persistence";
 import { boundInstances } from "../src/lib/file-instances";
-import { workhorseUserDataOverride, workhorseVolatileCredentials } from "../src/lib/user-data";
+import {
+  isWorkhorseKeychainBlocked,
+  setWorkhorseKeychainBlocked,
+  workhorseUserDataOverride,
+  workhorseVolatileCredentials,
+} from "../src/lib/user-data";
 import {
   bookmarksFromProjects,
   claimFolderBookmarks,
@@ -258,6 +263,8 @@ function useVolatileCredentials() {
   return runtimeIdentity.volatileCredentials || workhorseVolatileCredentials();
 }
 
+setWorkhorseKeychainBlocked(useVolatileCredentials());
+
 function pinUserData() {
   const isolated = workhorseUserDataOverride();
   const dest = isolated ? path.resolve(isolated) : path.join(app.getPath("appData"), runtimeIdentity.userDataDirectory);
@@ -352,6 +359,9 @@ mainLog.record("startup", isMcpHelper ? `version=${APP_VERSION} pid=${process.pi
 
 try {
   app.commandLine.appendSwitch("disk-cache-size", String(64 * 1024 * 1024));
+  if (process.platform === "darwin" && isWorkhorseKeychainBlocked()) {
+    app.commandLine.appendSwitch("use-mock-keychain");
+  }
   // Unpackaged only. A dev run sets WORKHORSE_DEBUG_PORT to drive this desk
   // over CDP. A packaged build and the MCP helper never open the port.
   const debugPort = !isMcpHelper && !app.isPackaged ? process.env.WORKHORSE_DEBUG_PORT?.trim() ?? "" : "";

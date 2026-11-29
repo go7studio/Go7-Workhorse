@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isWorkhorseKeychainBlocked } from "../src/lib/user-data";
 import { deskHelperEnv } from "./desk-path";
 
 export type ClaudeDesktopOauth = {
@@ -142,7 +143,8 @@ export function pickClaudeCodeOauth(cache: unknown): ClaudeDesktopOauth | null {
 }
 
 /** Bounded and private: denial, a locked keychain or a prompt timeout is no fallback. */
-function macSafeStoragePassword(): string | null {
+function macSafeStoragePassword(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (isWorkhorseKeychainBlocked(env)) return null;
   try {
     return execFileSync("security", ["find-generic-password", "-s", "Claude Safe Storage", "-w"], {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
@@ -158,6 +160,7 @@ let cachedOauth: { at: number; value: ClaudeDesktopOauth | null } | null = null;
 export function readClaudeDesktopOauth(input: ClaudeDesktopAuthInput = {}): ClaudeDesktopOauth | null {
   const platform = input.platform ?? process.platform;
   if (platform !== "win32" && platform !== "darwin") return null;
+  const env = input.env ?? process.env;
   const cacheable = Object.keys(input).length === 0;
   if (cacheable && cachedOauth && Date.now() - cachedOauth.at < 60_000) return cachedOauth.value;
   const existsSync = input.existsSync ?? ((filePath: string) => fs.existsSync(filePath));
@@ -175,7 +178,7 @@ export function readClaudeDesktopOauth(input: ClaudeDesktopAuthInput = {}): Clau
     if (!payload) return null;
     let aesKey: Buffer;
     if (platform === "darwin") {
-      const password = (input.readSafeStoragePassword ?? macSafeStoragePassword)();
+      const password = input.readSafeStoragePassword ? input.readSafeStoragePassword() : macSafeStoragePassword(env);
       if (!password) return null;
       // 1003, not a round thousand: Chromium picked it in os_crypt_mac.mm and
       // Electron's safeStorage writes through that same code, so three fewer

@@ -28,3 +28,21 @@ export function workhorseVolatileCredentials(
   if (fromEnv === "1" || fromEnv === "true") return true;
   return argv.includes("--workhorse-volatile-credentials");
 }
+
+let runtimeKeychainBlocked = false;
+
+export function setWorkhorseKeychainBlocked(blocked: boolean): void {
+  runtimeKeychainBlocked = blocked;
+}
+
+export function isWorkhorseKeychainBlocked(
+  env: NodeJS.ProcessEnv = process.env,
+  argv: string[] = process.argv,
+): boolean {
+  const allow = env.WORKHORSE_ALLOW_DEV_KEYCHAIN?.trim().toLowerCase();
+  if (allow === "1" || allow === "true") return false;
+  if (runtimeKeychainBlocked) return true;
+  if (workhorseVolatileCredentials(argv, env)) return true;
+  const noKeychain = env.WORKHORSE_NO_KEYCHAIN?.trim().toLowerCase();
+  return noKeychain === "1" || noKeychain === "true";
+}

@@ -426,6 +426,10 @@ export type AgentRun = {
   constraints?: string[];
   /** Repo-relative files this worker is allowed to change. */
   paths?: string[];
+  /** Explicit completion condition for this worker slice. */
+  doneWhen?: string;
+  /** Exact shell command the worker should run before reporting complete. */
+  verifyCommand?: string;
   /**
    * The access the desk handed this worker. A path-owned worker still launches
    * the vendor at Ask so writes reach preflight; the chat itself keeps this

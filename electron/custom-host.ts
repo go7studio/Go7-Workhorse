@@ -157,11 +157,11 @@ export function spawnDispatchStarted(result: { name?: string; content?: string; 
   }
 }
 
-/** After wait=false spawn results, the orchestrator turn is over. Do not call the model again. */
+/** After all spawn calls in a dispatch round succeed with wait=false, the orchestrator turn is over. */
 export function shouldEndDispatchTurn(
   results: Array<{ name?: string; content?: string; isError?: boolean }>,
 ): boolean {
-  return results.some(spawnDispatchStarted);
+  return results.length > 0 && results.every(spawnDispatchStarted);
 }
 
 /**

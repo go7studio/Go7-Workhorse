@@ -754,6 +754,15 @@ export const AUDITOR_DESK_TOOLS = [
   "workhorse_local_artifact",
 ] as const;
 
+/** Auditor and helper roles may inspect the folder read-only and run verification commands. */
+export const AUDITOR_WORKSPACE_TOOLS = [
+  "list_dir",
+  "read_file",
+  "search_files",
+  "inspect_media",
+  "run_command",
+] as const;
+
 export function agentDepth(
   sessions: Array<{ id: string; parentId?: string | null }>,
   sessionId: string,
@@ -1696,7 +1705,11 @@ export function workerOmittedToolError(name: string): string {
 
 export function toolsForDeskRole<T extends { name: string }>(tools: T[], role: DeskRole = "orchestrator"): T[] {
   if (role === "auditor" || role === "helper") {
-    return tools.filter((tool) => (AUDITOR_DESK_TOOLS as readonly string[]).includes(tool.name));
+    return tools.filter(
+      (tool) =>
+        (AUDITOR_DESK_TOOLS as readonly string[]).includes(tool.name) ||
+        (AUDITOR_WORKSPACE_TOOLS as readonly string[]).includes(tool.name),
+    );
   }
   if (role !== "worker") return tools;
   return tools.filter((tool) => tool.name !== "computer" && !isWorkerOmittedTool(tool.name));
@@ -1711,6 +1724,8 @@ export type WorkerBriefInput = {
   vendor?: string;
   constraints?: string[];
   paths?: string[];
+  doneWhen?: string;
+  verifyCommand?: string;
   skills?: Array<{ name: string; file: string }>;
   capabilities?: string[];
   mission?: boolean;
@@ -1779,25 +1794,70 @@ function requestsStrictStructuredOutput(task: string): boolean {
   );
 }
 
-export function formatFreshHandoffPrompt(handoff: WorkerHandoff, strictStructuredOutput = requestsStrictStructuredOutput(
-  [handoff.summary, handoff.nextSteps ?? ""].join("\n"),
-)): string {
+export type FreshHandoffContext = {
+  folder?: string;
+  paths?: string[];
+  constraints?: string[];
+  skills?: Array<{ name: string; file: string }>;
+  doneWhen?: string;
+  verifyCommand?: string;
+  debug?: boolean;
+  missionIteration?: MissionIteration;
+};
+
+export function formatFreshHandoffPrompt(
+  handoff: WorkerHandoff,
+  strictStructuredOutput = requestsStrictStructuredOutput(
+    [handoff.summary, handoff.nextSteps ?? ""].join("\n"),
+  ),
+  context?: FreshHandoffContext,
+): string {
   const lines = [
     "ROLE: worker",
     "SEED: fresh",
     "You have no parent conversation. Use only this handoff and the bound folder.",
+  ];
+  if (context?.folder?.trim()) lines.push(`FOLDER: ${context.folder.trim()}`);
+  if (context?.constraints?.length) lines.push(`CONSTRAINTS: ${context.constraints.join("; ")}`);
+  if (context?.paths?.length) lines.push(`PATHS: ${context.paths.join("; ")}`);
+  if (context?.skills?.length) lines.push(`SKILLS: ${context.skills.map((skill) => `${skill.name} @ ${skill.file}`).join("; ")}`);
+  if (context?.doneWhen?.trim()) lines.push(`DONE_WHEN: ${context.doneWhen.trim()}`);
+  if (context?.verifyCommand?.trim()) lines.push(`VERIFY: ${context.verifyCommand.trim()}`);
+  lines.push(
     "",
     `status: ${handoff.status}`,
     handoff.summary,
-  ];
+  );
   if (handoff.evidence) lines.push(`evidence: ${handoff.evidence}`);
   if (handoff.nextSteps) lines.push(`next: ${handoff.nextSteps}`);
   if (handoff.blocker) lines.push(`blocker: ${handoff.blocker}`);
+  if (context?.missionIteration) {
+    lines.push(
+      `ADAPTIVE LOOP: Pass ${context.missionIteration.iteration} of ${context.missionIteration.maxIterations}`,
+      "Acceptance:",
+      ...context.missionIteration.acceptanceCriteria.map((criterion) => `- ${criterion}`),
+      "Verify the acceptance criteria after the work. End with Mission status: complete, continue, or blocked, plus evidence or remaining work.",
+    );
+  }
+  if (context?.debug) {
+    lines.push(
+      "DEBUG EXECUTION:",
+      "Establish evidence before edits, isolate the cause, make the smallest authorized fix, verify the real artifact or runtime, and end with BASELINE, REPRODUCTION, CAUSE, CHANGE, VERIFICATION, HEAD, and STATUS.",
+    );
+  }
   lines.push("", "Do this slice only. Quote real files.");
+  if (context?.paths?.length) {
+    lines.push("Own only PATHS. Do not edit files outside PATHS; stop and report if an out-of-scope file must change.");
+  }
+  if (context?.skills?.length) lines.push("Read every listed SKILL.md fully before acting.");
+  if (context?.verifyCommand?.trim()) lines.push("Run VERIFY before reporting complete and quote its literal exit status or last line.");
   if (strictStructuredOutput) {
     lines.push("Return only the handoff's exact structured output. Do not add markdown fences, finding receipts, or explanations outside its schema.");
   } else {
     lines.push("Return the report as plain text.");
+    if (!context?.debug) {
+      lines.push("When changing files or running checks, include CHANGED_FILES, CHECKS_RUN (literal command + pass/fail), STATUS (complete|blocked), and REMAINING (if blocked).");
+    }
     lines.push("When you have review findings, append one fixed four-line receipt per finding:");
     lines.push("FINDING: critical|high|medium|low");
     lines.push("TITLE: <short finding>");
@@ -1845,9 +1905,35 @@ export function vendorTextForSpawn(
     const handoff =
       input.handoff ??
       (input.text.trim() ? { status: "ok", summary: input.text.trim() } : undefined);
-    if (handoff) return formatFreshHandoffPrompt(handoff, !input.debug && !input.missionIteration && requestsStrictStructuredOutput(
-      [handoff.summary, handoff.nextSteps ?? ""].join("\n"),
-    ));
+    if (handoff) {
+      const hasContext = Boolean(
+        input.paths?.length ||
+        input.constraints?.length ||
+        input.skills?.length ||
+        input.doneWhen?.trim() ||
+        input.verifyCommand?.trim() ||
+        input.debug ||
+        input.missionIteration,
+      );
+      return formatFreshHandoffPrompt(
+        handoff,
+        !input.debug && !input.missionIteration && requestsStrictStructuredOutput(
+          [handoff.summary, handoff.nextSteps ?? ""].join("\n"),
+        ),
+        hasContext
+          ? {
+              folder: input.folder,
+              paths: input.paths,
+              constraints: input.constraints,
+              skills: input.skills,
+              doneWhen: input.doneWhen,
+              verifyCommand: input.verifyCommand,
+              debug: input.debug,
+              missionIteration: input.missionIteration,
+            }
+          : undefined,
+      );
+    }
   }
   return formatWorkerPrompt(input);
 }
@@ -1925,6 +2011,8 @@ export function formatWorkerPrompt(input: WorkerBriefInput): string {
   if (input.paths?.length) lines.push(`PATHS: ${input.paths.join("; ")}`);
   if (input.skills?.length) lines.push(`SKILLS: ${input.skills.map((skill) => `${skill.name} @ ${skill.file}`).join("; ")}`);
   if (input.capabilities?.length) lines.push(`CAPABILITIES: ${input.capabilities.join("; ")}`);
+  if (input.doneWhen?.trim()) lines.push(`DONE_WHEN: ${input.doneWhen.trim()}`);
+  if (input.verifyCommand?.trim()) lines.push(`VERIFY: ${input.verifyCommand.trim()}`);
   lines.push("");
   if (input.mission) {
     lines.push("Choose a focused or split execution strategy from task coupling, risk, skills, and useful concurrency.");
@@ -1950,13 +2038,20 @@ export function formatWorkerPrompt(input: WorkerBriefInput): string {
     lines.push("End with BASELINE, REPRODUCTION, CAUSE, CHANGE, VERIFICATION, HEAD, and STATUS. Complete requires verified requested behavior; otherwise report blocked with remaining work.");
   }
   lines.push("Do this slice only. Use list_dir / read_file on FOLDER. Quote real files.");
+  if (input.paths?.length) {
+    lines.push("Own only PATHS. Do not edit files outside PATHS; stop and report if an out-of-scope file must change.");
+  }
   if (input.skills?.length) lines.push("Read every listed SKILL.md fully before acting.");
-  lines.push("For one independent check, you may spawn one quick-route helper with at most 5,000 tokens, then await it. That helper cannot spawn again.");
+  if (input.verifyCommand?.trim()) lines.push("Run VERIFY before reporting complete and quote its literal exit status or last line.");
+  lines.push("For one independent check, you may spawn one quick-route helper (read-only verification only), then await it. That helper cannot spawn again.");
   lines.push("Do not list bots or request another vendor. Do not ask the user. Do not review any other tree.");
   if (strictStructuredOutput) {
     lines.push("Return only TASK's exact structured output. Do not add strategy prose, markdown fences, finding receipts, or explanations outside its schema.");
   } else {
     lines.push("Return the report as plain text.");
+    if (!input.debug) {
+      lines.push("When changing files or running checks, include CHANGED_FILES, CHECKS_RUN (literal command + pass/fail), STATUS (complete|blocked), and REMAINING (if blocked).");
+    }
     lines.push("When you have review findings, append one fixed four-line receipt per finding so the desk can carry it without paraphrase:");
     lines.push("FINDING: critical|high|medium|low");
     lines.push("TITLE: <short finding>");
@@ -3323,6 +3418,8 @@ export function normalizeAgentRun(
     ...(Array.isArray(row.tools) ? { tools: row.tools.filter((item): item is string => typeof item === "string" && Boolean(item.trim())) } : {}),
     ...(Array.isArray(row.constraints) ? { constraints: row.constraints.filter((item): item is string => typeof item === "string" && Boolean(item.trim())) } : {}),
     ...(Array.isArray(row.paths) ? { paths: normalizePathAllowlist(row.paths) } : {}),
+    ...(typeof row.doneWhen === "string" && row.doneWhen.trim() ? { doneWhen: row.doneWhen.trim() } : {}),
+    ...(typeof row.verifyCommand === "string" && row.verifyCommand.trim() ? { verifyCommand: row.verifyCommand.trim() } : {}),
     ...(Array.isArray(row.exclusions) ? { exclusions: row.exclusions.filter((item): item is string => typeof item === "string" && Boolean(item.trim())) } : {}),
     ...(findings ? { findings } : {}),
     ...(typeof row.correlationId === "string" && row.correlationId.trim() ? { correlationId: row.correlationId.trim() } : {}),

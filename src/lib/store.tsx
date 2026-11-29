@@ -7050,6 +7050,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               if (assignedTools.length === 0) assignedTools = filled.tools;
             }
             const assignedConstraints = Array.isArray(payload.constraints) ? payload.constraints.filter(Boolean) : [];
+            const assignedDoneWhen = typeof payload.doneWhen === "string" ? payload.doneWhen.trim() : "";
+            const assignedVerifyCommand = typeof payload.verifyCommand === "string" ? payload.verifyCommand.trim() : "";
             const assignedPaths = nestedPolicy.mayOwnPaths
               ? normalizePathAllowlist((payload as unknown as { paths?: unknown }).paths)
               : [];
@@ -7182,8 +7184,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 }
                 files.push({ path: ownedPath, fingerprint: fileContentsFingerprint(source.text) });
               }
+              const latestLeases = releaseSessionLeases(pathLeasesRef.current, childId);
               const claim = claimSharedFiles({
-                leases: claimedLeases,
+                leases: latestLeases,
                 sessionId: childId,
                 isolation,
                 role: spawnRole,
@@ -7370,6 +7373,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 executionOwner: "workhorse",
                 ...assignmentBudget,
                 ...(spawnSeed === "fresh" ? { seed: "fresh" as const } : {}),
+                ...(spawnRole !== "worker" ? { role: spawnRole } : {}),
                 ...(planStepId ? { planStepId } : {}),
                 ...(rationale ? { rationale } : {}),
                 ...(assignedSkills.length > 0 ? { skills: assignedSkills } : {}),
@@ -7378,6 +7382,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 ...(assignedTools.length > 0 ? { tools: assignedTools } : {}),
                 ...(assignedConstraints.length > 0 ? { constraints: assignedConstraints } : {}),
                 ...(assignedPaths.length > 0 ? { paths: assignedPaths } : {}),
+                ...(assignedDoneWhen ? { doneWhen: assignedDoneWhen } : {}),
+                ...(assignedVerifyCommand ? { verifyCommand: assignedVerifyCommand } : {}),
                 ...(effectiveExclusions.length > 0 ? { exclusions: effectiveExclusions } : {}),
                 grantedAccess: { ...workerGrant({ inherited: callAccess.granted, prior: priorWorker }), source: callAccess.source },
                 correlationId: childCorrelationId,
@@ -7559,6 +7565,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   skills: assignedSkills.map((name, index) => ({ name, file: assignedSkillFiles[index] ?? "" })).filter((skill) => skill.file),
                   capabilities: assignedCapabilities,
                   paths: assignedPaths,
+                  ...(assignedDoneWhen ? { doneWhen: assignedDoneWhen } : {}),
+                  ...(assignedVerifyCommand ? { verifyCommand: assignedVerifyCommand } : {}),
                   mission: payload.mission === true,
                   missionIteration: spawnMission,
                   debug: parent.crewModes?.includes("debug") === true,

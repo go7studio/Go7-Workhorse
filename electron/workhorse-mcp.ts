@@ -662,6 +662,8 @@ const TOOLS = [
         tools: { type: "array", items: { type: "string" }, description: "Required tools" },
         constraints: { type: "array", items: { type: "string" }, description: "Assignment boundaries" },
         paths: { type: "array", items: { type: "string" }, description: "Expected repo-relative paths used for scope checks and changed-file reporting. Separate from attached files." },
+        doneWhen: { type: "string", description: "Explicit completion condition for this worker slice." },
+        verifyCommand: { type: "string", description: "Exact shell command the worker should run to verify its slice before reporting complete." },
         exclude: { type: "array", items: { type: "string" }, description: "Provider, model, or bot terms this worker and its descendants must avoid" },
         after: {
           type: "array",
@@ -2533,6 +2535,8 @@ async function spawnAgent(
     tools?: string[];
     constraints?: string[];
     paths?: string[];
+    doneWhen?: string;
+    verifyCommand?: string;
     exclude?: string[];
     /** This chat's workers that must finish before this one starts. */
     after?: string[];
@@ -2709,6 +2713,8 @@ async function spawnAgent(
     tools: spawnInput.tools,
     constraints: spawnInput.constraints,
     paths: spawnInput.paths,
+    ...(spawnInput.doneWhen?.trim() ? { doneWhen: spawnInput.doneWhen.trim() } : {}),
+    ...(spawnInput.verifyCommand?.trim() ? { verifyCommand: spawnInput.verifyCommand.trim() } : {}),
     exclude: spawnInput.exclude,
     ...(spawnInput.after?.length ? { after: spawnInput.after } : {}),
     files: spawnInput.files,
@@ -2754,6 +2760,8 @@ async function spawnAgent(
       tools: spawnInput.tools,
       constraints: spawnInput.constraints,
       paths: spawnInput.paths,
+      ...(spawnInput.doneWhen?.trim() ? { doneWhen: spawnInput.doneWhen.trim() } : {}),
+      ...(spawnInput.verifyCommand?.trim() ? { verifyCommand: spawnInput.verifyCommand.trim() } : {}),
       exclude: spawnInput.exclude,
       ...(spawnInput.after?.length ? { after: spawnInput.after } : {}),
       files: spawnInput.files,
@@ -3773,6 +3781,8 @@ async function callDeskTool(name: string, args: Record<string, unknown>, from?: 
         tools: Array.isArray(args.tools) ? args.tools.filter((item): item is string => typeof item === "string") : undefined,
         constraints: Array.isArray(args.constraints) ? args.constraints.filter((item): item is string => typeof item === "string") : undefined,
         paths: Array.isArray(args.paths) ? args.paths.filter((item): item is string => typeof item === "string") : undefined,
+        doneWhen: typeof args.doneWhen === "string" ? args.doneWhen : undefined,
+        verifyCommand: typeof args.verifyCommand === "string" ? args.verifyCommand : undefined,
         exclude: Array.isArray(args.exclude) ? args.exclude.filter((item): item is string => typeof item === "string") : undefined,
         after: Array.isArray(args.after)
           ? args.after.filter((item): item is string => typeof item === "string")

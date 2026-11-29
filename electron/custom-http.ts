@@ -96,14 +96,19 @@ function flushOpenAiToolCalls(
   const tools: CustomToolUse[] = [];
   for (const [index, part] of [...pending.entries()].sort(([left], [right]) => left - right)) {
     if (!part.name) continue;
+    pending.delete(index);
     let input: Record<string, unknown> = {};
     if (part.argumentsJson.trim()) {
       try {
         const parsed = JSON.parse(part.argumentsJson) as unknown;
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-        input = parsed as Record<string, unknown>;
-      } catch {
-        continue;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          input = { __toolArgsError: `Malformed tool arguments for ${part.name}: expected a JSON object.` };
+        } else {
+          input = parsed as Record<string, unknown>;
+        }
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        input = { __toolArgsError: `Malformed JSON tool arguments for ${part.name}: ${detail}` };
       }
     }
     const tool = {

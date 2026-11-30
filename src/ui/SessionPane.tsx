@@ -28,6 +28,7 @@ import { clampPaneWidth, ACTIVITY_PANE, FILE_PANE, WORKSHOP_PANE } from "../lib/
 import { useStoreSelector } from "../lib/store";
 import { sameSessionPaneDesk, selectSessionPaneDesk } from "../lib/store-select";
 import { ActivityHeaderButton, ActivityPanel, ChildNeedsPill } from "./ActivityPanel";
+import { subscribeOpenSetup } from "./setup-request";
 import { Composer } from "./Composer";
 import { GoalBar } from "./GoalBar";
 import { CrewTray } from "./CrewTray";
@@ -54,7 +55,7 @@ import { TerminalPane } from "./TerminalPane";
 const WorkshopPanel = lazy(() =>
   import("./WorkshopPanel").then((mod) => ({ default: mod.WorkshopPanel })),
 );
-import { closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
+import { closeBrowser, closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 import { ViewerPanel } from "./ViewerPanel";
 import { pinNoticesDock } from "../lib/session-dock";
 import { presetOn } from "../lib/environment-presets";
@@ -132,6 +133,7 @@ const SystemTurn = memo(function SystemTurn({
 });
 
 const AssistantTurn = memo(function AssistantTurn({
+  sessionId,
   block,
   live,
   provider,
@@ -145,6 +147,7 @@ const AssistantTurn = memo(function AssistantTurn({
   onRevealSpilled,
   onUsePrompt,
 }: {
+  sessionId: string;
   block: Extract<TranscriptBlock, { type: "reply" }>;
   live: boolean;
   provider: ProviderId;
@@ -174,6 +177,7 @@ const AssistantTurn = memo(function AssistantTurn({
         {who.name}
       </div>
       <WorkPopout
+        sessionId={sessionId}
         block={block}
         peeled={peeled}
         startedAt={block.assistant.createdAt}
@@ -247,6 +251,7 @@ export function SessionPane() {
   const stack = useRef<HTMLDivElement>(null);
   const followBottom = useRef(true);
   const userMoved = useRef(false);
+  const landedSession = useRef<string | undefined>(undefined);
   const filling = useRef(false);
   const pane = useRef<HTMLElement>(null);
   const editsBarExit = useRef<number | undefined>(undefined);
@@ -287,6 +292,7 @@ export function SessionPane() {
   );
   const toggleSetup = useCallback(() => setSetupOpen((value) => !value), []);
   const openSetup = useCallback(() => setSetupOpen(true), []);
+  useEffect(() => subscribeOpenSetup(() => setSetupOpen(true)), []);
   const working = session ? vendorTurnWorking(session) : false;
   const project = desk.projects.find((item) => item.id === session?.projectId);
   const localCwd = primaryFolder(project, desk.folderExists)?.path ?? "";
@@ -460,13 +466,34 @@ export function SessionPane() {
   }, [session?.id]);
 
   // Opening a chat and paging in an older window must land on this paint.
+  // A session change pins before paint. scroll-behavior stays auto for that write so it cannot slide, then the previous value comes back.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    sizeThread(el);
+    if (landedSession.current !== session?.id) {
+      landedSession.current = session?.id;
+      followBottom.current = true;
+      userMoved.current = false;
+    }
     followLatestClass(el, followBottom.current);
-    if (shouldPinLatest(followBottom.current, userMoved.current)) pinToLatest(el);
+    const pin = shouldPinLatest(followBottom.current, userMoved.current);
+    if (!pin) {
+      sizeThread(el);
+      filling.current = false;
+      return;
+    }
+    const previous = el.style.scrollBehavior;
+    el.style.scrollBehavior = "auto";
+    sizeThread(el);
+    el.scrollTop = el.scrollHeight;
     filling.current = false;
+    const frame = requestAnimationFrame(() => {
+      el.style.scrollBehavior = previous;
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      el.style.scrollBehavior = previous;
+    };
   }, [session?.id, paintFrom]);
 
   // A stream is many commits a frame. One pin per frame is enough, and it
@@ -488,18 +515,25 @@ export function SessionPane() {
     if (!thread || typeof ResizeObserver === "undefined") return;
     let skipPin = false;
     let skipClear = 0;
+    const holdOffPin = () => {
+      skipPin = true;
+      if (skipClear) window.clearTimeout(skipClear);
+      skipClear = window.setTimeout(() => {
+        skipPin = false;
+        skipClear = 0;
+      }, 700);
+    };
     const onToggle = (event: Event) => {
       const node = event.target;
       if (!(node instanceof HTMLElement)) return;
       if (!node.classList.contains("work-pop") && !node.classList.contains("work-fold")) return;
-      skipPin = true;
-      if (skipClear) cancelAnimationFrame(skipClear);
-      skipClear = requestAnimationFrame(() => {
-        skipClear = requestAnimationFrame(() => {
-          skipPin = false;
-          skipClear = 0;
-        });
-      });
+      holdOffPin();
+    };
+    const onOpenDetail = (event: Event) => {
+      const node = event.target;
+      if (!(node instanceof Element)) return;
+      if (!node.closest(".tool-line-btn") && !node.closest(".work-pop") && !node.closest(".work-fold")) return;
+      holdOffPin();
     };
     const pin = () => {
       sizeThread(thread);
@@ -508,13 +542,15 @@ export function SessionPane() {
     };
     const observer = new ResizeObserver(pin);
     thread.addEventListener("toggle", onToggle, true);
+    thread.addEventListener("click", onOpenDetail, true);
     observer.observe(thread);
     if (content) observer.observe(content);
     if (wrap instanceof HTMLElement) observer.observe(wrap);
     return () => {
       observer.disconnect();
       thread.removeEventListener("toggle", onToggle, true);
-      if (skipClear) cancelAnimationFrame(skipClear);
+      thread.removeEventListener("click", onOpenDetail, true);
+      if (skipClear) window.clearTimeout(skipClear);
     };
   }, [session?.id]);
 
@@ -712,13 +748,13 @@ export function SessionPane() {
     if (activityOpen && !activityOut) closeActivityPane();
     else openActivity();
   };
+  const browserShown = browser.pages.length > 0 || browser.workshop;
   const openBrowser = () => {
-    if (!browser.workshop && browser.pages.length === 0) {
-      openBrowserPage({ id: "start", title: "New tab" });
+    if (browserShown) {
+      closeBrowser();
       return;
     }
-    const showing = browser.activeId === "workshop" ? browser.workshop : browser.pages.some((page) => page.id === browser.activeId);
-    selectBrowserPage(showing ? browser.activeId : "start");
+    openBrowserPage({ id: "start", title: "New tab" });
   };
   const dismissFile = (file: ProjectEdit) => {
     setHiddenByChat((current) => {
@@ -793,10 +829,10 @@ export function SessionPane() {
         <div className="session-header-tools">
           <ActivityHeaderButton open={activityOpen && !activityOut} onToggle={toggleActivity} />
           <button
-            className={`tiny${browser.host ? " active-kind" : ""}`}
+            className={`tiny${browserShown ? " active-kind" : ""}`}
             type="button"
-            aria-pressed={browser.host}
-            title="Open the browser"
+            aria-pressed={browserShown}
+            title={browserShown ? "Close the browser" : "Open the browser"}
             onClick={openBrowser}
           >
             Browser
@@ -816,7 +852,7 @@ export function SessionPane() {
         onScroll={() => {
           const el = scroller.current;
           if (!el) return;
-          const atBottom = pinnedToLatest(el, SCROLL_SLACK);
+          const atBottom = pinnedToLatest(el, userMoved.current ? 8 : SCROLL_SLACK);
           followBottom.current = followLatestTurn({
             following: followBottom.current,
             atBottom,
@@ -881,6 +917,7 @@ export function SessionPane() {
           return (
             <AssistantTurn
               key={block.assistant.id}
+              sessionId={session.id}
               block={block}
               live={live}
               provider={session.provider}

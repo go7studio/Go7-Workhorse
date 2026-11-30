@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { crewWorkerLive } from "../lib/crew-live";
 import { crewActivity } from "../lib/crew-tray";
 import { collapseToolText, splitToolLine, toolIsFinished } from "../lib/grok-events";
@@ -17,9 +17,6 @@ import {
   groupWorkRows,
   isActiveWorkRow,
   namedCrewSummary,
-  namedWorkSummary,
-  packWorkRows,
-  earlierWorkLabel,
   keepSubagentChip,
   resolveWorkedMs,
   workPopState,
@@ -102,6 +99,9 @@ function sameCrewWorkers(left: CrewSummaryWorker[], right: CrewSummaryWorker[]):
 
 function ToolLine({ tool, peer }: { tool: ChatMessage; peer?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState(false);
+  const busy = useRef(false);
+  const hideTimer = useRef(0);
   const line = splitToolLine(collapseToolText(tool.text, tool.toolStatus));
   const info = describePeerTool(line.title, line.detail);
   const title = info?.title || prettyToolTitle(line.title);
@@ -127,8 +127,27 @@ function ToolLine({ tool, peer }: { tool: ChatMessage; peer?: boolean }) {
       <button
         type="button"
         className={`tool-line tool-line-btn${live ? " live" : " done"}${peer || info ? " peer" : ""}${failed ? " failed" : ""}${open ? " open" : ""}`}
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        aria-expanded={shown}
+        onClick={() => {
+          if (busy.current) return;
+          busy.current = true;
+          window.clearTimeout(hideTimer.current);
+          if (shown) {
+            setShown(false);
+            hideTimer.current = window.setTimeout(() => {
+              setOpen(false);
+              busy.current = false;
+            }, 160);
+            return;
+          }
+          setOpen(true);
+          requestAnimationFrame(() => {
+            setShown(true);
+            window.setTimeout(() => {
+              busy.current = false;
+            }, 160);
+          });
+        }}
       >
         <span className="tool-name" title={title}>
           {title}
@@ -137,13 +156,62 @@ function ToolLine({ tool, peer }: { tool: ChatMessage; peer?: boolean }) {
         {detail && <span className="tool-loc">{detail}</span>}
         <span className="tool-caret" aria-hidden="true">{open ? "⌄" : "›"}</span>
       </button>
-      {open ? <pre className="tool-detail-box">{preview}</pre> : null}
+      {open ? (
+        <div className={`tool-detail${shown ? " is-open" : ""}`}>
+          <div className="tool-detail-clip">
+            <pre className="tool-detail-box">{preview}</pre>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
 
 function foldOpen(active: boolean): { open?: true } {
   return active ? { open: true } : {};
+}
+
+function toolKind(title: string): "read" | "search" | "command" | "edit" | "other" {
+  const name = title.toLowerCase();
+  if (/search|grep|find/.test(name)) return "search";
+  if (/edit|write|patch|strreplace|apply/.test(name)) return "edit";
+  if (/read|list|open/.test(name)) return "read";
+  if (/execute|command|shell|powershell|bash/.test(name)) return "command";
+  return "other";
+}
+
+function leadCount(count: number, one: string, many: string, followOne: string, followMany: string, first: boolean): string {
+  if (first) return count === 1 ? one : many;
+  return count === 1 ? followOne : followMany;
+}
+
+/** One tagline for a burst. The lines stay folded until the person opens them. */
+function toolGroupLabel(items: Array<{ step: { message: ChatMessage } }>): string {
+  let reads = 0;
+  let searches = 0;
+  let commands = 0;
+  let edits = 0;
+  let other = 0;
+  for (const item of items) {
+    const line = splitToolLine(item.step.message.text);
+    const kind = toolKind(prettyToolTitle(line.title) || line.title);
+    if (kind === "read") reads += 1;
+    else if (kind === "search") searches += 1;
+    else if (kind === "command") commands += 1;
+    else if (kind === "edit") edits += 1;
+    else other += 1;
+  }
+  const parts: string[] = [];
+  const push = (count: number, one: string, many: string, followOne: string, followMany: string) => {
+    if (!count) return;
+    parts.push(leadCount(count, one, many, followOne, followMany, parts.length === 0));
+  };
+  push(edits, "Edited 1 file", `Edited ${edits} files`, "edited 1 file", `edited ${edits} files`);
+  push(reads, "Explored 1 file", `Explored ${reads} files`, "explored 1 file", `explored ${reads} files`);
+  push(searches, "1 search", `${searches} searches`, "1 search", `${searches} searches`);
+  push(commands, "Ran 1 command", `Ran ${commands} commands`, "ran 1 command", `ran ${commands} commands`);
+  push(other, "1 other step", `${other} other steps`, "1 other step", `${other} other steps`);
+  return parts.length > 0 ? parts.join(", ") : "Tools";
 }
 
 function useFoldOpen(initial = false) {
@@ -154,6 +222,31 @@ function useFoldOpen(initial = false) {
   return { open, onToggle };
 }
 
+/** Worked open or closed, by session id then reply block id. Not written into the transcript. */
+const workedOpen = new Map<string, Map<string, boolean>>();
+
+function useWorkedOpen(sessionId: string, blockId: string) {
+  const key = `${sessionId}\0${blockId}`;
+  const [state, setState] = useState(() => ({
+    key,
+    open: workedOpen.get(sessionId)?.get(blockId) === true,
+  }));
+  const current =
+    state.key === key ? state : { key, open: workedOpen.get(sessionId)?.get(blockId) === true };
+  if (current !== state) setState(current);
+  const onToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
+    const next = event.currentTarget.open;
+    let blocks = workedOpen.get(sessionId);
+    if (!blocks) {
+      blocks = new Map();
+      workedOpen.set(sessionId, blocks);
+    }
+    blocks.set(blockId, next);
+    setState({ key, open: next });
+  };
+  return { open: current.open, onToggle };
+}
+
 function useStartOpen(start: boolean) {
   const fold = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
@@ -162,9 +255,52 @@ function useStartOpen(start: boolean) {
   return fold;
 }
 
+function useArrive() {
+  const [on, setOn] = useState(false);
+  useLayoutEffect(() => {
+    const id = requestAnimationFrame(() => setOn(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+  return on;
+}
+
+function Arrive({ className, children }: { className?: string; children: ReactNode }) {
+  const on = useArrive();
+  return <div className={`work-arrive${on ? " is-in" : ""}${className ? ` ${className}` : ""}`}>{children}</div>;
+}
+
+function Tagline({ text }: { text: string }) {
+  const [shown, setShown] = useState(text);
+  const [on, setOn] = useState(false);
+  useLayoutEffect(() => {
+    if (text !== shown) {
+      setOn(false);
+      const id = window.setTimeout(() => setShown(text), 160);
+      return () => window.clearTimeout(id);
+    }
+    const id = requestAnimationFrame(() => setOn(true));
+    return () => cancelAnimationFrame(id);
+  }, [text, shown]);
+  return <span className={`work-label work-tagline${on ? " is-in" : ""}`}>{shown}</span>;
+}
+
+function ComeOut({ max, children }: { max: number; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const id = requestAnimationFrame(() => setOpen(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+  return (
+    <div className={`work-come${open ? " is-open" : ""}`} style={{ ["--come-max" as string]: `${max}px` }}>
+      {children}
+    </div>
+  );
+}
+
 function ThoughtBlock({ text, live, id, reveal = false }: { text: string; live: boolean; id: string; reveal?: boolean }) {
-  const { open, onToggle } = useFoldOpen(live || reveal);
-  const fold = useStartOpen(live || reveal);
+  void reveal;
+  const { open, onToggle } = useFoldOpen(true);
+  const fold = useStartOpen(true);
   return (
     <details
       key={`${id}-${live ? "live" : "idle"}`}
@@ -173,11 +309,13 @@ function ThoughtBlock({ text, live, id, reveal = false }: { text: string; live: 
       {...foldOpen(live)}
       onToggle={onToggle}
     >
-      <summary className={live ? "thought-live-label" : undefined}>{live ? "Thinking" : "Thought"}</summary>
+      <summary className={`work-label${live ? " thought-live-label" : ""}`}>{live ? "Thinking" : "Thought"}</summary>
       {open || live ? (
-        <div className="thought">
-          <MessageBody text={unsquashSentences(text)} />
-        </div>
+        <ComeOut max={Math.min(220 + text.length, 640)}>
+          <div className="thought">
+            <MessageBody text={unsquashSentences(text)} />
+          </div>
+        </ComeOut>
       ) : null}
     </details>
   );
@@ -373,11 +511,12 @@ function WorkRow({
   onOpenThread?: (id: string) => void;
   now: number;
 }) {
-  const toolsFold = useStartOpen(active || reveal);
   if (row.type === "thought") {
     return (
       <div key={row.step.id} className="work-step" data-kind="thought">
-        <ThoughtBlock text={row.step.text} live={active} id={row.step.id} reveal={reveal} />
+        <Arrive>
+          <ThoughtBlock text={row.step.text} live={active} id={row.step.id} reveal={reveal} />
+        </Arrive>
       </div>
     );
   }
@@ -397,28 +536,27 @@ function WorkRow({
   if (count === 1) {
     const only = row.items[0]!.step.message;
     return (
-      <div key={`${firstId}-${active ? "live" : "idle"}`} className="work-step" data-kind="tool">
-        <ToolLine tool={only} peer={isPeerTool(only)} />
-        {active && toolIsFinished(only.toolStatus) ? (
-          <p className="tool-line live">
-            <span className="tool-name">Thinking</span>
-          </p>
-        ) : null}
+      <div key={firstId} className="work-step" data-kind="tool">
+        <Arrive>
+          <ToolLine tool={only} peer={isPeerTool(only)} />
+          {active && toolIsFinished(only.toolStatus) ? (
+            <p className="tool-line live">
+              <span className="tool-name">Thinking</span>
+            </p>
+          ) : null}
+        </Arrive>
       </div>
     );
   }
+  const label = toolGroupLabel(row.items);
+  const toolsFold = useStartOpen(true);
   return (
-    <details
-      key={`${firstId}-${active ? "live" : "idle"}`}
-      ref={toolsFold}
-      className="work-fold work-step"
-      data-kind="tool"
-      {...foldOpen(active)}
-    >
+    <details key={firstId} ref={toolsFold} className="work-fold work-step" data-kind="tool">
       <summary>
-        {count} tools
+        <Tagline text={label} />
       </summary>
       <div className="work-fold-body">
+        <ComeOut max={Math.min(36 * count + 24, 420)}>
         {row.items.map((item) => {
           const step = item.step;
           const index = item.index;
@@ -437,7 +575,7 @@ function WorkRow({
               return earlier?.kind === "ask" || earlier?.kind === "call";
             });
           return (
-            <div key={step.message.id}>
+            <Arrive key={step.message.id}>
               {peer &&
               !visible.slice(0, index).some((prev) => prev.type === "tool" && isPeerTool(prev.message)) ? (
                 <div className="peer-work">
@@ -464,9 +602,10 @@ function WorkRow({
                   Open conversation
                 </button>
               ) : null}
-            </div>
+            </Arrive>
           );
         })}
+        </ComeOut>
       </div>
     </details>
   );
@@ -480,6 +619,7 @@ function hideSpawnTool(message: ChatMessage, hasThreads: boolean): boolean {
 }
 
 export const WorkPopout = memo(function WorkPopout({
+  sessionId,
   block,
   peeled,
   startedAt,
@@ -488,6 +628,7 @@ export const WorkPopout = memo(function WorkPopout({
   onOpenThread,
   onRevealSpilled,
 }: {
+  sessionId: string;
   block: Extract<TranscriptBlock, { type: "reply" }>;
   peeled?: { thought: string; body: string };
   startedAt: number;
@@ -498,8 +639,7 @@ export const WorkPopout = memo(function WorkPopout({
   onRevealSpilled?: () => void;
 }) {
   const [now, setNow] = useState(Date.now());
-  const { open: bodyOpen, onToggle: onBodyToggle } = useFoldOpen(false);
-  const { open: earlierOpen, onToggle: onEarlierToggle } = useFoldOpen(false);
+  const { open: bodyOpen, onToggle: onBodyToggle } = useWorkedOpen(sessionId, block.assistant.id);
   const threads = block.subagents.filter((marker) => keepSubagentChip(marker));
   const tools = block.tools;
   const crewWorkers = useStoreSelector((store) => crewWorkersFromStore(store, threads), sameCrewWorkers);
@@ -532,74 +672,45 @@ export const WorkPopout = memo(function WorkPopout({
   const label = foldLive
     ? `Working · ${formatWorked(elapsed ?? 0)}`
     : elapsed != null
-    ? `Worked ${formatWorked(elapsed)}`
-    : "Work";
+    ? `Worked for ${formatWorked(elapsed)}`
+    : "Worked";
   const peerTools = workTools.filter((tool) => isPeerTool(tool));
-  const otherTools = workTools.filter((tool) => !peerTools.some((item) => item.id === tool.id));
   const talking = talkingToSummary(peerTools);
-  const named = namedWorkSummary(otherTools, {
-    live,
-    allowThinking: !talking,
-  });
   const crew = namedCrewSummary(crewWorkers, { live: live || anyChildLive });
-  const summary = closedWorkSummary({ label, talking, tools: named, crew });
+  const summary = closedWorkSummary({ label, talking, crew });
   const state = workPopState({ live: live || anyChildLive, failed: crewWorkers.some((worker) => worker.failed) });
 
   const rows = groupWorkRows(visible);
-  const packed = packWorkRows(rows);
 
   return (
-    <details className="work-pop" data-state={state} onToggle={onBodyToggle}>
+    <details
+      className="work-pop"
+      open={bodyOpen}
+      data-state={state}
+      onToggle={(event) => {
+        onBodyToggle(event);
+        if (event.currentTarget.open) onRevealSpilled?.();
+      }}
+    >
       <summary>
         {summary}
         {stamp}
       </summary>
       {bodyOpen && hasInner ? (
         <div className="work-body">
-          {packed.earlier.length > 0 ? (
-            <details
-              className="work-fold work-step"
-              data-kind="earlier"
-              onToggle={(event) => {
-                onEarlierToggle(event);
-                if (event.currentTarget.open) onRevealSpilled?.();
-              }}
-            >
-              <summary>{earlierWorkLabel(packed.earlier)}</summary>
-              {earlierOpen ? (
-              <div className="work-fold-body">
-                {packed.earlier.map((row, rowIndex) => (
-                  <WorkRow
-                    key={workRowKey(row, rowIndex)}
-                    row={row}
-                    rowIndex={rowIndex}
-                    active={false}
-                    visible={visible}
-                    threads={threads}
-                    onOpenThread={onOpenThread}
-                    now={now}
-                  />
-                ))}
-              </div>
-              ) : null}
-            </details>
-          ) : null}
-          {packed.tail.map((row, tailIndex) => {
-            const rowIndex = packed.earlier.length + tailIndex;
-            return (
-              <WorkRow
-                key={workRowKey(row, rowIndex)}
-                row={row}
-                rowIndex={rowIndex}
-                active={isActiveWorkRow(rows, rowIndex, live)}
-                reveal={tailIndex === packed.tail.length - 1}
-                visible={visible}
-                threads={threads}
-                onOpenThread={onOpenThread}
-                now={now}
-              />
-            );
-          })}
+          {rows.map((row, rowIndex) => (
+            <WorkRow
+              key={workRowKey(row, rowIndex)}
+              row={row}
+              rowIndex={rowIndex}
+              active={isActiveWorkRow(rows, rowIndex, live)}
+              reveal={rowIndex === rows.length - 1}
+              visible={visible}
+              threads={threads}
+              onOpenThread={onOpenThread}
+              now={now}
+            />
+          ))}
         </div>
       ) : null}
     </details>

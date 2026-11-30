@@ -164,14 +164,15 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
 - A wave that came in over Link takes the work's own name when its workers agree
   on one.
 - User and assistant turns use the same clock.
-- A turn's work stays on one line while it runs, named for the live action
-  (`Working · 19s · Read GOAL.md`).
-- When it ends, that line lists the tools (`Worked 19s · Read · Grep`) or the
-  crew (`Worked 38s · Hazel · Piper`). Open it for think, tools, think.
-- Consecutive calls share one fold labelled "3 tools"; a single call shows its
-  name, and a later thought starts a new hop.
-- On a long turn, earlier thoughts and tools roll into an Earlier fold. The
-  current hop stays open, the reply below.
+- A turn's work opens as a timeline. The header is the time
+  (`Working · 19s`). Thoughts stay on the page as their own blocks.
+- When it ends, the header is the time or the crew
+  (`Worked for 38s · Hazel · Piper`). The tools are not stuffed into that line.
+- A burst of calls stays on one tagline
+  (`Explored 9 files, 10 searches, ran 1 command`). The tagline dissolves into
+  the next count. A single call shows its name, and a thought stays separate.
+- A long turn keeps every hop in that timeline. Nothing rolls into an Earlier
+  fold. Close the header when you want the reply alone.
 - Grok tables keep their real columns. Empty `| |` chrome is dropped, and
   `foo.md (34441 chars)` still opens.
 - Grok Build background **Tasks** and **Watchers** (a script or monitor the

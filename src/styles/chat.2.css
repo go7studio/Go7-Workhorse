@@ -758,6 +758,11 @@
   min-width: 0;
 }
 
+.crew-done-action {
+  display: block;
+  margin: 8px auto 0;
+}
+
 .crew-done-card strong {
   display: block;
   font-size: var(--text-12);

@@ -10,7 +10,7 @@ import { nextPromptForReply } from "../lib/next-prompt";
 import { brainCaption, messageBrain } from "../lib/session";
 import { talkingToSummary } from "../lib/tool-labels";
 import { vendorTurnWorking } from "../lib/crew-live";
-import { LINEUP_FINISHED_NOTICE } from "../lib/lineup";
+import { LINEUP_FINISHED_NOTICE, lineupIsTerminal, lineupJoinHasActionableRow } from "../lib/lineup";
 import {
   createTranscriptGrouper,
   crewNamesFromTitles,
@@ -102,11 +102,13 @@ const SystemTurn = memo(function SystemTurn({
   crewNames,
   cwd,
   vendorSessionId,
+  onSummarize,
 }: {
   block: Extract<TranscriptBlock, { type: "system" }>;
   crewNames?: string;
   cwd?: string;
   vendorSessionId?: string;
+  onSummarize?: () => void;
 }) {
   if (isDeskNotice(block.message)) return null;
   const crew = crewDoneKind(block.message.text);
@@ -120,6 +122,11 @@ const SystemTurn = memo(function SystemTurn({
         <div className="crew-done-card">
           <strong>{block.message.text}</strong>
           {crewNames ? <span>{crewNames}</span> : null}
+          {onSummarize ? (
+            <button type="button" className="tiny crew-done-action" onClick={onSummarize}>
+              Summarize results
+            </button>
+          ) : null}
         </div>
       </article>
     );
@@ -906,6 +913,12 @@ export function SessionPane() {
             );
           }
           if (block.type === "system") {
+            const canSummarize =
+              index === blocks.length - 1 &&
+              !working &&
+              !(session.queue?.length) &&
+              lineupIsTerminal(session.lineup) &&
+              lineupJoinHasActionableRow(session.lineup);
             return (
               <SystemTurn
                 key={block.message.id}
@@ -913,6 +926,7 @@ export function SessionPane() {
                 crewNames={crewNames}
                 cwd={cwd}
                 vendorSessionId={session.vendorSessionId}
+                onSummarize={canSummarize ? () => desk.summarizeLineup(session.id) : undefined}
               />
             );
           }

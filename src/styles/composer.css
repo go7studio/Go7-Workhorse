@@ -325,6 +325,23 @@
   background: color-mix(in srgb, var(--peer) 22%, transparent);
 }
 
+.spawn-check {
+  width: 14px;
+  flex: 0 0 14px;
+  text-align: center;
+  font-size: var(--text-12);
+  font-weight: 700;
+  color: var(--peer);
+}
+
+.spawn-leftover {
+  margin-left: auto;
+  font-size: var(--text-11);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .composer-crew {
   flex-shrink: 0;
   overflow: hidden;

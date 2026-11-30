@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { canPlaceInProject, omitQueuedUserMessages } from "../lib/chats";
 import { mergeTranscriptRows, type TranscriptSidecar } from "../lib/transcript-sidecar";
@@ -24,9 +24,10 @@ import {
   transcriptPaintStart,
   type TranscriptBlock,
 } from "../lib/turns";
-import { clampPaneWidth, FILE_PANE, WORKSHOP_PANE } from "../lib/pane";
+import { clampPaneWidth, ACTIVITY_PANE, FILE_PANE, WORKSHOP_PANE } from "../lib/pane";
 import { useStoreSelector } from "../lib/store";
 import { sameSessionPaneDesk, selectSessionPaneDesk } from "../lib/store-select";
+import { ActivityHeaderButton, ActivityPanel, ChildNeedsPill } from "./ActivityPanel";
 import { Composer } from "./Composer";
 import { GoalBar } from "./GoalBar";
 import { CrewTray } from "./CrewTray";
@@ -50,7 +51,9 @@ import { TurnActions } from "./TurnActions";
 import { UserTurn } from "./UserTurn";
 import { WorkPopout } from "./WorkPopout";
 import { TerminalPane } from "./TerminalPane";
-import { WorkshopPanel } from "./WorkshopPanel";
+const WorkshopPanel = lazy(() =>
+  import("./WorkshopPanel").then((mod) => ({ default: mod.WorkshopPanel })),
+);
 import { closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 import { ViewerPanel } from "./ViewerPanel";
 import { pinNoticesDock } from "../lib/session-dock";
@@ -223,6 +226,9 @@ export function SessionPane() {
   const [workshopOut, setWorkshopOut] = useState(false);
   const workshopToggle = useRef<HTMLButtonElement>(null);
   const [workshopWidth, setWorkshopWidth] = useState(() => WORKSHOP_PANE.fallback);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [activityOut, setActivityOut] = useState(false);
+  const [activityWidth, setActivityWidth] = useState(() => ACTIVITY_PANE.fallback);
   const [chatStage, setChatStage] = useState<{ id: number; text: string } | null>(null);
   const stageSeq = useRef(0);
 
@@ -580,6 +586,8 @@ export function SessionPane() {
       closeBrowserPage(id);
       return;
     }
+    setActivityOpen(false);
+    setActivityOut(false);
     setFileOut(false);
     setOpen(file);
     if (!browser.host) return;
@@ -683,6 +691,27 @@ export function SessionPane() {
     }
     setWorkshopOut(true);
   };
+  const closeActivityPane = () => {
+    if (!activityOpen || activityOut) return;
+    if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setActivityOpen(false);
+      setActivityOut(false);
+      return;
+    }
+    setActivityOut(true);
+  };
+  const openActivity = () => {
+    setWorkshopOpen(false);
+    setWorkshopOut(false);
+    setOpen(null);
+    setFileOut(false);
+    setActivityOut(false);
+    setActivityOpen(true);
+  };
+  const toggleActivity = () => {
+    if (activityOpen && !activityOut) closeActivityPane();
+    else openActivity();
+  };
   const openBrowser = () => {
     if (!browser.workshop && browser.pages.length === 0) {
       openBrowserPage({ id: "start", title: "New tab" });
@@ -739,13 +768,14 @@ export function SessionPane() {
     <MediaPaintProvider resetKey={session.id}>
     <PhotoEditProvider>
     <section
-      className={`session${open && !browser.host ? " has-file" : ""}${workshopOpen ? " has-workshop" : ""}${viewerOpen && !previewInBrowser ? " has-viewer" : ""}`}
+      className={`session${open && !browser.host ? " has-file" : ""}${workshopOpen ? " has-workshop" : ""}${activityOpen ? " has-activity" : ""}${viewerOpen && !previewInBrowser ? " has-viewer" : ""}`}
       ref={pane}
       style={
-        open || workshopOpen
+        open || workshopOpen || activityOpen
           ? {
               ...(open ? { ["--file-pane" as string]: `${fileWidth}px` } : {}),
               ...(workshopOpen ? { ["--workshop-pane" as string]: `${workshopWidth}px` } : {}),
+              ...(activityOpen ? { ["--activity-pane" as string]: `${activityWidth}px` } : {}),
             }
           : undefined
       }
@@ -756,10 +786,12 @@ export function SessionPane() {
           <ChatSpend />
           <div className="session-status">
             {session.status === "needs-input" && <span className="live-pill wait">Needs you</span>}
+            <ChildNeedsPill onOpenActivity={openActivity} />
             {talking ? <span className="peer-live">{talking}</span> : null}
           </div>
         </div>
         <div className="session-header-tools">
+          <ActivityHeaderButton open={activityOpen && !activityOut} onToggle={toggleActivity} />
           <button
             className={`tiny${browser.host ? " active-kind" : ""}`}
             type="button"
@@ -894,7 +926,11 @@ export function SessionPane() {
         </div>
       ) : null}
       <div className="session-notices">
-        <VendorTasksStrip tasks={session.vendorTasks} />
+        <VendorTasksStrip
+          tasks={session.vendorTasks}
+          onStop={(taskId) => desk.stopVendorTask(session.id, taskId)}
+          onDismiss={(taskId) => desk.dismissVendorTask(session.id, taskId)}
+        />
         <BackgroundBrowserStrip
           sessions={session.backgroundBrowsers}
           onStop={(id) => {
@@ -961,10 +997,45 @@ export function SessionPane() {
             invert
             label="Resize workshop pane"
           />
-          <WorkshopPanel
-            sessionId={session.id}
-            enabledIds={session.workshopPacks ?? EMPTY_WORKSHOP_PACKS}
-            onClose={closeWorkshopPane}
+          <Suspense fallback={null}>
+            <WorkshopPanel
+              sessionId={session.id}
+              enabledIds={session.workshopPacks ?? EMPTY_WORKSHOP_PACKS}
+              onClose={closeWorkshopPane}
+            />
+          </Suspense>
+        </aside>
+      ) : null}
+      {activityOpen ? (
+        <aside
+          className={`session-activity${activityOut ? " out" : ""}`}
+          style={{ width: activityWidth }}
+          aria-label="Activity"
+          inert={activityOut}
+          onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closeActivityPane(); } }}
+          onAnimationEnd={(event) => {
+            if (event.target !== event.currentTarget || event.animationName !== "activity-pane-out" || !activityOut) return;
+            setActivityOpen(false);
+            setActivityOut(false);
+          }}
+        >
+          <SplitHandle
+            value={activityWidth}
+            onChange={(next) => setActivityWidth(clampPaneWidth(next, ACTIVITY_PANE))}
+            min={ACTIVITY_PANE.min}
+            max={ACTIVITY_PANE.max}
+            reset={ACTIVITY_PANE.fallback}
+            invert
+            label="Resize activity pane"
+          />
+          <ActivityPanel
+            edits={displayEdits}
+            stats={stats}
+            onOpenFile={(edit) => {
+              closeActivityPane();
+              openFile(edit);
+            }}
+            onClose={closeActivityPane}
           />
         </aside>
       ) : null}

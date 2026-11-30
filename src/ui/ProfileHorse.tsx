@@ -1,9 +1,10 @@
 import horseMark from "../../assets/app-icons/go7-workhorse-transparent.png";
 import { formatTokens, profileHorseBlobs, profileHorseInks, profileHorseTip, profileHorseVisualInks } from "../lib/usage";
-import { useStore } from "../lib/store";
+import { useStoreSelector } from "../lib/store";
+import { sameProfileHorseDesk, selectProfileHorseDesk } from "../lib/store-select";
 
 export function ProfileHorse() {
-  const { usage, settings } = useStore();
+  const { usage, settings } = useStoreSelector(selectProfileHorseDesk, sameProfileHorseDesk);
   const inks = profileHorseInks(usage ?? [], settings);
   const visual = profileHorseVisualInks(inks);
   const blobs = profileHorseBlobs(visual);

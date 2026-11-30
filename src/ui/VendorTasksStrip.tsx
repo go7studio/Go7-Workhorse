@@ -7,23 +7,61 @@ import {
   type VendorBackgroundTask,
 } from "../lib/vendor-tasks";
 
-function TaskRow({ task, now }: { task: VendorBackgroundTask; now: number }) {
+function TaskRow({
+  task,
+  now,
+  onStop,
+  onDismiss,
+}: {
+  task: VendorBackgroundTask;
+  now: number;
+  onStop?: (taskId: string) => void;
+  onDismiss?: (taskId: string) => void;
+}) {
   const elapsed = formatWorked(vendorTaskElapsedMs(task, now));
   const status = vendorTaskStatusLabel(task.status);
   const live = task.status === "running";
+  const tip = [task.command || task.name, task.outputTail].filter(Boolean).join("\n");
   return (
-    <div className={`vendor-task${live ? " live" : ""} ${task.status}`} title={task.command || task.name}>
+    <div className={`vendor-task${live ? " live" : ""} ${task.status}`} title={tip}>
       <span className="vendor-task-kind">{task.kind === "watcher" ? "Monitor" : "Task"}</span>
       <span className="vendor-task-name">{task.name}</span>
       <span className="vendor-task-meta">
         {elapsed}
         {status ? ` · ${status}` : ""}
       </span>
+      {live && onStop ? (
+        <button
+          type="button"
+          className="tiny vendor-task-btn"
+          aria-label={`Stop ${task.name}`}
+          onClick={() => onStop(task.id)}
+        >
+          Stop
+        </button>
+      ) : !live && onDismiss ? (
+        <button
+          type="button"
+          className="tiny vendor-task-btn"
+          aria-label={`Dismiss ${task.name}`}
+          onClick={() => onDismiss(task.id)}
+        >
+          ×
+        </button>
+      ) : null}
     </div>
   );
 }
 
-export function VendorTasksStrip({ tasks }: { tasks?: VendorBackgroundTask[] }) {
+export function VendorTasksStrip({
+  tasks,
+  onStop,
+  onDismiss,
+}: {
+  tasks?: VendorBackgroundTask[];
+  onStop?: (taskId: string) => void;
+  onDismiss?: (taskId: string) => void;
+}) {
   const grouped = groupVendorTasks(tasks);
   const live = grouped.tasks.some((item) => item.status === "running") || grouped.watchers.some((item) => item.status === "running");
   const [now, setNow] = useState(Date.now());
@@ -39,7 +77,7 @@ export function VendorTasksStrip({ tasks }: { tasks?: VendorBackgroundTask[] }) 
         <div className="vendor-tasks-group">
           <span className="vendor-tasks-label">Tasks {grouped.tasks.length}</span>
           {grouped.tasks.map((task) => (
-            <TaskRow key={task.id} task={task} now={now} />
+            <TaskRow key={task.id} task={task} now={now} onStop={onStop} onDismiss={onDismiss} />
           ))}
         </div>
       ) : null}
@@ -47,7 +85,7 @@ export function VendorTasksStrip({ tasks }: { tasks?: VendorBackgroundTask[] }) 
         <div className="vendor-tasks-group">
           <span className="vendor-tasks-label">Watchers {grouped.watchers.length}</span>
           {grouped.watchers.map((task) => (
-            <TaskRow key={task.id} task={task} now={now} />
+            <TaskRow key={task.id} task={task} now={now} onStop={onStop} onDismiss={onDismiss} />
           ))}
         </div>
       ) : null}

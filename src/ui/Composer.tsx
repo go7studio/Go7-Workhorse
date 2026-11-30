@@ -22,10 +22,11 @@ import { vendorTurnWorking } from "../lib/crew-live";
 import { wrapMarkdown } from "../lib/markdown";
 import { deskInk } from "../lib/settings";
 import { formatChatSidebar } from "../lib/session";
-import { spawnPickerRows, toggleSpawnAllowlistId, orchestrateChipLabel, spawnAllowlistActive } from "../lib/spawn-allowlist";
-import { useStoreSelector } from "../lib/store";
+import { spawnPickerRows, toggleSpawnAllowlistId, orchestrateChipLabel, spawnAllowlistActive, type SpawnPickerRow } from "../lib/spawn-allowlist";
+import { vendorLeftoverBadge } from "../lib/orchestration-ui";
+import { useStoreSelector, type Store } from "../lib/store";
 import { sameComposerDesk, selectComposerDesk } from "../lib/store-select";
-import type { ChatImage, CrewMode } from "../lib/types";
+import type { ChatImage, CrewMode, Settings } from "../lib/types";
 import { isMediaNote, MediaFocus, MediaNoteCard, noteIsParked, videoNoteFor } from "./MediaFocus";
 import { parkMediaNote, usePhotoEdit } from "./PhotoEdit";
 import { crewModeLabel, hasCrewMode, orderedCrewModes, toggleCrewMode } from "../lib/workhorse-rules";
@@ -160,6 +161,82 @@ function CrewModeIcon({ mode, size = 12 }: { mode: CrewMode; size?: number }) {
         strokeLinecap="round"
       />
     </svg>
+  );
+}
+
+function selectSpawnPlans(store: Store) {
+  return {
+    grok: store.grokPlan,
+    codex: store.codexPlan,
+    claude: store.claudePlan,
+    cursor: store.cursorPlan,
+    gemini: store.geminiPlan,
+    custom: store.customPlans,
+  };
+}
+
+function sameSpawnPlans(a: ReturnType<typeof selectSpawnPlans>, b: ReturnType<typeof selectSpawnPlans>) {
+  return a.grok === b.grok && a.codex === b.codex && a.claude === b.claude &&
+    a.cursor === b.cursor && a.gemini === b.gemini && a.custom === b.custom;
+}
+
+function SpawnAllowlistMenu({
+  settings,
+  spawnRows,
+  spawnIds,
+  spawnFiltered,
+  spawnAllowlist,
+  setSpawnAllowlist,
+}: {
+  settings: Settings;
+  spawnRows: SpawnPickerRow[];
+  spawnIds: string[];
+  spawnFiltered: boolean;
+  spawnAllowlist: string[] | undefined;
+  setSpawnAllowlist: (ids: string[] | undefined) => void;
+}) {
+  const plans = useStoreSelector(selectSpawnPlans, sameSpawnPlans);
+  return (
+    <div className="composer-plus-menu composer-spawn-menu" role="menu">
+      <button
+        type="button"
+        className="plus-row"
+        role="menuitemcheckbox"
+        aria-checked={!spawnFiltered}
+        onClick={() => setSpawnAllowlist(undefined)}
+      >
+        <span className="spawn-check" aria-hidden="true">{!spawnFiltered ? "✓" : ""}</span>
+        <span className="plus-copy">
+          <strong>All bots</strong>
+          <em>Default for a new chat</em>
+        </span>
+      </button>
+      <hr />
+      {spawnRows.length === 0 ? (
+        <p className="composer-spawn-empty">Connect a vendor in Settings → LLMs.</p>
+      ) : (
+        spawnRows.map((row) => {
+          const checked = !spawnFiltered || Boolean(spawnAllowlist?.includes(row.id));
+          const leftover = vendorLeftoverBadge(row.id, plans, settings);
+          return (
+            <button
+              key={row.id}
+              type="button"
+              className="plus-row"
+              role="menuitemcheckbox"
+              aria-checked={checked}
+              onClick={() => setSpawnAllowlist(toggleSpawnAllowlistId(spawnAllowlist, row.id, spawnIds))}
+            >
+              <span className="spawn-check" aria-hidden="true">{checked ? "✓" : ""}</span>
+              <span className="plus-copy">
+                <strong>{row.name}</strong>
+              </span>
+              {leftover ? <span className="spawn-leftover">{leftover}</span> : null}
+            </button>
+          );
+        })
+      )}
+    </div>
   );
 }
 
@@ -1251,42 +1328,14 @@ export const Composer = memo(function Composer({
           </div>
         )}
         {spawnOpen && (
-          <div className="composer-plus-menu composer-spawn-menu" role="menu">
-            <button
-              type="button"
-              className="plus-row"
-              role="menuitemcheckbox"
-              aria-checked={!spawnFiltered}
-              onClick={() => setSpawnAllowlist(undefined)}
-            >
-              <span className="plus-copy">
-                <strong>All bots</strong>
-                <em>Default for a new chat</em>
-              </span>
-            </button>
-            <hr />
-            {spawnRows.length === 0 ? (
-              <p className="composer-spawn-empty">Connect a vendor in Settings → LLMs.</p>
-            ) : (
-              spawnRows.map((row) => {
-                const checked = !spawnFiltered || Boolean(session?.spawnAllowlist?.includes(row.id));
-                return (
-                  <button
-                    key={row.id}
-                    type="button"
-                    className="plus-row"
-                    role="menuitemcheckbox"
-                    aria-checked={checked}
-                    onClick={() => setSpawnAllowlist(toggleSpawnAllowlistId(session?.spawnAllowlist, row.id, spawnIds))}
-                  >
-                    <span className="plus-copy">
-                      <strong>{row.name}</strong>
-                    </span>
-                  </button>
-                );
-              })
-            )}
-          </div>
+          <SpawnAllowlistMenu
+            settings={settings}
+            spawnRows={spawnRows}
+            spawnIds={spawnIds}
+            spawnFiltered={spawnFiltered}
+            spawnAllowlist={session?.spawnAllowlist}
+            setSpawnAllowlist={setSpawnAllowlist}
+          />
         )}
         <div className="composer-tools">
         <button

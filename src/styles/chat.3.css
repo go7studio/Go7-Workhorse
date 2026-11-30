@@ -573,8 +573,51 @@
   margin: 7px 1px 0;
   color: var(--setup-muted);
   font-size: var(--text-11);
-  line-height: 1.3;
+  line-height: 1.35;
   text-shadow: none;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+}
+
+.setup-vendor-leftover {
+  color: var(--setup-faint);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-setup .setup-effort.setup-segment.setup-vendors > button {
+  flex: 1 0 auto;
+  white-space: nowrap;
+  gap: 5px;
+}
+
+.setup-auto-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-10);
+  background: color-mix(in srgb, var(--bg-solid) 94%, var(--setup-paper) 6%);
+}
+
+.setup-auto-card strong {
+  font-size: var(--text-12);
+  font-weight: 600;
+  color: var(--setup-ink);
+}
+
+.setup-auto-card span {
+  font-size: var(--text-11);
+  line-height: 1.4;
+  color: var(--setup-muted);
+}
+
+.setup-auto-card em {
+  font-style: normal;
+  font-size: var(--text-11);
+  color: var(--setup-faint);
 }
 
 .session-setup .setup-effort {
@@ -1348,6 +1391,78 @@
 .goal-action:hover { background: var(--bg-hover); color: var(--text); }
 .goal-action.primary-action { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); }
 .goal-action.quiet { color: var(--text-tertiary); }
+
+.goal-bar-toggle {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.goal-bar-caret {
+  color: var(--text-tertiary);
+}
+
+.goal-plan-steps {
+  grid-column: 1 / -1;
+  list-style: none;
+  margin: 4px 0 2px;
+  padding: 8px 0 0 18px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.goal-plan-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--text-11);
+  color: var(--text-secondary);
+}
+
+.goal-step-mark {
+  flex: 0 0 14px;
+  text-align: center;
+  color: var(--text-tertiary);
+  font-weight: 600;
+}
+
+.goal-plan-step.completed .goal-step-mark { color: var(--peer); }
+.goal-plan-step.running .goal-step-mark { color: var(--accent); }
+.goal-plan-step.failed .goal-step-mark,
+.goal-plan-step.blocked .goal-step-mark { color: var(--danger); }
+
+.goal-step-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goal-plan-step.completed .goal-step-title {
+  color: var(--text-tertiary);
+}
+
+.goal-step-worker {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: var(--text-11);
+  white-space: nowrap;
+}
+
+.goal-step-worker:hover {
+  color: var(--text);
+}
 
 @media (max-width: 760px) {
   .goal-bar { margin-inline: 16px; }

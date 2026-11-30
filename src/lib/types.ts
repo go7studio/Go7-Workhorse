@@ -151,6 +151,7 @@ export type ChatMessage = {
   fromTitle?: string;
   toolCallId?: string;
   toolStatus?: string;
+  toolDetail?: string;
   thought?: string;
   workedMs?: number;
   subagentSessionId?: string;
@@ -430,6 +431,8 @@ export type AgentRun = {
   doneWhen?: string;
   /** Exact shell command the worker should run before reporting complete. */
   verifyCommand?: string;
+  /** Recorded verification outcome when a slice defines verifyCommand. */
+  verification?: AgentVerification;
   /**
    * The access the desk handed this worker. A path-owned worker still launches
    * the vendor at Ask so writes reach preflight; the chat itself keeps this
@@ -484,6 +487,17 @@ export type FileLease = {
   path: string;
   fingerprint: string;
   claimedAt: number;
+};
+
+export type AgentVerificationStatus = "passed" | "failed" | "unverified" | "skipped";
+
+export type AgentVerification = {
+  command: string;
+  status: AgentVerificationStatus;
+  exitCode?: number;
+  output?: string;
+  source: "harness" | "worker-tool" | "missing";
+  checkedAt: number;
 };
 
 export type WorkhorseWorkerRun = AgentRun & { kind?: "workhorse" };
@@ -1092,6 +1106,34 @@ export type CrewSettings = {
   enabled: boolean;
 };
 
+export type ApiToolAuthScheme = "bearer" | "x-api-key" | "header" | "lovart-hmac";
+
+export type ApiToolMethod = "GET" | "POST" | "PUT" | "DELETE";
+
+export type ApiToolAction = {
+  name: string;
+  description: string;
+  method: ApiToolMethod;
+  path: string;
+  defaultBody?: Record<string, unknown>;
+  saveBinaryOutput?: boolean;
+};
+
+export type ApiToolConfig = {
+  id: string;
+  name: string;
+  description: string;
+  baseUrl: string;
+  authScheme: ApiToolAuthScheme;
+  authHeaderName?: string;
+  apiKey: string;
+  credentialId?: string;
+  enabled?: boolean;
+  runtimeIds?: McpRuntimeId[];
+  actions: ApiToolAction[];
+  createdAt?: number;
+};
+
 export type Settings = {
   profile: Profile;
   llms: {
@@ -1104,6 +1146,8 @@ export type Settings = {
   };
   customBots: CustomBot[];
   mcpServers: McpServerConfig[];
+  /** Non-LLM tool / generation APIs (art, image, audio, video, REST). Secrets live in the vault. */
+  apiTools?: ApiToolConfig[];
   /** Desk default for inbound work. Only the person may tighten it. */
   access: DeskAccess;
   usageBudgets: Partial<Record<ProviderId, number>>;

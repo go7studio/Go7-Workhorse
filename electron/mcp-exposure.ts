@@ -87,6 +87,8 @@ export const EXTERNAL_RUNTIME_FORBIDDEN = [
   "workhorse_probe_runtime",
   "workhorse_list_skills",
   "workhorse_read_skill",
+  "workhorse_list_api_tools",
+  "workhorse_call_api_tool",
 ] as const;
 
 /**

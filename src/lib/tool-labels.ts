@@ -34,6 +34,8 @@ const TOOL_NAMES: Record<string, { title: string; kind?: PeerToolKind; verb?: st
   delete_reference: { title: "Remove reference" },
   list_skills: { title: "List skills" },
   read_skill: { title: "Read skill" },
+  list_api_tools: { title: "List API tools" },
+  call_api_tool: { title: "Call API tool", kind: "call", verb: "Calling" },
   list_projects: { title: "List projects" },
   create_project: { title: "Create project" },
   move_chat: { title: "Move chat" },

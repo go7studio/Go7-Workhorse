@@ -1,6 +1,7 @@
 import { chromeAccessDecision, chromeAccessPromptLabel } from "../lib/background-browser";
 import { CHROME_ACCESS_QUESTION } from "../lib/browser-access";
-import { useStore } from "../lib/store";
+import { useStoreSelector } from "../lib/store";
+import { sameChromeAccessDesk, selectChromeAccessDesk } from "../lib/store-select";
 
 /**
  * In-chat Chrome access prompt for browser tools.
@@ -8,10 +9,12 @@ import { useStore } from "../lib/store";
  * Both stay after a restart. Decline starts the headless session.
  */
 export function ChromeAccessCard() {
-  const { chromeAccessPrompt, answerChromeAccess, sessions, settings } = useStore();
+  const { chromeAccessPrompt, session, deskAlways, answerChromeAccess } = useStoreSelector(
+    selectChromeAccessDesk,
+    sameChromeAccessDesk,
+  );
   if (!chromeAccessPrompt?.sessionId) return null;
-  const session = sessions.find((item) => item.id === chromeAccessPrompt.sessionId);
-  if (chromeAccessDecision({ sessionAccess: session?.chromeAccess, deskAlways: settings.chromeAlways }) !== "unset") {
+  if (chromeAccessDecision({ sessionAccess: session?.chromeAccess, deskAlways }) !== "unset") {
     return null;
   }
   const label = chromeAccessPromptLabel(session?.title);

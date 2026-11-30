@@ -3,6 +3,7 @@ import { filterDeskSkills, skillBodyFromMarkdown } from "../lib/skills-catalog";
 import { useStore } from "../lib/store";
 import type { SkillOrigin } from "../lib/types";
 import { MessageBody } from "./MessageBody";
+import { ApiToolsPane } from "./ApiToolsPane";
 import { McpServersPane } from "./McpServersPane";
 
 const FILTERS: { id: "all" | SkillOrigin; label: string }[] = [
@@ -139,6 +140,8 @@ export function SkillsPane() {
   return (
     <>
       <McpServersPane />
+      <div className="settings-section-divider" />
+      <ApiToolsPane />
       <div className="settings-section-divider" />
       <div className="settings-group">
         <SwitchRow

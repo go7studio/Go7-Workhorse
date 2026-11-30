@@ -6,6 +6,7 @@ import { cursorFamilyId } from "../lib/cursor-catalog";
 import { agyWatchKey, type AgyWatchKey } from "../lib/agy-usage";
 import { cursorWatchLane, type CursorWatchKey } from "../lib/cursor-lane";
 import { contextWindowFor, contextWindowsFor, defaultModel, effortsFor, formatWindow, modelName, modelsForPicker, supportsFastMode, withEffort } from "../lib/models";
+import { vendorLeftoverBadge } from "../lib/orchestration-ui";
 import { hasAttachedLlm, vendorEnabled, vendorLabel, vendorTint } from "../lib/settings";
 import { BLENDER_PRESET, presetOn } from "../lib/environment-presets";
 import { sessionEnvironmentKind } from "../lib/session-environment";
@@ -205,6 +206,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
               {SETUP_VENDORS.filter((id) => vendorEnabled(settings.llms[id])).map((id) => {
                 const on = session.routingMode !== "auto" && session.provider === id;
                 const tint = vendorTint(id, settings.llms[id]);
+                const pct = vendorLeftoverBadge(id, tidePlans, settings);
                 return (
                   <button
                     key={id}
@@ -216,6 +218,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                   >
                     <span className="setup-provider-dot" aria-hidden="true" />
                     {vendorLabel(id, settings.llms[id])}
+                    {pct ? <span className="setup-vendor-leftover">{pct}</span> : null}
                   </button>
                 );
               })}
@@ -224,24 +227,28 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                   Attach LLM
                 </button>
               )}
-              {settings.customBots.filter((bot) => customBotEnabled(bot)).map((bot) => (
-                <button
-                  key={bot.id}
-                  className={`custom${session.customBotId === bot.id ? " on" : ""}`}
-                  type="button"
-                  aria-selected={session.customBotId === bot.id}
-                  style={{ ["--setup-chip" as string]: bot.color }}
-                  onClick={() =>
-                    // Keep the model the chat is already on when this connection
-                    // serves it, so switching back does not silently demote a
-                    // chat from an approved model to the bot's default.
-                    setSessionModel("custom", customBotModels(bot).includes(session.model) ? session.model : bot.model, bot.id)
-                  }
-                >
-                  <span className="setup-provider-dot" aria-hidden="true" />
-                  {bot.name}
-                </button>
-              ))}
+              {settings.customBots.filter((bot) => customBotEnabled(bot)).map((bot) => {
+                const pct = vendorLeftoverBadge(`bot:${bot.id}`, tidePlans, settings);
+                return (
+                  <button
+                    key={bot.id}
+                    className={`custom${session.customBotId === bot.id ? " on" : ""}`}
+                    type="button"
+                    aria-selected={session.customBotId === bot.id}
+                    style={{ ["--setup-chip" as string]: bot.color }}
+                    onClick={() =>
+                      // Keep the model the chat is already on when this connection
+                      // serves it, so switching back does not silently demote a
+                      // chat from an approved model to the bot's default.
+                      setSessionModel("custom", customBotModels(bot).includes(session.model) ? session.model : bot.model, bot.id)
+                    }
+                  >
+                    <span className="setup-provider-dot" aria-hidden="true" />
+                    {bot.name}
+                    {pct ? <span className="setup-vendor-leftover">{pct}</span> : null}
+                  </button>
+                );
+              })}
             </div>
             {routeLabel ? <p className="setup-note">{routeLabel}</p> : null}
           </div>
@@ -251,7 +258,18 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
             {/* A custom chat's models are the ones approved on its own bot, not
                 a stock catalogue. One connection can serve several — Synthetic
                 sells many behind one key — and this is where a chat picks. */}
-            {session.provider === "custom" ? (
+            {session.routingMode === "auto" ? (
+              <div className="setup-auto-card" role="status" aria-live="polite">
+                <strong>
+                  Auto picks {modelName(session.provider, session.model)}
+                </strong>
+                <span>
+                  {session.routingDecision?.reason
+                    || "Workhorse chooses the connected model with the best fit and headroom for each turn."}
+                </span>
+                <em>Choose a provider above to pin a specific model.</em>
+              </div>
+            ) : session.provider === "custom" ? (
               <div className="setup-effort setup-models setup-model-list" role="listbox" aria-label="Model">
                 {customBotModels(bot).map((id) => {
                   const on = session.model === id;

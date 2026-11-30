@@ -365,6 +365,7 @@ type WorkhorseBridge = {
     };
   }) => Promise<{ text?: string; stopReason?: string }>;
   probeMcpServer?: (serverName: string) => Promise<import("./lib/types").McpProbeResult>;
+  testApiTool?: (tool: import("./lib/types").ApiToolConfig) => Promise<{ ok: boolean; message: string }>;
   customCancel: (sessionId: string) => Promise<void>;
   onCustomEvent: (handler: (event: GrokBridgeEvent) => void) => () => void;
   listVendorModels: () => Promise<Record<import("./lib/types").ProviderId, import("./lib/models").ModelInfo[]>>;
@@ -480,6 +481,12 @@ type WorkhorseBridge = {
   endWindowDrag?: () => void;
   deskOpenLocalPath?: (path: string, kind?: "image" | "video") => Promise<boolean>;
   deskRevealLocalPath?: (path: string) => Promise<boolean>;
+  runVerifyCommand?: (input: { command: string; cwd: string; timeoutMs?: number }) => Promise<{
+    ok: boolean;
+    exitCode: number | null;
+    output: string;
+    timedOut: boolean;
+  }>;
   localMediaCreate?: (input: {
     hostId: string;
     capability: string;

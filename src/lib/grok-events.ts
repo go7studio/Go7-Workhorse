@@ -19,6 +19,13 @@ export type CompactRowInput = {
 };
 
 const TOOL_LINE_LIMIT = 180;
+const TOOL_DETAIL_LIMIT = 2400;
+
+function trimToolDetail(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > TOOL_DETAIL_LIMIT ? `${trimmed.slice(0, TOOL_DETAIL_LIMIT - 1)}…` : trimmed;
+}
 
 /** True only for real line breaks. Do not treat Windows `\nothing.md` as a newline. */
 export function hasLineBreak(value: string): boolean {
@@ -349,6 +356,7 @@ export function upsertToolMessage(messages: ChatMessage[], event: ToolRowInput, 
   const incoming = wasSubagentSpawn
     ? event.title.trim() || event.detail.trim()
     : event.detail.trim();
+  const nextDetail = trimToolDetail(incoming) || previous?.toolDetail;
   const usable =
     incoming && incoming.length <= TOOL_LINE_LIMIT && !hasLineBreak(incoming)
       ? incoming
@@ -358,7 +366,9 @@ export function upsertToolMessage(messages: ChatMessage[], event: ToolRowInput, 
   const text = formatToolLine(title, event.status, usable);
   if (existing >= 0) {
     return messages.map((message, index) =>
-      index === existing ? { ...message, text, toolStatus: event.status, createdAt: now } : message,
+      index === existing
+        ? { ...message, text, toolStatus: event.status, ...(nextDetail ? { toolDetail: nextDetail } : {}), createdAt: now }
+        : message,
     );
   }
   return [
@@ -369,6 +379,7 @@ export function upsertToolMessage(messages: ChatMessage[], event: ToolRowInput, 
       kind: "tool",
       toolCallId: event.toolCallId,
       toolStatus: event.status,
+      ...(nextDetail ? { toolDetail: nextDetail } : {}),
       text,
       createdAt: now,
     },

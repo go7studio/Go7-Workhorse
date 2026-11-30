@@ -380,7 +380,7 @@ c341ff4261e1  .work-pop > summary::before
 10e743865424  .work-draft
 dd54efae43e6  .work-draft-label
 bd4c95de08aa  .work-draft-text
-6c122ac5e82a  .work-body
+91467debf00c  .work-body
 5d5dd8e3a10a  .work-body .thought
 c9ba435a4b08  .work-step[data-kind="thought"] .thought-live
 87c688c10487  .work-fold
@@ -427,7 +427,7 @@ b1b8dcfd2ed0  .subagent-turn.turn.user .say
 73750255c6d0  .tool-line.failed .tool-name, .tool-line.failed .tool-status
 5ea5daf0d9f1  .turn.tool .say
 cc6844e70730  .turn.compact .say
-991a2bd21499  .tool-line
+a2b0c6c7d6e5  .tool-line
 216dc0dd3eb7  .tool-name
 02f97e49c4f8  .tool-status
 73750255c6d0  .tool-status.failed

@@ -869,16 +869,72 @@
   white-space: pre-wrap;
 }
 
+@keyframes work-dissolve {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .work-body {
-  margin-top: 8px;
-  padding: 10px 12px;
+  margin-top: 4px;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-10);
-  background: color-mix(in srgb, var(--bg-solid) 72%, transparent);
+  gap: 2px;
+  border: 0;
+  border-radius: 0;
+  background: none;
   animation: work-open 220ms var(--ease);
+}
+
+.work-label,
+.work-fold > summary,
+.work-tagline {
+  font-size: var(--text-13);
+  font-weight: 590;
+  line-height: var(--leading-13);
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+}
+
+.work-arrive {
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 420ms var(--ease), transform 420ms var(--ease);
+}
+
+.work-arrive.is-in {
+  opacity: 1;
+  transform: none;
+}
+
+.work-tagline {
+  display: inline-block;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 280ms var(--ease), transform 280ms var(--ease);
+}
+
+.work-tagline.is-in {
+  opacity: 1;
+  transform: none;
+}
+
+.work-come {
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition: max-height 160ms linear, opacity 140ms linear;
+}
+
+.work-come.is-open {
+  max-height: var(--come-max, 220px);
+  opacity: 1;
 }
 
 .work-body .thought {
@@ -1172,9 +1228,13 @@
   align-items: baseline;
   gap: 8px;
   margin: 0;
-  font-size: var(--text-12);
-  line-height: 1.35;
-  color: var(--text-tertiary);
+  width: fit-content;
+  max-width: 100%;
+  font-size: var(--text-13);
+  font-weight: 590;
+  line-height: var(--leading-13);
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
 }
 
 .tool-name {
@@ -3844,11 +3904,14 @@
 .tool-line-wrap {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   min-width: 0;
+  max-width: 100%;
 }
 
 .tool-line-btn {
-  width: 100%;
+  width: fit-content;
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: none;
@@ -3856,6 +3919,26 @@
   color: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.tool-detail {
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  width: fit-content;
+  max-width: 100%;
+  transition: max-height 160ms linear, opacity 140ms linear;
+}
+
+.tool-detail.is-open {
+  max-height: 196px;
+  opacity: 1;
+}
+
+.tool-detail-clip {
+  overflow: hidden;
+  width: fit-content;
+  max-width: 100%;
 }
 
 .tool-line-btn:hover .tool-name {
@@ -3871,13 +3954,17 @@
 .tool-detail-box {
   margin: 4px 0 6px;
   padding: 8px 10px;
+  width: max-content;
+  max-width: 100%;
   border: 1px solid var(--line);
   border-radius: var(--radius-6);
   background: var(--bg-hover);
   color: var(--text-secondary);
   font-family: var(--mono);
-  font-size: var(--text-11);
-  line-height: 1.45;
+  font-size: var(--text-13);
+  font-weight: 590;
+  line-height: var(--leading-13);
+  letter-spacing: 0.01em;
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 180px;

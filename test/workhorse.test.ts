@@ -6660,32 +6660,32 @@ test("transcript groups tools and thoughts above the final reply", () => {
   assert.match(popout, /work-step/);
   assert.match(popout, /groupWorkRows/);
   assert.match(popout, /isActiveWorkRow/);
-  assert.match(popout, /reveal=\{tailIndex === packed\.tail\.length - 1\}/);
+  assert.match(popout, /reveal=\{rowIndex === rows.length - 1\}/);
   assert.match(popout, /useStartOpen/);
   assert.match(popout, /fold\.current\.open = true/);
   assert.match(popout, /foldOpen/);
-  assert.match(popout, /<details className="work-pop" data-state=\{state\} onToggle=\{onBodyToggle\}>/);
+  assert.match(popout, /className="work-pop"/);
+  assert.match(popout, /open=\{bodyOpen\}/);
   assert.doesNotMatch(popout, /<details className="work-pop" open=\{live\}>/);
   assert.match(popout, /bodyOpen && hasInner/);
-  assert.match(popout, /earlierOpen \?/);
-  assert.match(popout, /namedWorkSummary\(otherTools/);
+  assert.match(popout, /useFoldOpen\(true\)/);
   assert.match(popout, /namedCrewSummary\(crewWorkers/);
   assert.match(popout, /closedWorkSummary/);
   assert.doesNotMatch(popout, /1 \? "subagent" : "subagents"/);
   assert.doesNotMatch(popout, /1 \? "tool" : "tools"/);
   assert.match(
     readFileSync(path.join(ROOT, "docs", "FEATURES.md"), "utf8"),
-    /Working · 19s · Read GOAL\.md/,
+    /Working · 19s/,
   );
   assert.match(
     readFileSync(path.join(ROOT, "docs", "FEATURES.md"), "utf8"),
-    /Worked 38s · Hazel · Piper/,
+    /Worked for 38s · Hazel · Piper/,
   );
-  assert.match(popout, /packWorkRows/);
-  assert.match(popout, /earlierWorkLabel/);
-  assert.match(popout, /data-kind="earlier"/);
+  assert.doesNotMatch(popout, /packWorkRows/);
+  assert.doesNotMatch(popout, /earlierWorkLabel/);
+  assert.doesNotMatch(popout, /data-kind="earlier"/);
   assert.match(popout, /count === 1/);
-  assert.match(popout, /\{count\} tools/);
+  assert.match(popout, /toolGroupLabel/);
   assert.match(popout, /peer-work/);
   assert.match(popout, /talkingToSummary/);
   assert.match(popout, /spawn_agent/);

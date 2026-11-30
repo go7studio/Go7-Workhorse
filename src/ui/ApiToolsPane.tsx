@@ -28,6 +28,8 @@ type ApiToolEditorState = {
   authScheme: ApiToolAuthScheme;
   authHeaderName: string;
   apiKey: string;
+  lovartAccessKey: string;
+  lovartSecretKey: string;
   credentialId?: string;
   clearSavedKey: boolean;
   enabled: boolean;
@@ -57,6 +59,8 @@ function editorFromConfig(tool: ApiToolConfig, editingId: string | null): ApiToo
     authScheme: tool.authScheme ?? "bearer",
     authHeaderName: tool.authHeaderName ?? "",
     apiKey: "",
+    lovartAccessKey: "",
+    lovartSecretKey: "",
     credentialId: tool.credentialId,
     clearSavedKey: false,
     enabled: tool.enabled !== false,
@@ -110,7 +114,15 @@ function buildConfigFromEditor(editor: ApiToolEditorState): { config?: ApiToolCo
   if (editor.authScheme === "header" && !editor.authHeaderName.trim()) {
     return { error: "Enter a custom header name." };
   }
-  const nextApiKey = editor.apiKey.trim();
+  let nextApiKey = editor.apiKey.trim();
+  if (editor.authScheme === "lovart-hmac") {
+    const ak = editor.lovartAccessKey.trim();
+    const sk = editor.lovartSecretKey.trim();
+    if ((ak && !sk) || (!ak && sk)) {
+      return { error: "Enter both Lovart Access Key and Secret Key." };
+    }
+    if (ak && sk) nextApiKey = `${ak}:${sk}`;
+  }
   const credentialId = editor.clearSavedKey ? undefined : editor.credentialId;
   const candidate: ApiToolConfig = {
     id: editor.id,
@@ -255,7 +267,7 @@ export function ApiToolsPane() {
             <input
               value={editor.name}
               onChange={(event) => setEditor((cur) => (cur ? { ...cur, name: event.target.value } : cur))}
-              placeholder="Lovecraft"
+              placeholder="Lovart"
             />
           </label>
           <label>
@@ -263,7 +275,7 @@ export function ApiToolsPane() {
             <input
               value={editor.baseUrl}
               onChange={(event) => setEditor((cur) => (cur ? { ...cur, baseUrl: event.target.value } : cur))}
-              placeholder="https://api.lovecraft.ai/v1"
+              placeholder="https://lgw.lovart.ai"
             />
           </label>
           <label className="mcp-wide-field">
@@ -285,6 +297,7 @@ export function ApiToolsPane() {
               <option value="bearer">Authorization: Bearer</option>
               <option value="x-api-key">x-api-key header</option>
               <option value="header">Custom header</option>
+              <option value="lovart-hmac">Lovart AK/SK (HMAC-SHA256)</option>
             </select>
           </label>
           {editor.authScheme === "header" ? (
@@ -301,18 +314,47 @@ export function ApiToolsPane() {
           ) : (
             <div />
           )}
-          <label className="mcp-wide-field">
-            <span>API key (stored encrypted in OS credential vault)</span>
-            <input
-              type="password"
-              autoComplete="off"
-              value={editor.apiKey}
-              onChange={(event) =>
-                setEditor((cur) => (cur ? { ...cur, apiKey: event.target.value, clearSavedKey: false } : cur))
-              }
-              placeholder={hasSavedKey ? "Key saved in vault — leave blank to keep" : "Paste API key…"}
-            />
-          </label>
+          {editor.authScheme === "lovart-hmac" ? (
+            <>
+              <label>
+                <span>Access key (LOVART_ACCESS_KEY)</span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={editor.lovartAccessKey}
+                  onChange={(event) =>
+                    setEditor((cur) => (cur ? { ...cur, lovartAccessKey: event.target.value, clearSavedKey: false } : cur))
+                  }
+                  placeholder={hasSavedKey ? "Saved in vault — enter both to replace" : "Paste Access Key…"}
+                />
+              </label>
+              <label>
+                <span>Secret key (LOVART_SECRET_KEY)</span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={editor.lovartSecretKey}
+                  onChange={(event) =>
+                    setEditor((cur) => (cur ? { ...cur, lovartSecretKey: event.target.value, clearSavedKey: false } : cur))
+                  }
+                  placeholder={hasSavedKey ? "Saved in vault — enter both to replace" : "Paste Secret Key…"}
+                />
+              </label>
+            </>
+          ) : (
+            <label className="mcp-wide-field">
+              <span>API key (stored encrypted in OS credential vault)</span>
+              <input
+                type="password"
+                autoComplete="off"
+                value={editor.apiKey}
+                onChange={(event) =>
+                  setEditor((cur) => (cur ? { ...cur, apiKey: event.target.value, clearSavedKey: false } : cur))
+                }
+                placeholder={hasSavedKey ? "Key saved in vault — leave blank to keep" : "Paste API key…"}
+              />
+            </label>
+          )}
         </div>
 
         {hasSavedKey ? (
@@ -469,7 +511,7 @@ export function ApiToolsPane() {
         <div>
           <strong>API tools</strong>
           <p className="row-meta">
-            Connect non-LLM generating APIs (Lovecraft art, MiniMax media, Fal.ai, ElevenLabs, custom REST). Stored encrypted and exposed as tools — never added to LLM pickers or Auto routing.
+            Connect non-LLM generating APIs (Lovart art, MiniMax media, Fal.ai, ElevenLabs, custom REST). Stored encrypted and exposed as tools — never added to LLM pickers or Auto routing.
           </p>
         </div>
       </div>

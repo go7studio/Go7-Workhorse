@@ -21,33 +21,57 @@ export type ApiToolPreset = {
 
 export const API_TOOL_PRESETS: readonly ApiToolPreset[] = [
   {
-    id: "lovecraft",
-    name: "Lovecraft",
-    description: "Art & image generation tool API",
-    baseUrl: "https://api.lovecraft.ai/v1",
-    authScheme: "bearer",
-    hint: "Generative art & image creation API key (never added to LLM pickers).",
+    id: "lovart",
+    name: "Lovart",
+    description: "Lovart Agent OpenAPI (image, video, audio & 3D generation)",
+    baseUrl: "https://lgw.lovart.ai",
+    authScheme: "lovart-hmac",
+    hint: "Lovart Access Key + Secret Key (HMAC-SHA256). Runs in Unlimited mode by default; never added to LLM pickers.",
     actions: [
       {
-        name: "generate_image",
-        description: "Generate art or images from a text prompt and style options.",
+        name: "query_mode",
+        description: "Query current billing mode (unlimited/fast) and available models.",
         method: "POST",
-        path: "/images/generations",
-        saveBinaryOutput: true,
+        path: "/v1/openapi/mode/query",
+        defaultBody: {},
       },
       {
-        name: "generate_variation",
-        description: "Create a stylistic variation of an artwork.",
+        name: "set_mode",
+        description: "Set billing mode (unlimited=true for free queued, false for fast credits).",
         method: "POST",
-        path: "/images/variations",
-        saveBinaryOutput: true,
+        path: "/v1/openapi/mode/set",
+        defaultBody: { unlimited: true },
       },
       {
-        name: "upscale",
-        description: "Upscale or refine a generated image.",
+        name: "create_project",
+        description: "Create a Lovart project container and return its project_id.",
         method: "POST",
-        path: "/images/upscale",
-        saveBinaryOutput: true,
+        path: "/v1/openapi/project/save",
+        defaultBody: { project_id: "", canvas: "", project_cover_list: [], pic_count: 0, project_type: 3 },
+      },
+      {
+        name: "chat",
+        description: "Start or continue a Lovart generation thread (prompt, project_id, optional mode/tool_config).",
+        method: "POST",
+        path: "/v1/openapi/chat",
+      },
+      {
+        name: "status",
+        description: "Check generation thread status via query parameter thread_id.",
+        method: "GET",
+        path: "/v1/openapi/chat/status",
+      },
+      {
+        name: "result",
+        description: "Fetch completed Lovart thread items and artifact URLs via query parameter thread_id.",
+        method: "GET",
+        path: "/v1/openapi/chat/result",
+      },
+      {
+        name: "validate_project",
+        description: "Validate an existing Lovart project_id via query parameter project_id.",
+        method: "GET",
+        path: "/v1/openapi/project/validate",
       },
     ],
   },
@@ -230,7 +254,7 @@ function normalizeMethod(raw: unknown): ApiToolMethod {
 }
 
 function normalizeAuthScheme(raw: unknown): ApiToolAuthScheme {
-  if (raw === "bearer" || raw === "x-api-key" || raw === "header") return raw;
+  if (raw === "bearer" || raw === "x-api-key" || raw === "header" || raw === "lovart-hmac") return raw;
   return "bearer";
 }
 

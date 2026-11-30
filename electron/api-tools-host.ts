@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -19,7 +20,60 @@ function resolveSecret(tool: ApiToolConfig, vault?: CredentialStore): string {
   return tool.credentialId ? vault?.get(tool.credentialId) ?? "" : "";
 }
 
-function authHeaders(tool: ApiToolConfig, secret: string): Record<string, string> {
+function parseLovartHmacSecret(raw: string): { accessKey: string; secretKey: string } | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const kvAccess = trimmed.match(/LOVART_ACCESS_KEY\s*=\s*["']?([^\s"'\n]+)/i)?.[1]?.trim();
+  const kvSecret = trimmed.match(/LOVART_SECRET_KEY\s*=\s*["']?([^\s"'\n]+)/i)?.[1]?.trim();
+  if (kvAccess && kvSecret) return { accessKey: kvAccess, secretKey: kvSecret };
+  const sep = trimmed.indexOf(":");
+  if (sep > 0) {
+    const accessKey = trimmed.slice(0, sep).trim();
+    const secretKey = trimmed.slice(sep + 1).trim();
+    if (accessKey && secretKey) return { accessKey, secretKey };
+  }
+  return null;
+}
+
+function lovartHmacHeaders(method: string, url: string, secret: string): Record<string, string> {
+  const pair = parseLovartHmacSecret(secret);
+  if (!pair) {
+    throw new Error("Lovart HMAC credentials must include both Access Key and Secret Key (ACCESS_KEY:SECRET_KEY).");
+  }
+  const ts = String(Math.floor(Date.now() / 1000));
+  const parsed = new URL(url);
+  const signPath = parsed.pathname;
+  const sig = crypto
+    .createHmac("sha256", pair.secretKey)
+    .update(`${method}\n${signPath}\n${ts}`)
+    .digest("hex");
+  const headers: Record<string, string> = {
+    "X-Access-Key": pair.accessKey,
+    "X-Timestamp": ts,
+    "X-Signature": sig,
+    "X-Signed-Method": method,
+    "X-Signed-Path": signPath,
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) LovartAgentSkill/1.0",
+  };
+  if (method === "POST") {
+    headers["Idempotency-Key"] = crypto.randomUUID().replace(/-/g, "");
+  }
+  return headers;
+}
+
+function secretsToRedact(tool: ApiToolConfig, secret: string): string[] {
+  const out = [secret];
+  if (tool.authScheme === "lovart-hmac") {
+    const pair = parseLovartHmacSecret(secret);
+    if (pair) out.push(pair.accessKey, pair.secretKey);
+  }
+  return out;
+}
+
+function authHeaders(tool: ApiToolConfig, secret: string, method: string, url: string): Record<string, string> {
+  if (tool.authScheme === "lovart-hmac") {
+    return lovartHmacHeaders(method, url, secret);
+  }
   if (tool.authScheme === "x-api-key") {
     return { "x-api-key": secret };
   }
@@ -146,16 +200,28 @@ export async function executeApiToolCall(input: {
   const timer = setTimeout(() => controller.abort(), timeout);
   const fetcher = input.fetchImpl ?? fetch;
 
+  const redactList = secretsToRedact(tool, secret);
+  let authHdrs: Record<string, string>;
+  try {
+    authHdrs = authHeaders(tool, secret, action.method, url);
+  } catch (err) {
+    return {
+      ok: false,
+      tool: tool.name,
+      action: action.name,
+      error: redactApiToolSecrets(err instanceof Error ? err.message : String(err), redactList),
+    };
+  }
   const headers: Record<string, string> = {
     Accept: "*/*",
-    ...customHttpIdentityHeaders(tool.baseUrl),
-    ...authHeaders(tool, secret),
+    ...(tool.authScheme === "lovart-hmac" ? {} : customHttpIdentityHeaders(tool.baseUrl)),
+    ...authHdrs,
   };
 
   let bodyStr: string | undefined;
   if (action.method !== "GET" && action.method !== "DELETE") {
     const merged = { ...(action.defaultBody ?? {}), ...(input.body ?? {}) };
-    if (Object.keys(merged).length > 0) {
+    if (action.defaultBody !== undefined || Object.keys(merged).length > 0) {
       headers["Content-Type"] = "application/json";
       bodyStr = JSON.stringify(merged);
     }
@@ -207,7 +273,7 @@ export async function executeApiToolCall(input: {
     const rawText = await response.text();
     const cleanText = redactApiToolSecrets(
       rawText.length <= MAX_TEXT_CHARS ? rawText : `${rawText.slice(0, MAX_TEXT_CHARS)}\n…(truncated)`,
-      [secret],
+      redactList,
     );
     let data: unknown = undefined;
     if (contentType.includes("json") || cleanText.startsWith("{") || cleanText.startsWith("[")) {
@@ -242,7 +308,7 @@ export async function executeApiToolCall(input: {
       ok: false,
       tool: tool.name,
       action: action.name,
-      error: redactApiToolSecrets(rawMsg, [secret]),
+      error: redactApiToolSecrets(rawMsg, redactList),
     };
   } finally {
     clearTimeout(timer);
@@ -265,20 +331,42 @@ export async function testApiToolConfig(input: {
   if (!input.tool.actions.length) {
     return { ok: false, message: "Add at least one action endpoint." };
   }
-  const probeAction = input.tool.actions.find(
+  const redactList = secretsToRedact(input.tool, secret);
+  const hmacProbe =
+    input.tool.authScheme === "lovart-hmac"
+      ? input.tool.actions.find(
+          (action) => action.method === "POST" && /query_mode|mode\/query/i.test(`${action.name} ${action.path}`) && !/\{[^}]+\}/.test(action.path),
+        )
+      : undefined;
+  const getProbe = input.tool.actions.find(
     (action) => action.method === "GET" && !/\{[^}]+\}/.test(action.path),
   );
+  const probeAction = hmacProbe ?? getProbe;
+  const method = probeAction ? probeAction.method : "OPTIONS";
   const targetUrl = probeAction ? resolveApiToolUrl(safeBase, probeAction.path) : safeBase;
+  let authHdrs: Record<string, string>;
+  try {
+    authHdrs = authHeaders(input.tool, secret, method, targetUrl);
+  } catch (err) {
+    return { ok: false, message: redactApiToolSecrets(err instanceof Error ? err.message : String(err), redactList) };
+  }
   const fetcher = input.fetchImpl ?? fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   try {
+    const headers: Record<string, string> = {
+      ...(input.tool.authScheme === "lovart-hmac" ? {} : customHttpIdentityHeaders(safeBase)),
+      ...authHdrs,
+    };
+    let body: string | undefined;
+    if (probeAction && probeAction.method !== "GET" && probeAction.method !== "DELETE") {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(probeAction.defaultBody ?? {});
+    }
     const response = await fetcher(targetUrl, {
-      method: probeAction ? "GET" : "OPTIONS",
-      headers: {
-        ...customHttpIdentityHeaders(safeBase),
-        ...authHeaders(input.tool, secret),
-      },
+      method,
+      headers,
+      ...(body !== undefined ? { body } : {}),
       signal: controller.signal,
     });
     if (response.status === 401 || response.status === 403) {
@@ -287,13 +375,24 @@ export async function testApiToolConfig(input: {
     if (probeAction && !response.ok) {
       return { ok: false, message: `${input.tool.name}: Probe returned HTTP ${response.status}.` };
     }
+    if (hmacProbe) {
+      const txt = redactApiToolSecrets(await response.text(), redactList);
+      try {
+        const parsed = JSON.parse(txt) as { code?: unknown; message?: unknown };
+        if (typeof parsed.code === "number" && parsed.code !== 0) {
+          return { ok: false, message: `${input.tool.name}: ${String(parsed.message ?? `code ${parsed.code}`)}` };
+        }
+      } catch {
+        // non-JSON ok response
+      }
+    }
     return {
       ok: true,
       message: `${input.tool.name} is reachable (${response.status}) with key saved and ${input.tool.actions.length} action${input.tool.actions.length === 1 ? "" : "s"} configured.`,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, message: redactApiToolSecrets(msg, [secret]) };
+    return { ok: false, message: redactApiToolSecrets(msg, redactList) };
   } finally {
     clearTimeout(timer);
   }

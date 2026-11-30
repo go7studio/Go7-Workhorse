@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -155,32 +156,32 @@ test("Part A: deskCallRowForCatalogModel and reassignCandidates include secondar
 });
 
 test("Part B: API tool normalization, URL safety, presets, and encrypted CredentialStore storage", () => {
-  assert.ok(API_TOOL_PRESETS.some((preset) => preset.id === "lovecraft"));
+  assert.ok(API_TOOL_PRESETS.some((preset) => preset.id === "lovart"));
   assert.ok(API_TOOL_PRESETS.some((preset) => preset.id === "minimax-media"));
 
-  const lovecraft = apiToolPresetDraft("lovecraft");
-  lovecraft.baseUrl = "http://127.0.0.1:4100/v1";
-  lovecraft.apiKey = "lc-live-secret-token";
+  const lovart = apiToolPresetDraft("lovart");
+  lovart.baseUrl = "http://127.0.0.1:4100/v1";
+  lovart.apiKey = "lc-live-secret-token";
 
   const badRemoteHttp: ApiToolConfig = {
-    ...lovecraft,
+    ...lovart,
     id: "bad-http",
     name: "Insecure",
     baseUrl: "http://example.com/v1",
   };
-  const normalized = normalizeApiTools([lovecraft, badRemoteHttp]);
+  const normalized = normalizeApiTools([lovart, badRemoteHttp]);
   assert.equal(normalized.length, 1);
-  assert.equal(normalized[0]?.id, lovecraft.id);
+  assert.equal(normalized[0]?.id, lovart.id);
 
   // URL template & security guards
   const expanded = resolveApiToolUrl(
-    "https://api.lovecraft.ai/v1/sub",
+    "https://api.lovart.ai/v1/sub",
     "/jobs/{jobId}",
     { jobId: "art 42" },
     { format: "png" },
   );
-  assert.equal(expanded, "https://api.lovecraft.ai/v1/sub/jobs/art%2042?format=png");
-  assert.throws(() => resolveApiToolUrl("https://api.lovecraft.ai/v1", "/../../etc/passwd"), /Invalid API tool action path/);
+  assert.equal(expanded, "https://api.lovart.ai/v1/sub/jobs/art%2042?format=png");
+  assert.throws(() => resolveApiToolUrl("https://api.lovart.ai/v1", "/../../etc/passwd"), /Invalid API tool action path/);
   assert.throws(() => resolveApiToolUrl("http://remote.example.com", "/gen"), /HTTPS or loopback HTTP/);
 
   // Secret encryption, redaction, hydration, pruning
@@ -226,7 +227,7 @@ test("Part B: API tool normalization, URL safety, presets, and encrypted Credent
 
 test("Part B: publicApiToolCatalog hides secrets and respects runtime scoping", () => {
   const toolA = {
-    ...apiToolPresetDraft("lovecraft"),
+    ...apiToolPresetDraft("lovart"),
     id: "lc_1",
     apiKey: "secret-key-a",
     runtimeIds: ["custom:bot_1" as const],
@@ -239,7 +240,7 @@ test("Part B: publicApiToolCatalog hides secrets and respects runtime scoping", 
   };
   const forCustomBot = publicApiToolCatalog([toolA, toolB], "custom:bot_1");
   assert.equal(forCustomBot.length, 1);
-  assert.equal(forCustomBot[0]?.name, "Lovecraft");
+  assert.equal(forCustomBot[0]?.name, "Lovart");
   assert.equal("apiKey" in forCustomBot[0]!, false);
   assert.equal("credentialId" in forCustomBot[0]!, false);
 
@@ -283,11 +284,12 @@ test("Part B: executeApiToolCall & testApiToolConfig handle JSON, binary PNG sav
   const baseUrl = `http://127.0.0.1:${address.port}/v1`;
 
   try {
-    const credId = vault.put(secret, "api-tool-lovecraft");
+    const credId = vault.put(secret, "api-tool-lovart");
     const tool: ApiToolConfig = {
-      ...apiToolPresetDraft("lovecraft"),
-      id: "lovecraft",
+      ...apiToolPresetDraft("lovart"),
+      id: "lovart",
       baseUrl,
+      authScheme: "bearer",
       apiKey: "",
       credentialId: credId,
       actions: [
@@ -306,7 +308,7 @@ test("Part B: executeApiToolCall & testApiToolConfig handle JSON, binary PNG sav
     const imgRes = await executeApiToolCall({
       tools: [tool],
       vault,
-      toolQuery: "Lovecraft",
+      toolQuery: "Lovart",
       actionName: "generate_image",
       body: { prompt: "Eldritch lighthouse in ink" },
       cwd: workspace,
@@ -321,7 +323,7 @@ test("Part B: executeApiToolCall & testApiToolConfig handle JSON, binary PNG sav
     const escapeRes = await executeApiToolCall({
       tools: [tool],
       vault,
-      toolQuery: "Lovecraft",
+      toolQuery: "Lovart",
       actionName: "generate_image",
       cwd: workspace,
       saveTo: "../../outside.png",
@@ -333,7 +335,7 @@ test("Part B: executeApiToolCall & testApiToolConfig handle JSON, binary PNG sav
     const jsonRes = await executeApiToolCall({
       tools: [tool],
       vault,
-      toolQuery: "lovecraft",
+      toolQuery: "lovart",
       actionName: "metadata",
       pathParams: { id: "j-7" },
       cwd: workspace,
@@ -371,7 +373,7 @@ test("Part B: role allowlists, MCP exposure, and permission policies distinguish
 
   assert.equal(isQuietDeskTool("workhorse_list_api_tools"), true);
   assert.equal(looksLikeWriteTool("workhorse_list_api_tools", "list"), false);
-  assert.equal(looksLikeWriteTool("workhorse_call_api_tool", "Lovecraft:generate_image"), true);
+  assert.equal(looksLikeWriteTool("workhorse_call_api_tool", "Lovart:generate_image"), true);
 
   assert.equal(
     customToolPolicy({ id: "1", name: "workhorse_list_api_tools", input: {} }, { mode: "plan", sandbox: "read-only" }),
@@ -379,27 +381,100 @@ test("Part B: role allowlists, MCP exposure, and permission policies distinguish
   );
   assert.equal(
     customToolPolicy(
-      { id: "2", name: "workhorse_call_api_tool", input: { tool: "Lovecraft", action: "generate_image" } },
+      { id: "2", name: "workhorse_call_api_tool", input: { tool: "Lovart", action: "generate_image" } },
       { mode: "ask", sandbox: "off" },
     ),
     "ask",
   );
   assert.equal(
     customToolPolicy(
-      { id: "3", name: "workhorse_call_api_tool", input: { tool: "Lovecraft", action: "generate_image" } },
+      { id: "3", name: "workhorse_call_api_tool", input: { tool: "Lovart", action: "generate_image" } },
       { mode: "plan", sandbox: "read-only" },
     ),
     "deny",
   );
   assert.equal(
     customToolPolicy(
-      { id: "4", name: "workhorse_call_api_tool", input: { tool: "Lovecraft", action: "generate_image" } },
+      { id: "4", name: "workhorse_call_api_tool", input: { tool: "Lovart", action: "generate_image" } },
       { mode: "always-approve", sandbox: "off" },
     ),
     "session",
   );
   assert.deepEqual(
-    toolDetail({ id: "5", name: "workhorse_call_api_tool", input: { tool: "Lovecraft", action: "generate_image", saveTo: "out.png" } }),
-    { detail: "Lovecraft:generate_image", path: "out.png" },
+    toolDetail({ id: "5", name: "workhorse_call_api_tool", input: { tool: "Lovart", action: "generate_image", saveTo: "out.png" } }),
+    { detail: "Lovart:generate_image", path: "out.png" },
   );
+});
+
+test("Part B: lovart-hmac preset signs OpenAPI requests with AK/SK HMAC-SHA256 and redacts both keys", async () => {
+  const preset = apiToolPresetDraft("lovart");
+  assert.equal(preset.baseUrl, "https://lgw.lovart.ai");
+  assert.equal(preset.authScheme, "lovart-hmac");
+  assert.ok(preset.actions.some((a) => a.name === "query_mode" && a.path === "/v1/openapi/mode/query"));
+
+  const accessKey = "ak_test_lovart_001";
+  const secretKey = "sk_test_lovart_secret_999";
+  const seenHeaders: Array<{ ak?: string; sig?: string; method?: string; path?: string; ts?: string; idem?: string }> = [];
+
+  const server = http.createServer((req, res) => {
+    const methodHdr = String(req.headers["x-signed-method"] ?? "");
+    const pathHdr = String(req.headers["x-signed-path"] ?? "");
+    const tsHdr = String(req.headers["x-timestamp"] ?? "");
+    const sigHdr = String(req.headers["x-signature"] ?? "");
+    const expectedSig = crypto
+      .createHmac("sha256", secretKey)
+      .update(`${req.method}\n${pathHdr}\n${tsHdr}`)
+      .digest("hex");
+    seenHeaders.push({
+      ak: String(req.headers["x-access-key"] ?? ""),
+      sig: sigHdr,
+      method: methodHdr,
+      path: pathHdr,
+      ts: tsHdr,
+      idem: typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined,
+    });
+    if (sigHdr !== expectedSig || req.headers["x-access-key"] !== accessKey) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ code: 401, message: "bad hmac signature" }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ code: 0, data: { unlimited: true, echoedAk: accessKey, echoedSk: secretKey, url: req.url } }));
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+
+  try {
+    const tool: ApiToolConfig = {
+      ...preset,
+      id: "lovart_hmac_test",
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      apiKey: `${accessKey}:${secretKey}`,
+    };
+
+    const probe = await testApiToolConfig({ tool });
+    assert.equal(probe.ok, true);
+    assert.match(probe.message, /reachable \(200\)/);
+    assert.equal(seenHeaders[0]?.path, "/v1/openapi/mode/query");
+    assert.equal(seenHeaders[0]?.method, "POST");
+    assert.ok(seenHeaders[0]?.idem);
+
+    const statusCall = await executeApiToolCall({
+      tools: [tool],
+      toolQuery: "Lovart",
+      actionName: "status",
+      query: { thread_id: "thr_42" },
+    });
+    assert.equal(statusCall.ok, true);
+    // Signing path excludes query string while URL includes query string
+    assert.equal(seenHeaders[1]?.path, "/v1/openapi/chat/status");
+    assert.equal(seenHeaders[1]?.method, "GET");
+    const serialized = JSON.stringify(statusCall.data);
+    assert.doesNotMatch(serialized, new RegExp(accessKey));
+    assert.doesNotMatch(serialized, new RegExp(secretKey));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });

@@ -625,7 +625,7 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
   },
   {
     name: "workhorse_list_api_tools",
-    description: "List configured external API tools (such as Lovecraft, MiniMax Media, Fal.ai) enabled for this runtime and their actions.",
+    description: "List configured external API tools (such as Lovart, MiniMax Media, Fal.ai) enabled for this runtime and their actions.",
     input_schema: { type: "object", properties: {} },
   },
   {

@@ -1106,7 +1106,7 @@ export type CrewSettings = {
   enabled: boolean;
 };
 
-export type ApiToolAuthScheme = "bearer" | "x-api-key" | "header";
+export type ApiToolAuthScheme = "bearer" | "x-api-key" | "header" | "lovart-hmac";
 
 export type ApiToolMethod = "GET" | "POST" | "PUT" | "DELETE";
 

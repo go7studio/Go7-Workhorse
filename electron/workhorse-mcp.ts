@@ -1026,7 +1026,7 @@ const TOOLS = [
   {
     name: "workhorse_list_api_tools",
     description:
-      "List configured external API tools (e.g., Lovecraft, MiniMax Media, Fal.ai) enabled for this session, with their actions and methods. Keys stay in Workhorse vault.",
+      "List configured external API tools (e.g., Lovart, MiniMax Media, Fal.ai) enabled for this session, with their actions and methods. Keys stay in Workhorse vault.",
     inputSchema: { type: "object", properties: {} },
   },
   {

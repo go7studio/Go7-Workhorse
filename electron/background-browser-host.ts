@@ -16,10 +16,14 @@ import {
 import {
   browserControlRefusal,
   classifyChromeTool,
+  panePageClient,
   performChromeTool,
+  readPanePage,
+  showPanePage,
   type ChromeToolClient,
   type ChromeToolRequest,
   type ChromeToolResponse,
+  type PanePage,
 } from "../src/lib/browser-access";
 import type { PermissionMode, SandboxProfile } from "../src/lib/types";
 import { deskToolEnv } from "./desk-path";
@@ -530,8 +534,17 @@ export class BackgroundBrowserHost {
   }
 
   /**
+   * Show a desk-owned page for the pane. Does not launch a process and does
+   * not attach the person's Chrome profile.
+   */
+  showPane(input: { url: string; title?: string; snapshot: string; screenshot?: string }): PanePage | null {
+    return showPanePage(input);
+  }
+
+  /**
    * Desk-mediated Chrome tools. Decline does not run this allowlist.
    * The person's profile is used only when the call sets attachRealProfile.
+   * A page already shown in the pane is read from that same view.
    */
   async runChromeTool(
     input: ChromeToolRequest,
@@ -547,6 +560,12 @@ export class BackgroundBrowserHost {
     if (classified.kind !== "allow") return { ok: false, message: "That is not a Chrome tool." };
     const sessionId = input.sessionId.trim();
     if (!sessionId) return { ok: false, message: "Chrome needs a chat." };
+    if (input.attachRealProfile !== true) {
+      const page = readPanePage();
+      if (page && (classified.action === "snapshot" || classified.action === "screenshot" || classified.action === "navigate")) {
+        return performChromeTool(panePageClient(page), classified.action, input.args);
+      }
+    }
     const access = this.getChromeAccess(sessionId);
     if (access === "unset") {
       emit?.({ type: "chrome-prompt", sessionId, name: input.tool });

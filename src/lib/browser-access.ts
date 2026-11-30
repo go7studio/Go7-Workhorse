@@ -4,7 +4,7 @@
  * launch a process and does not read the home directory.
  */
 
-import type { ChromeAccessState } from "./background-browser";
+import { clipBrowserName, type ChromeAccessState } from "./background-browser";
 import type { PermissionMode, SandboxProfile } from "./types";
 
 export const CHROME_ACCESS_QUESTION = "Allow this chat to access your Chrome?";
@@ -299,6 +299,95 @@ export function planChromeLaunch(input: {
   if (profile === "desk") args.push("--disable-extensions");
   if (url !== "about:blank") args.push(url);
   return { ok: true, profile, userDataDir, args };
+}
+
+/**
+ * The page the desk pane is showing. The window paints this record.
+ * A snapshot or screenshot call reads the same record. It is not the
+ * person's Chrome profile, and Permission Always does not attach that profile.
+ */
+export type PanePage = {
+  url: string;
+  title: string;
+  snapshot: string;
+  screenshot: string;
+};
+
+let shownPane: PanePage | null = null;
+const paneListeners = new Set<() => void>();
+
+function emitPane(): void {
+  for (const listener of paneListeners) listener();
+}
+
+function hostnameOf(url: string): string {
+  try {
+    return new URL(url).hostname || "Web";
+  } catch {
+    return "Web";
+  }
+}
+
+export function subscribePanePage(listener: () => void): () => void {
+  paneListeners.add(listener);
+  return () => {
+    paneListeners.delete(listener);
+  };
+}
+
+/** The page currently painted in the pane. Same object a caller reads back. */
+export function readPanePage(): PanePage | null {
+  return shownPane;
+}
+
+export function clearPanePage(): void {
+  if (!shownPane) return;
+  shownPane = null;
+  emitPane();
+}
+
+/**
+ * Show a desk-owned page in the pane. http and https only.
+ * Returns the record the pane paints. A bad address leaves the current page.
+ */
+export function showPanePage(input: {
+  url: string;
+  title?: string;
+  snapshot: string;
+  screenshot?: string;
+}): PanePage | null {
+  const url = chromeNavigationUrl(input.url);
+  if (!url || url === "about:blank") return null;
+  if (!input.snapshot.trim()) return null;
+  const page: PanePage = {
+    url,
+    title: clipBrowserName(input.title?.trim() || hostnameOf(url)),
+    snapshot: input.snapshot,
+    screenshot: input.screenshot ?? "",
+  };
+  shownPane = page;
+  emitPane();
+  return page;
+}
+
+/** Tool client for the pane. Snapshot and screenshot return that same page. */
+export function panePageClient(page: PanePage): ChromeToolClient {
+  return {
+    navigate: async (url) => {
+      const title = hostnameOf(url);
+      const next = showPanePage({ url, title, snapshot: `${title}\n${url}` });
+      if (!next) throw new Error("Chrome opens http and https URLs only.");
+      return next.url;
+    },
+    snapshot: async () => readPanePage()?.snapshot ?? page.snapshot,
+    click: async (target) => target,
+    fill: async (target) => target,
+    screenshot: async () => {
+      const current = readPanePage() ?? page;
+      return current.screenshot || current.snapshot;
+    },
+    readConsole: async () => "",
+  };
 }
 
 function cap(text: string): string {

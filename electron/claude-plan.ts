@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { planObservedNow } from "../src/lib/usage";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import https from "node:https";
 import os from "node:os";
@@ -97,18 +97,18 @@ function accessTokenFromOauth(raw: unknown, now = Date.now()): string {
   return token;
 }
 
-function defaultMacClaudeKeychain(env: NodeJS.ProcessEnv = process.env): string | null {
-  if (process.platform !== "darwin" || isWorkhorseKeychainBlocked(env)) return null;
-  try {
-    return execFileSync("security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"], {
-      encoding: "utf8",
-      timeout: 3000,
-      stdio: ["ignore", "pipe", "ignore"],
-      env: keychainToolEnv(),
-    });
-  } catch {
-    return null;
-  }
+function defaultMacClaudeKeychainAsync(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  if (process.platform !== "darwin" || isWorkhorseKeychainBlocked(env)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    execFile(
+      "security",
+      ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
+      { encoding: "utf8", timeout: 3000, env: keychainToolEnv() },
+      (error, stdout) => {
+        resolve(error ? null : typeof stdout === "string" ? stdout : null);
+      },
+    );
+  });
 }
 
 function persistMacClaudeKeychain(contents: string, env: NodeJS.ProcessEnv = process.env): void {
@@ -207,7 +207,7 @@ export async function resolveClaudePlanToken(input: ClaudePlanTokenInput = {}): 
   if (fromEnv) return fromEnv;
   const platform = input.platform ?? process.platform;
   if (platform === "darwin") {
-    const dump = input.readKeychain ? input.readKeychain() : defaultMacClaudeKeychain(env);
+    const dump = input.readKeychain ? input.readKeychain() : await defaultMacClaudeKeychainAsync(env);
     const parsed = parseKeychainDump(dump);
     if (parsed != null) {
       const fromKeychain = await tokenFromOauthStore(

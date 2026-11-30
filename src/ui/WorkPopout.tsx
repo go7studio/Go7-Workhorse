@@ -647,7 +647,8 @@ export const WorkPopout = memo(function WorkPopout({
   const foldLive = live || anyChildLive;
   useEffect(() => {
     if (!live && !anyChildLive) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
   }, [live, anyChildLive]);
   const workTools = threads.length ? tools.filter((tool) => !isSpawnTool(tool)) : tools;

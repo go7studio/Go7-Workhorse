@@ -21,16 +21,16 @@ import { detectGrokLogin } from "./grok-login";
 import { detectCodexLogin } from "./codex-login";
 import { archiveWorkhorseWorkerThreads, detectCodexRuntime, listCodexNativeThreads } from "./codex-app-server";
 import { codexCapabilitySummary } from "./codex-capabilities";
-import { detectClaudeLogin, resolveClaudeCliBinary } from "./claude-login";
+import { detectClaudeLoginAsync, resolveClaudeCliBinary } from "./claude-login";
 import { forgetClaudeRefusalWithoutToken, resetClaudeTokenRejection, setClaudeRefusalStore, setStoredClaudeTokenReader } from "./claude-stored-token";
 import { claudeTokenComplaint, looksLikeClaudeToken } from "../src/lib/claude-token";
-import { detectCursorLogin } from "./cursor-login";
+import { detectCursorLoginAsync } from "./cursor-login";
 import { runClaudeSetupToken } from "./claude-auth";
 import { detectCustomLogin, fillEmptyCustomBotKeys, hydrateDetectedCustomCredentials, openClawKeyForBaseUrl } from "./custom-login";
 import { probeCustomHttp, testCustomModel } from "./custom-http";
 import { cachedCustomCatalog, forgetCustomCatalogsExcept, readCustomCatalog } from "./custom-catalog";
 import { GEMINI_LOGIN_REMOVED } from "../src/lib/providers";
-import { listVendorModels, rememberDeskCatalog, rememberVendorModels, type CustomBotCatalog } from "./vendor-models";
+import { listVendorModels, listVendorModelsAsync, rememberDeskCatalog, rememberVendorModels, type CustomBotCatalog } from "./vendor-models";
 import { fetchGrokPlanUsage } from "./grok-plan";
 import { fetchCodexPlanUsage } from "./codex-plan";
 import { fetchClaudePlanUsage } from "./claude-plan";
@@ -95,7 +95,7 @@ import {
 } from "./credential-store";
 import { DurableJobEngine } from "./job-engine";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { detectRuntimesOnHost, startRuntimeTask } from "./agent-runtime-host";
+import { detectRuntimesOnHostAsync, startRuntimeTask } from "./agent-runtime-host";
 import { installLinkCommand, installReportMessage, installWorkhorseLink, workhorseExternalMcpLaunch, workhorseLinkGenericConfig, workhorseLinkGrokBotOneshot } from "./mcp-install";
 import { ensureGrokBotShim } from "./grok-bot-shim-host";
 import { clearGrokBotLateAnswer, listGrokBotLateAnswers, watchGrokBotLateAnswers } from "./grok-bot-late";
@@ -1425,7 +1425,7 @@ app.whenReady().then(async () => {
       } catch {
         raw = {};
       }
-      const sessions = readState().sessions;
+      const sessions = readViewerState().sessions;
       const list = Array.isArray(sessions) ? sessions : [];
       const session =
         list.find((item): item is { id?: string; computer?: "off" | "on"; mode?: "ask" | "accept-edits" | "always-approve" | "plan"; sandbox?: "off" | "workspace" | "read-only" | "strict"; permissionGrants?: Array<{ key: string; expiresAt?: number }> } => {
@@ -1438,7 +1438,7 @@ app.whenReady().then(async () => {
       return boundLinkRead(JSON.stringify(mcpInventorySnapshot(state, ask.message.trim(), ask.fromSessionId ?? "", true, observedMcpServer, loadCursorMcpHandoff("").servers)));
     }
     const resolveApiToolContext = (fromId?: string): { runtimeId?: McpRuntimeId; cwd: string } => {
-      const raw = readState();
+      const raw = readViewerState();
       const sessions = Array.isArray(raw.sessions) ? raw.sessions : [];
       const session = sessions.find(
         (item): item is { id?: string; projectId?: string; provider?: import("../src/lib/types").ProviderId; customBotId?: string; worktree?: { path?: string } } =>
@@ -1459,7 +1459,7 @@ app.whenReady().then(async () => {
       return { runtimeId, cwd };
     };
     if (ask.mode === "bots" && ask.action === "list-api-tools") {
-      const tools = normalizeSettings(readState().settings).apiTools ?? [];
+      const tools = normalizeSettings(readViewerState().settings).apiTools ?? [];
       const { runtimeId } = resolveApiToolContext(ask.fromSessionId);
       return { text: JSON.stringify(publicApiToolCatalog(tools, runtimeId), null, 2) };
     }
@@ -1483,7 +1483,7 @@ app.whenReady().then(async () => {
         ? (parsed.pathParams as Record<string, string>)
         : undefined;
       const saveTo = typeof parsed.saveTo === "string" ? parsed.saveTo : undefined;
-      const tools = normalizeSettings(readState().settings).apiTools ?? [];
+      const tools = normalizeSettings(readViewerState().settings).apiTools ?? [];
       const { runtimeId, cwd } = resolveApiToolContext(ask.fromSessionId);
       const outcome = await executeApiToolCall({
         tools,
@@ -1508,7 +1508,7 @@ app.whenReady().then(async () => {
       return { error: "a chat cannot ask itself" };
     }
     if (!bots && !spawn) {
-      const already = existingPeerReply(readState().sessions, ask.toSessionId, ask.message, ask.fromSessionId);
+      const already = existingPeerReply(readViewerState().sessions, ask.toSessionId, ask.message, ask.fromSessionId);
       if (already) return { text: already };
       if (peerBusy.has(ask.toSessionId) || (ask.fromSessionId && peerBusy.has(ask.fromSessionId))) {
         return { error: "that chat is already answering another Workhorse chat" };
@@ -1627,23 +1627,12 @@ app.whenReady().then(async () => {
     if (typeof reqId === "string") clearGrokBotLateAnswer(grokBotInbox, reqId);
   });
 
-  const detectAgentRuntimes = () => {
+  const detectAgentRuntimes = async () => {
     const home = app.getPath("home");
     const platform = process.platform === "win32" ? "win32" : process.platform === "linux" ? "linux" : "darwin";
-    return detectRuntimesOnHost(
+    return detectRuntimesOnHostAsync(
       { home, pathEnv: process.env.PATH, platform },
-      {
-        existsSync: (file) => fs.existsSync(file),
-        execFile: (file, args) => {
-          const result = spawnSync(file, args, {
-            encoding: "utf8",
-            timeout: 8_000,
-            windowsHide: true,
-            env: deskToolEnv(),
-          });
-          return { status: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
-        },
-      },
+      { existsSync: (file) => fs.existsSync(file) },
     );
   };
   ipcMain.handle("agentRuntime:detect", detectAgentRuntimes);
@@ -2781,7 +2770,7 @@ app.whenReady().then(async () => {
     }),
   );
   const collectDiagnostics = async () => {
-    const runtimes = detectAgentRuntimes().statuses;
+    const runtimes = (await detectAgentRuntimes()).statuses;
     return buildSupportReport({
     state: readState(),
     version: APP_VERSION,
@@ -2790,8 +2779,8 @@ app.whenReady().then(async () => {
     detections: {
       grok: await detectGrokLogin(),
       codex: await detectCodexLogin(),
-      claude: await detectClaudeLogin(),
-      cursor: await detectCursorLogin(),
+      claude: await detectClaudeLoginAsync(),
+      cursor: await detectCursorLoginAsync(),
       gemini: { connected: false, binary: null },
       openclaw: { connected: runtimes.some((item) => item.runtimeId === "openclaw" && item.reachable), binary: runtimes.find((item) => item.runtimeId === "openclaw")?.binaryPath },
       hermes: { connected: runtimes.some((item) => item.runtimeId === "hermes" && item.reachable), binary: runtimes.find((item) => item.runtimeId === "hermes")?.binaryPath },
@@ -2822,7 +2811,7 @@ app.whenReady().then(async () => {
     // Only the person's Recheck clears a refusal of the CLI login; the desk's
     // own re-detect after a refused call must not.
     if (input && typeof input === "object" && input.recheck === true) forgetClaudeRefusalWithoutToken();
-    return detectClaudeLogin();
+    return detectClaudeLoginAsync();
   });
   /** Store a Claude token and let the next detect see it. Never logs the value. */
   const keepClaudeToken = (token: string): { ok: boolean; message?: string } => {
@@ -3023,8 +3012,8 @@ app.whenReady().then(async () => {
     }
     return rows;
   };
-  ipcMain.handle("models:list", () => {
-    const lists = listVendorModels({ userData: app.getPath("userData"), customBots: customBotCatalogs() });
+  ipcMain.handle("models:list", async () => {
+    const lists = await listVendorModelsAsync({ userData: app.getPath("userData"), customBots: customBotCatalogs() });
     // What the picker is served, Link lists too: the helper reads this file
     // instead of the vendor homes, so a model Codex or Claude added shows up
     // for a harness the same day it shows up here.
@@ -3178,7 +3167,7 @@ app.whenReady().then(async () => {
     claudeHost.cancel(sessionId);
   });
 
-  ipcMain.handle("cursor:detect-login", () => detectCursorLogin());
+  ipcMain.handle("cursor:detect-login", () => detectCursorLoginAsync());
   const cursorHost = new CursorSessionHost();
   disposeAtQuit("cursor", () => cursorHost.disposeAll());
   ipcMain.handle("cursor:prompt", async (event, raw: CursorPromptInput) => {

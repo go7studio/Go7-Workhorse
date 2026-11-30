@@ -10,7 +10,7 @@ import { nextPromptForReply } from "../lib/next-prompt";
 import { brainCaption, messageBrain } from "../lib/session";
 import { talkingToSummary } from "../lib/tool-labels";
 import { vendorTurnWorking } from "../lib/crew-live";
-import { LINEUP_FINISHED_NOTICE } from "../lib/lineup";
+import { LINEUP_FINISHED_NOTICE, lineupIsTerminal, lineupJoinHasActionableRow } from "../lib/lineup";
 import {
   createTranscriptGrouper,
   crewNamesFromTitles,
@@ -27,7 +27,7 @@ import {
 import { clampPaneWidth, ACTIVITY_PANE, FILE_PANE, WORKSHOP_PANE } from "../lib/pane";
 import { useStoreSelector } from "../lib/store";
 import { sameSessionPaneDesk, selectSessionPaneDesk } from "../lib/store-select";
-import { ActivityHeaderButton, ActivityPanel, ChildNeedsPill } from "./ActivityPanel";
+import { ActivityHeaderButton, ActivityPanel, ChildNeedsPill, finishActivityHeaderClose, pressActivityHeader } from "./ActivityPanel";
 import { Composer } from "./Composer";
 import { GoalBar } from "./GoalBar";
 import { CrewTray } from "./CrewTray";
@@ -54,7 +54,7 @@ import { TerminalPane } from "./TerminalPane";
 const WorkshopPanel = lazy(() =>
   import("./WorkshopPanel").then((mod) => ({ default: mod.WorkshopPanel })),
 );
-import { closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
+import { browserHeaderClass, closeBrowser, closeBrowserPage, closeBrowserPages, openBrowserPage, pressHeaderBrowser, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 import { ViewerPanel } from "./ViewerPanel";
 import { pinNoticesDock } from "../lib/session-dock";
 import { presetOn } from "../lib/environment-presets";
@@ -87,7 +87,9 @@ function followLatestClass(el: HTMLElement, following: boolean) {
 function sizeThread(el: HTMLElement) {
   const view = sizeTranscriptView(el, transcriptPaddingY(getComputedStyle(el)));
   const stack = el.querySelector(":scope > .transcript-stack");
-  if (stack instanceof HTMLElement) stack.style.minHeight = `${view}px`;
+  if (!(stack instanceof HTMLElement)) return;
+  const next = `${view}px`;
+  if (stack.style.minHeight !== next) stack.style.minHeight = next;
 }
 
 /** Clean finish vs a wave that named failed/interrupted/cancelled workers. */
@@ -102,11 +104,13 @@ const SystemTurn = memo(function SystemTurn({
   crewNames,
   cwd,
   vendorSessionId,
+  onSummarize,
 }: {
   block: Extract<TranscriptBlock, { type: "system" }>;
   crewNames?: string;
   cwd?: string;
   vendorSessionId?: string;
+  onSummarize?: () => void;
 }) {
   if (isDeskNotice(block.message)) return null;
   const crew = crewDoneKind(block.message.text);
@@ -120,6 +124,11 @@ const SystemTurn = memo(function SystemTurn({
         <div className="crew-done-card">
           <strong>{block.message.text}</strong>
           {crewNames ? <span>{crewNames}</span> : null}
+          {onSummarize ? (
+            <button type="button" className="tiny crew-done-action" onClick={onSummarize}>
+              Summarize results
+            </button>
+          ) : null}
         </div>
       </article>
     );
@@ -248,6 +257,11 @@ export function SessionPane() {
   const [paint, setPaint] = useState({ id: "", from: 0 });
   const scroller = useRef<HTMLDivElement>(null);
   const stack = useRef<HTMLDivElement>(null);
+  const lastThreadSize = useRef<{ el: HTMLElement | null; height: number; editsOpen: boolean }>({
+    el: null,
+    height: -1,
+    editsOpen: false,
+  });
   const followBottom = useRef(true);
   const userMoved = useRef(false);
   const landedSession = useRef<string | undefined>(undefined);
@@ -477,12 +491,14 @@ export function SessionPane() {
     const pin = shouldPinLatest(followBottom.current, userMoved.current);
     if (!pin) {
       sizeThread(el);
+      lastThreadSize.current = { el, height: el.clientHeight, editsOpen: editsBarOpen };
       filling.current = false;
       return;
     }
     const previous = el.style.scrollBehavior;
     el.style.scrollBehavior = "auto";
     sizeThread(el);
+    lastThreadSize.current = { el, height: el.clientHeight, editsOpen: editsBarOpen };
     el.scrollTop = el.scrollHeight;
     filling.current = false;
     const frame = requestAnimationFrame(() => {
@@ -499,7 +515,15 @@ export function SessionPane() {
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    sizeThread(el);
+    const height = el.clientHeight;
+    if (
+      lastThreadSize.current.el !== el ||
+      lastThreadSize.current.height !== height ||
+      lastThreadSize.current.editsOpen !== editsBarOpen
+    ) {
+      sizeThread(el);
+      lastThreadSize.current = { el, height, editsOpen: editsBarOpen };
+    }
     followLatestClass(el, followBottom.current);
     if (shouldPinLatest(followBottom.current, userMoved.current)) pinLatest.request();
   }, [session?.messages, session?.status, editsBarOpen, pinLatest]);
@@ -743,16 +767,22 @@ export function SessionPane() {
     setActivityOpen(true);
   };
   const toggleActivity = () => {
-    if (activityOpen && !activityOut) closeActivityPane();
-    else openActivity();
-  };
-  const openBrowser = () => {
-    if (!browser.workshop && browser.pages.length === 0) {
-      openBrowserPage({ id: "start", title: "New tab" });
+    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const next = pressActivityHeader({ open: activityOpen, closing: activityOut }, reduced);
+    if (next.open && !next.closing) {
+      openActivity();
       return;
     }
-    const showing = browser.activeId === "workshop" ? browser.workshop : browser.pages.some((page) => page.id === browser.activeId);
-    selectBrowserPage(showing ? browser.activeId : "start");
+    setActivityOpen(next.open);
+    setActivityOut(next.closing);
+  };
+  const browserOpen = browser.pages.length > 0 || browser.workshop;
+  const openBrowser = () => {
+    pressHeaderBrowser();
+  };
+  const toggleBrowser = () => {
+    if (browserOpen) closeBrowser();
+    else openBrowser();
   };
   const dismissFile = (file: ProjectEdit) => {
     setHiddenByChat((current) => {
@@ -827,11 +857,11 @@ export function SessionPane() {
         <div className="session-header-tools">
           <ActivityHeaderButton open={activityOpen && !activityOut} onToggle={toggleActivity} />
           <button
-            className={`tiny${browser.host ? " active-kind" : ""}`}
+            className={browserHeaderClass(browserOpen)}
             type="button"
-            aria-pressed={browser.host}
-            title="Open the browser"
-            onClick={openBrowser}
+            aria-pressed={browserOpen}
+            title={browserOpen ? "Close the browser" : "Open the browser"}
+            onClick={toggleBrowser}
           >
             Browser
           </button>
@@ -901,6 +931,12 @@ export function SessionPane() {
             );
           }
           if (block.type === "system") {
+            const canSummarize =
+              index === blocks.length - 1 &&
+              !working &&
+              !(session.queue?.length) &&
+              lineupIsTerminal(session.lineup) &&
+              lineupJoinHasActionableRow(session.lineup);
             return (
               <SystemTurn
                 key={block.message.id}
@@ -908,6 +944,7 @@ export function SessionPane() {
                 crewNames={crewNames}
                 cwd={cwd}
                 vendorSessionId={session.vendorSessionId}
+                onSummarize={canSummarize ? () => desk.summarizeLineup(session.id) : undefined}
               />
             );
           }
@@ -1050,8 +1087,9 @@ export function SessionPane() {
           onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closeActivityPane(); } }}
           onAnimationEnd={(event) => {
             if (event.target !== event.currentTarget || event.animationName !== "activity-pane-out" || !activityOut) return;
-            setActivityOpen(false);
-            setActivityOut(false);
+            const done = finishActivityHeaderClose({ open: activityOpen, closing: activityOut });
+            setActivityOpen(done.open);
+            setActivityOut(done.closing);
           }}
         >
           <SplitHandle

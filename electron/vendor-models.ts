@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -18,7 +18,7 @@ import { customBotEnabled, customBotModels } from "../src/lib/custom-bots";
 import type { CustomCatalog } from "./custom-catalog";
 import { claudeAdvertisedRows, sameVendorModelCache, vendorModelCacheFrom, type VendorModelCache } from "../src/lib/advertised-models";
 import { parseCursorModelsOutput, reconcileCursorModels as collapseCursorLive } from "../src/lib/cursor-catalog";
-import { resolveCursorBinary, resolveCursorPrefixArgs, type CursorLoginDetectInput } from "./cursor-login";
+import { resolveCursorBinary, resolveCursorBinaryAsync, resolveCursorPrefixArgs, type CursorLoginDetectInput } from "./cursor-login";
 import { deskToolEnv } from "./desk-path";
 
 export { parseCursorModelsOutput };
@@ -144,6 +144,28 @@ function readInstalledCursorModels(env: NodeJS.Dict<string>): string | null {
   } catch {
     return null;
   }
+}
+
+async function readInstalledCursorModelsAsync(env: NodeJS.Dict<string>): Promise<string | null> {
+  const binary = await resolveCursorBinaryAsync({ env });
+  if (!binary) return null;
+  const args = [...resolveCursorPrefixArgs({ env }, binary), "models"];
+  return new Promise((resolve) => {
+    execFile(
+      binary,
+      args,
+      {
+        encoding: "utf8",
+        env: cursorModelsEnv(env),
+        timeout: 4_000,
+        maxBuffer: 1_048_576,
+        windowsHide: true,
+      },
+      (error, stdout) => {
+        resolve(error ? null : typeof stdout === "string" ? stdout : null);
+      },
+    );
+  });
 }
 
 function readText(
@@ -464,4 +486,16 @@ export function listVendorModels(input: VendorModelListInput = {}): VendorModelL
     gemini: MODEL_CATALOG.gemini,
     custom: customVendorRows(input.customBots),
   };
+}
+
+/** Non-blocking vendor model list for IPC and Cursor startup so `cursor-agent models` runs off the loop. */
+export async function listVendorModelsAsync(input: VendorModelListInput = {}): Promise<VendorModelLists> {
+  const env = input.env ?? process.env;
+  const cursorRaw =
+    input.cursorModelsOutput !== undefined
+      ? input.cursorModelsOutput
+      : input.existsSync || input.readFile
+        ? null
+        : await readInstalledCursorModelsAsync(env);
+  return listVendorModels({ ...input, cursorModelsOutput: cursorRaw });
 }

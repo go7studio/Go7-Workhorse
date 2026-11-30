@@ -122,7 +122,7 @@
   padding: 8px 32px;
   border-bottom: 1px solid var(--line);
   overflow: visible;
-  z-index: var(--z-popover);
+  z-index: var(--z-sticky);
 }
 
 .session-header.slim {
@@ -181,7 +181,7 @@
   left: 0;
   right: 0;
   bottom: calc(var(--composer-input, 80px) + var(--notices-dock, 0px) + 16px);
-  z-index: var(--z-sheet);
+  z-index: var(--z-raised);
   grid-template-rows: 1fr;
   min-height: 40px;
   max-height: 40px;
@@ -756,6 +756,11 @@
 .crew-done-card {
   flex: 0 1 auto;
   min-width: 0;
+}
+
+.crew-done-action {
+  display: block;
+  margin: 8px auto 0;
 }
 
 .crew-done-card strong {

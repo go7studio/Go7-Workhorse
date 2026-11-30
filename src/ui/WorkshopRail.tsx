@@ -7,7 +7,8 @@ import { WorkshopBlock } from "./WorkshopBlock";
 import { BROWSER_PANE, clampPaneWidth, evenPaneWidth } from "../lib/pane";
 import { SplitHandle } from "./SplitHandle";
 import { windowDragProps } from "./window-drag";
-import { closeBrowserPage, isBrowserStart, openNewBrowserTab, requestBrowserAdd, selectBrowserPage, setBrowserHost, setBrowserSlot, subscribeBrowserWidth, useBrowserSnap, type BrowserAdd } from "./pane-browser";
+import { PaneAddress, PaneWebPage } from "./PaneWebPage";
+import { closeBrowserPage, isBrowserStart, isBrowserWeb, openNewBrowserTab, requestBrowserAdd, selectBrowserPage, setBrowserHost, setBrowserSlot, subscribeBrowserWidth, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 
 /** Rail view state is local to this window. It is never journaled with the desk. */
 const VIEW_KEY = "workhorse.workshop-rail";
@@ -150,6 +151,7 @@ const START_OPTIONS: { kind: BrowserAdd; label: string; detail: string }[] = [
 function BrowserStart() {
   return (
     <div className="browser-start">
+      <PaneAddress />
       {START_OPTIONS.map((option) => (
         <button key={option.kind} className="browser-start-option" type="button" onClick={() => requestBrowserAdd(option.kind)}>
           <strong>{option.label}</strong>
@@ -220,7 +222,7 @@ export function WorkshopRail() {
   const [manageOpen, setManageOpen] = useState(false);
   const [availableFirst, setAvailableFirst] = useState(false);
   const manageOpenerRef = useRef<HTMLButtonElement | null>(null);
-  const snapTrack = useRef(false);
+  const prevPhaseRef = useRef<RailMotion["phase"]>("shut");
   const animToken = useRef(0);
   const openManage = useCallback((opts?: { availableFirst?: boolean }) => {
     setAvailableFirst(opts?.availableFirst === true);
@@ -248,12 +250,11 @@ export function WorkshopRail() {
     (on.length > 0 && browser.pages.length > 0);
   const phase = dragWidth ? "open" : "shut";
   const startWidth = phase === "open" && on.length > 0 ? (view.expanded ? EXPANDED_RAIL : COLLAPSED_RAIL) : 0;
-  if (motion.phase !== phase) {
-    snapTrack.current = true;
-    setMotion({ phase, width: startWidth });
-  }
   const liveWidth = motion.phase === phase ? motion.width : startWidth;
   useLayoutEffect(() => {
+    const snapped = prevPhaseRef.current !== phase;
+    prevPhaseRef.current = phase;
+    if (snapped) setMotion({ phase, width: startWidth });
     const workspace = document.querySelector(".workspace");
     if (!(workspace instanceof HTMLElement)) return;
     if (!dragWidth) {
@@ -263,15 +264,14 @@ export function WorkshopRail() {
       return;
     }
     workspace.classList.add("is-browser-open");
-    if (snapTrack.current) workspace.classList.add("is-browser-snap");
+    if (snapped) workspace.classList.add("is-browser-snap");
     workspace.style.setProperty("--browser", `${liveWidth}px`);
     workspace.style.setProperty("--browser-track", `${liveWidth}px`);
-    if (snapTrack.current) {
+    if (snapped) {
       void workspace.offsetWidth;
       workspace.classList.remove("is-browser-snap");
-      snapTrack.current = false;
     }
-  }, [dragWidth, liveWidth]);
+  }, [dragWidth, liveWidth, phase, startWidth]);
   useEffect(() => {
     if (!dragWidth) return;
     const workspace = document.querySelector(".workspace");
@@ -366,7 +366,7 @@ export function WorkshopRail() {
             </button>
           </div>
           <div className="workshop-rail-body">
-            {active === "workshop" ? <WorkshopEmpty onManage={() => openManage()} /> : isBrowserStart(active) ? <BrowserStart /> : <BrowserSlot />}
+            {active === "workshop" ? <WorkshopEmpty onManage={() => openManage()} /> : isBrowserStart(active) ? <BrowserStart /> : isBrowserWeb(active) ? <PaneWebPage /> : <BrowserSlot />}
           </div>
         </aside>
         {sheet}
@@ -513,6 +513,8 @@ export function WorkshopRail() {
             ))
           ) : isBrowserStart(active) ? (
             <BrowserStart />
+          ) : isBrowserWeb(active) ? (
+            <PaneWebPage />
           ) : (
             <BrowserSlot />
           )}

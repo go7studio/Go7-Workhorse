@@ -291,8 +291,13 @@ test("the two modules a test cannot load still pass a builder at every child", (
   assert.match(main, /runInProcessGroup\(file, args, \{[\s\S]*?env: deskToolEnv\(\),/);
   assert.equal(
     main.match(/spawnSync\(file, args, \{[\s\S]*?env: deskToolEnv\(\),/g)?.length,
-    2,
-    "runtime detection and the MCP install both spawn, and both need the filter",
+    1,
+    "the MCP install spawns and needs the filter",
+  );
+  assert.match(
+    source("agent-runtime-host.ts"),
+    /execFile\([\s\S]*?env: deskToolEnv\(\)/,
+    "runtime detection runs asynchronously off the main loop and still needs the filter",
   );
   assert.doesNotMatch(main, /\.\.\.process\.env/);
 });

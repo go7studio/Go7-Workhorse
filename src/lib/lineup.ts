@@ -3,7 +3,7 @@ import { enqueuePrompt } from "./chats";
 import { uid } from "./id";
 import { redactText } from "./learning-redact";
 import { boundWorkerReport, crewHasParentTakeover, missionCapError, normalizeMissionIteration, normalizePathAllowlist, normalizeWorkerFindings, parseWorkerFindings, withSubagentStatus, workerNameFromTitle, workerTaskTitle } from "./subagents";
-import type { AgentRun, AgentVerification, ChatMessage, DeskLineup, DeskLineupRow, DeskLineupRowStatus, MissionIteration, Session, UsageEvent, WorkerFinding } from "./types";
+import type { AgentRun, AgentVerification, ChatMessage, DeskLineup, DeskLineupRow, DeskLineupRowStatus, McpExposureProfile, MissionIteration, Session, UsageEvent, WorkerFinding } from "./types";
 import { formatSpendLine, sessionSpend } from "./usage";
 import { isVendorEmptyReply, isVendorRateLimitError, vendorEmptyReply } from "./vendor-bridge";
 import { formatVerificationJoinLine } from "./worker-verify";
@@ -1060,20 +1060,34 @@ export function queueOpenPlanResume(sessions: Session[], now = Date.now()): Sess
   return next;
 }
 
-export function maybeEnqueueLineupJoin(
+/**
+ * Who owns the wave-end synthesis join for a spawned worker batch.
+ *
+ * When a caller using the `external-runtime` Link MCP profile targets an idle
+ * chat or the `linkBridge` host, that outside runtime polls `workhorse_agent_status`
+ * and writes its own join. When the target is a currently-running visible desk
+ * chat (for example an inside-Workhorse agent invoking Workhorse Link), the
+ * desk itself owns the join once the live turn and wave finish.
+ */
+export function resolveLineupJoinOwner(input: {
+  exposure: McpExposureProfile;
+  parentStatus?: string | null;
+  linkBridge?: boolean;
+  hidden?: boolean;
+}): "desk" | "external-runtime" {
+  if (input.exposure !== "external-runtime") return "desk";
+  if (input.parentStatus === "running" && !input.linkBridge && !input.hidden) return "desk";
+  return "external-runtime";
+}
+
+export function buildLineupJoinPrompt(
   sessions: Session[],
   parentId: string,
-  now = Date.now(),
   usage?: UsageEvent[],
-): Session[] {
+): string | null {
   const parent = sessions.find((session) => session.id === parentId);
-  if (!parent?.lineup || parent.lineup.notifiedAt || !lineupIsTerminal(parent.lineup)) return sessions;
-  if (lineupJoinParentIsLive(parent.status) || !lineupJoinHasActionableRow(parent.lineup)) return sessions;
-  if (parent.lineup.joinOwner === "external-runtime") {
-    return handOverLineup(sessions, parentId, now);
-  }
-  const broken = applyLineupTurnBreak(sessions, parentId, now);
-  const delay = joinDelayMs(parent.lineup);
+  if (!parent?.lineup || !lineupIsTerminal(parent.lineup)) return null;
+  if (!lineupJoinHasActionableRow(parent.lineup)) return null;
   // Read once the wave is terminal, which is the moment before the next pass
   // would start. Nothing here stops a running worker.
   const missionCap = parent.lineup.mission
@@ -1089,16 +1103,35 @@ export function maybeEnqueueLineupJoin(
     if (run?.conflictFiles?.length) conflicts[row.childId] = run.conflictFiles;
     if (run?.verification) verifications[row.childId] = run.verification;
   }
+  return lineupJoinPrompt(parent.lineup, {
+    continuePlan: parent.planRun?.status === "running",
+    parentTookOver: crewHasParentTakeover(sessions, parentId),
+    ...(usage ? { usage } : {}),
+    ...(missionCap ? { missionCap } : {}),
+    ...(Object.keys(changed).length > 0 ? { changed } : {}),
+    ...(Object.keys(conflicts).length > 0 ? { conflicts } : {}),
+    ...(Object.keys(verifications).length > 0 ? { verifications } : {}),
+  });
+}
+
+export function maybeEnqueueLineupJoin(
+  sessions: Session[],
+  parentId: string,
+  now = Date.now(),
+  usage?: UsageEvent[],
+): Session[] {
+  const parent = sessions.find((session) => session.id === parentId);
+  if (!parent?.lineup || parent.lineup.notifiedAt || !lineupIsTerminal(parent.lineup)) return sessions;
+  if (lineupJoinParentIsLive(parent.status) || !lineupJoinHasActionableRow(parent.lineup)) return sessions;
+  if (parent.lineup.joinOwner === "external-runtime") {
+    return handOverLineup(sessions, parentId, now);
+  }
+  const broken = applyLineupTurnBreak(sessions, parentId, now);
+  const delay = joinDelayMs(parent.lineup);
+  const prompt = buildLineupJoinPrompt(broken, parentId, usage);
+  if (!prompt) return broken;
   const queued = enqueuePrompt(broken, parentId, {
-    text: lineupJoinPrompt(parent.lineup, {
-      continuePlan: parent.planRun?.status === "running",
-      parentTookOver: crewHasParentTakeover(sessions, parentId),
-      ...(usage ? { usage } : {}),
-      ...(missionCap ? { missionCap } : {}),
-      ...(Object.keys(changed).length > 0 ? { changed } : {}),
-      ...(Object.keys(conflicts).length > 0 ? { conflicts } : {}),
-      ...(Object.keys(verifications).length > 0 ? { verifications } : {}),
-    }),
+    text: prompt,
     hideUser: true,
     joinAttempt: 1,
     ...(delay > 0 ? { notBefore: now + delay } : {}),

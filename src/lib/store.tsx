@@ -318,6 +318,7 @@ import {
   applyChildIdleSync,
   lineupStatusForTerminalRun,
   awaitAgentsWaits,
+  buildLineupJoinPrompt,
   childReportText,
   deniedToolReason,
   emptyLineup,
@@ -335,6 +336,7 @@ import {
   shouldJoinAfterChildSettle,
   reconcileIdleChildren,
   reconcilePersistedLineups,
+  resolveLineupJoinOwner,
   setLineupRowStatus,
   stampLineupUserText,
   queueOpenPlanResume,
@@ -603,6 +605,7 @@ export type Store = AppState & {
   reorderProjects: (fromId: string, toId: string, place: "before" | "after") => void;
   startSession: (projectId?: string | null, provider?: ProviderId) => void;
   retainChatPreview: (sessionId: string) => void;
+  summarizeLineup: (sessionId: string) => void;
   setSessionModel: (provider: ProviderId, model: string, customBotId?: string) => void;
   setSessionRoutingMode: (mode: "auto" | "manual") => void;
   setCrewMode: (modes: CrewMode[] | undefined) => void;
@@ -2120,6 +2123,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const sessions = retainPreviewChat(current.sessions, sessionId);
       return sessions === current.sessions ? current : { ...current, sessions };
     });
+  }, []);
+
+  const summarizeLineup = useCallback((sessionId: string) => {
+    const current = stateRef.current;
+    const prompt = buildLineupJoinPrompt(current.sessions, sessionId, current.usage);
+    if (!prompt) return;
+    sendRef.current(prompt, { sessionId, hideUser: true, joinAttempt: 1 });
   }, []);
 
   const setSessionModel = useCallback((provider: ProviderId, model: string, customBotId?: string) => {
@@ -7629,6 +7639,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 spawnAdmitError = again.error;
                 return current;
               }
+              const joinOwner = resolveLineupJoinOwner({
+                exposure,
+                parentStatus: parent.status,
+                linkBridge: parent.linkBridge,
+                hidden: isHiddenSession(parent),
+              });
               const base =
                 inboundHost && !current.sessions.some((item) => item.id === inboundHost.id)
                   ? [inboundHost, ...current.sessions]
@@ -7664,7 +7680,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                                 // The caller is known here and was being dropped, so a
                                 // Link wave could not say who drove it. Only for an
                                 // inbound harness: a desk wave has no caller to name.
-                                ...(exposure === "external-runtime" && payload.origin && payload.origin !== "workhorse"
+                                ...(joinOwner === "external-runtime" && payload.origin && payload.origin !== "workhorse"
                                   ? { caller: payload.origin }
                                   : {}),
                                 ...(spawnMission ? {
@@ -7675,7 +7691,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                                 ...(rationale ? { rationale } : {}),
                                 ...(assignedPaths.length > 0 ? { paths: assignedPaths } : {}),
                               },
-                              exposure === "external-runtime" ? "external-runtime" : "desk",
+                              joinOwner,
                               spawnMission,
                             ),
                             waveText,
@@ -10923,6 +10939,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       reorderProjects,
       startSession,
       retainChatPreview,
+      summarizeLineup,
       setSessionModel,
       setSessionRoutingMode,
       setCrewMode,
@@ -11095,6 +11112,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       reorderProjects,
       startSession,
       retainChatPreview,
+      summarizeLineup,
       setSessionModel,
       setSessionRoutingMode,
       setCrewMode,

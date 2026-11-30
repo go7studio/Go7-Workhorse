@@ -160,10 +160,8 @@ html.pane-dragging .workspace.is-browser-open,
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  transform: translateZ(0);
   padding: 6px 8px 0;
   background: var(--bg-sidebar);
-  backdrop-filter: saturate(180%) blur(22px);
   border-right: 1px solid var(--line);
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useStoreSelector } from "../lib/store";
 import { sameChatSpendDesk, selectChatSpendDesk } from "../lib/store-select";
 import { workerNameFromTitle } from "../lib/subagents";
@@ -57,7 +58,9 @@ export function ChatSpend() {
     };
     place();
     const onPointer = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node | null;
+      if (target && (root.current?.contains(target) || pop.current?.contains(target))) return;
+      setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
@@ -100,34 +103,37 @@ export function ChatSpend() {
         {spentTokens > 0 ? <strong>{formatTokens(spentTokens)} spent</strong> : null}
         {botsTotal > 0 ? <em>{crewSpendCaption(botsTotal)}</em> : null}
       </button>
-      {open && (
-        <div
-          ref={pop}
-          className="context-pop chat-spend-pop"
-          role="dialog"
-          aria-label="Spend on this chat"
-          style={anchor ? { top: anchor.top, left: anchor.left } : { top: 56, left: 12 }}
-        >
-          <header>
-            <strong>Spent</strong>
-            <span>
-              {formatTokens(crew.totalTokens)} billed
-              {workers.length > 0 ? " on this chat and crew" : " on this chat"}
-            </span>
-          </header>
-          <ul className="context-rows">
-            {rows.map((row) => (
-              <li key={row.sessionId}>
-                <span>
-                  {row.label}
-                  {row.totals.events > 0 ? <em>{formatIoLine(row.totals)}</em> : <em>No token data</em>}
-                </span>
-                <strong>{formatTokens(row.totals.totalTokens)}</strong>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {open && (() => {
+        const popover = (
+          <div
+            ref={pop}
+            className="context-pop chat-spend-pop"
+            role="dialog"
+            aria-label="Spend on this chat"
+            style={anchor ? { top: anchor.top, left: anchor.left } : { top: 56, left: 12 }}
+          >
+            <header>
+              <strong>Spent</strong>
+              <span>
+                {formatTokens(crew.totalTokens)} billed
+                {workers.length > 0 ? " on this chat and crew" : " on this chat"}
+              </span>
+            </header>
+            <ul className="context-rows">
+              {rows.map((row) => (
+                <li key={row.sessionId}>
+                  <span>
+                    {row.label}
+                    {row.totals.events > 0 ? <em>{formatIoLine(row.totals)}</em> : <em>No token data</em>}
+                  </span>
+                  <strong>{formatTokens(row.totals.totalTokens)}</strong>
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+        return typeof document !== "undefined" ? createPortal(popover, document.body) : popover;
+      })()}
     </div>
   );
 }

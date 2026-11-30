@@ -1,5 +1,6 @@
 import { crewTurnInFlight } from "./crew-live";
-import type { CustomBot, Session } from "./types";
+import { collapseToolText, splitToolLine } from "./grok-events";
+import type { ChatMessage, CustomBot, Session } from "./types";
 import { leftoverPercentForKey, type WatchPlans } from "./watch";
 
 function titleCaseWord(word: string): string {
@@ -129,4 +130,51 @@ export function vendorLeftoverBadge(
   }
   const pct = leftoverPercentForKey(id, plans, settings);
   return typeof pct === "number" && Number.isFinite(pct) ? `${Math.round(pct)}%` : "";
+}
+
+export function permissionCardSubject(
+  child: Pick<Session, "title" | "workerName" | "hidden" | "agentRun"> | undefined,
+  parent: Pick<Session, "title"> | undefined,
+  providerLabel: string,
+): { who: string; role: string; parentTitle: string; isSubagent: boolean } {
+  if (child?.hidden || child?.agentRun) {
+    const who = child.title?.trim() || child.workerName?.trim() || `${providerLabel} subagent`;
+    const role = child.agentRun?.role === "auditor" ? "Auditor" : child.agentRun?.role === "helper" ? "Helper" : "";
+    const parentTitle = parent?.title?.trim() ?? "";
+    return { who, role, parentTitle, isSubagent: true };
+  }
+  return { who: providerLabel, role: "", parentTitle: "", isSubagent: false };
+}
+
+export function toolDetailPreview(
+  tool: Pick<ChatMessage, "text" | "toolDetail" | "toolStatus">,
+): string {
+  const stored = tool.toolDetail?.trim();
+  if (stored) return stored;
+  const raw = splitToolLine(tool.text).detail.trim();
+  if (!raw) return "";
+  const collapsed = splitToolLine(collapseToolText(tool.text, tool.toolStatus)).detail.trim();
+  if (raw !== collapsed || raw.length > 24) return raw;
+  return "";
+}
+
+function workerActivityPriority(worker: Session): number {
+  if (worker.status === "needs-input") return 0;
+  if (crewTurnInFlight(worker)) return 1;
+  if (worker.agentRun?.status === "failed") return 2;
+  if (worker.agentRun?.status === "interrupted") return 3;
+  return 4;
+}
+
+function sessionLastAt(worker: Pick<Session, "messages" | "agentRun">): number {
+  const last = worker.messages.at(-1)?.createdAt;
+  return typeof last === "number" ? last : worker.agentRun?.startedAt ?? 0;
+}
+
+export function sortActivityWorkers(workers: Session[]): Session[] {
+  return [...workers].sort((a, b) => {
+    const diff = workerActivityPriority(a) - workerActivityPriority(b);
+    if (diff !== 0) return diff;
+    return sessionLastAt(b) - sessionLastAt(a);
+  });
 }

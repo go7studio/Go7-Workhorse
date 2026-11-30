@@ -1,6 +1,6 @@
 import { modeLabel, shortModeLabel } from "./commands";
 import { normalizeQueuedPrompt } from "./chats";
-import { collapseToolText } from "./grok-events";
+import { collapseToolText, splitToolLine } from "./grok-events";
 import { normalizeImages } from "./images";
 import { defaultModel, effortLabel, modelName, normalizeModelId, supportsFastMode, withEffort } from "./models";
 import { isProviderId } from "./providers";
@@ -464,6 +464,20 @@ export function normalizeMessage(raw: unknown): ChatMessage | null {
       ? record.kind
       : undefined;
   const images = normalizeImages(record.images);
+  const rawText = typeof record.text === "string" ? record.text : "";
+  const toolStatus = typeof record.toolStatus === "string" ? record.toolStatus : undefined;
+  const collapsedText = kind === "tool" ? collapseToolText(rawText, toolStatus) : rawText;
+  const explicitDetail =
+    typeof record.toolDetail === "string" && record.toolDetail.trim()
+      ? record.toolDetail.trim().slice(0, 2400)
+      : undefined;
+  const rescuedDetail = (() => {
+    if (kind !== "tool" || explicitDetail) return undefined;
+    const rawDetail = splitToolLine(rawText).detail.trim();
+    const collapsedDetail = splitToolLine(collapsedText).detail.trim();
+    return rawDetail && rawDetail !== collapsedDetail ? rawDetail.slice(0, 2400) : undefined;
+  })();
+  const toolDetail = explicitDetail ?? rescuedDetail;
   return {
     id: record.id,
     role,
@@ -476,7 +490,8 @@ export function normalizeMessage(raw: unknown): ChatMessage | null {
         ? record.subagentSessionId.trim()
         : undefined,
     toolCallId: typeof record.toolCallId === "string" ? record.toolCallId : undefined,
-    toolStatus: typeof record.toolStatus === "string" ? record.toolStatus : undefined,
+    toolStatus,
+    ...(toolDetail ? { toolDetail } : {}),
     thought: typeof record.thought === "string" && record.thought ? record.thought : undefined,
     workedMs: typeof record.workedMs === "number" && record.workedMs >= 0 ? Math.round(record.workedMs) : undefined,
     provider: isProviderId(record.provider) ? record.provider : undefined,
@@ -495,14 +510,6 @@ export function normalizeMessage(raw: unknown): ChatMessage | null {
       const held = normalizeHeldAttachments(record.teamAttachments);
       return held ? { teamAttachments: held } : {};
     })(),
-    text:
-      kind === "tool"
-        ? collapseToolText(
-            typeof record.text === "string" ? record.text : "",
-            typeof record.toolStatus === "string" ? record.toolStatus : undefined,
-          )
-        : typeof record.text === "string"
-          ? record.text
-          : "",
+    text: collapsedText,
   };
 }

@@ -151,6 +151,7 @@ export type ChatMessage = {
   fromTitle?: string;
   toolCallId?: string;
   toolStatus?: string;
+  toolDetail?: string;
   thought?: string;
   workedMs?: number;
   subagentSessionId?: string;

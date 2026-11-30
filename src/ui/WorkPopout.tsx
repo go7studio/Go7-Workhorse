@@ -3,6 +3,7 @@ import { crewWorkerLive } from "../lib/crew-live";
 import { crewActivity } from "../lib/crew-tray";
 import { collapseToolText, splitToolLine, toolIsFinished } from "../lib/grok-events";
 import { unsquashSentences } from "../lib/markdown";
+import { toolDetailPreview } from "../lib/orchestration-ui";
 import { deskInk } from "../lib/settings";
 import { brainCaption, brainStamp } from "../lib/session";
 import { useStore, useStoreSelector, type Store } from "../lib/store";
@@ -97,6 +98,7 @@ function sameCrewWorkers(left: CrewSummaryWorker[], right: CrewSummaryWorker[]):
 }
 
 function ToolLine({ tool, peer }: { tool: ChatMessage; peer?: boolean }) {
+  const [open, setOpen] = useState(false);
   const line = splitToolLine(collapseToolText(tool.text, tool.toolStatus));
   const info = describePeerTool(line.title, line.detail);
   const title = info?.title || prettyToolTitle(line.title);
@@ -105,14 +107,35 @@ function ToolLine({ tool, peer }: { tool: ChatMessage; peer?: boolean }) {
   const detail = info ? "" : line.detail;
   const live = !toolIsFinished(tool.toolStatus);
   const failed = toolStatusFailed(rawStatus) || toolStatusFailed(tool.toolStatus);
+  const preview = toolDetailPreview(tool);
+  if (!preview) {
+    return (
+      <p className={`tool-line${live ? " live" : " done"}${peer || info ? " peer" : ""}${failed ? " failed" : ""}`}>
+        <span className="tool-name" title={title}>
+          {title}
+        </span>
+        {status && <span className={`tool-status${failed ? " failed" : ""}`}>{status}</span>}
+        {detail && <span className="tool-loc">{detail}</span>}
+      </p>
+    );
+  }
   return (
-    <p className={`tool-line${live ? " live" : " done"}${peer || info ? " peer" : ""}${failed ? " failed" : ""}`}>
-      <span className="tool-name" title={title}>
-        {title}
-      </span>
-      {status && <span className={`tool-status${failed ? " failed" : ""}`}>{status}</span>}
-      {detail && <span className="tool-loc">{detail}</span>}
-    </p>
+    <div className="tool-line-wrap">
+      <button
+        type="button"
+        className={`tool-line tool-line-btn${live ? " live" : " done"}${peer || info ? " peer" : ""}${failed ? " failed" : ""}${open ? " open" : ""}`}
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="tool-name" title={title}>
+          {title}
+        </span>
+        {status && <span className={`tool-status${failed ? " failed" : ""}`}>{status}</span>}
+        {detail && <span className="tool-loc">{detail}</span>}
+        <span className="tool-caret" aria-hidden="true">{open ? "⌄" : "›"}</span>
+      </button>
+      {open ? <pre className="tool-detail-box">{preview}</pre> : null}
+    </div>
   );
 }
 

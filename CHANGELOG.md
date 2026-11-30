@@ -8,6 +8,24 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.3](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.2...v0.8.3) (2026-11-30)
+
+
+### Features
+
+* add subagent permission inbox, expandable tool details, and Activity drawer ([c6f35d4](https://github.com/go7studio/Go7-Workhorse/commit/c6f35d497747bae266983478bf5d34496f9fcbeb))
+* add worker verification gating, retry/reassign, and stoppable background tasks ([078f927](https://github.com/go7studio/Go7-Workhorse/commit/078f927ce33223aa2553199f2ab70f07bf949299))
+* enhance multi-model API keys and add encrypted external API tools ([5ad123c](https://github.com/go7studio/Go7-Workhorse/commit/5ad123c63f4593eaceea794db746afc2dcf8dbde))
+* orchestration UI polish, performance pass, multi-model keys, and encrypted API tools ([7f0051e](https://github.com/go7studio/Go7-Workhorse/commit/7f0051e749df691b251ef2346299654166a6bb87))
+* polish orchestration UI, subagent rows, crew tray, and plan checklist ([02f1377](https://github.com/go7studio/Go7-Workhorse/commit/02f13772e58d7e93f907b4126bd18119213be7b9))
+* wire Lovart OpenAPI AK/SK HMAC auth and real preset ([5d9ce76](https://github.com/go7studio/Go7-Workhorse/commit/5d9ce76c78e51d23c299cefedcbcf4027a0fddc2))
+
+
+### Performance Improvements
+
+* narrow streaming selectors, code-split cold panels, and clean electron build artifacts ([0f3e82b](https://github.com/go7studio/Go7-Workhorse/commit/0f3e82b9c981e48f788dffbe58af965cc258e732))
+* optimize PNG brand assets, lazy-load WorkshopBreakout, and compact profile MCP schemas ([467482d](https://github.com/go7studio/Go7-Workhorse/commit/467482d4fc73d1f49b12923b2e16f396181cb29d))
+
 ## [0.8.2](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.1...v0.8.2) (2026-11-29)
 
 

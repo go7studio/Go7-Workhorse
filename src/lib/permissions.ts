@@ -74,6 +74,8 @@ const SEARCH_TOOL_KEYS: ReadonlySet<string> = new Set([
   "file_search",
 ]);
 
+const API_CALL_TOOL_KEYS: ReadonlySet<string> = new Set(["call_api_tool"]);
+
 /** A vendor namespace rides in front of the name: mcp__fs__read_file -> fs_read_file. */
 function toolKeyIn(tool: string, names: ReadonlySet<string>): boolean {
   const key = toolNameKey(tool);
@@ -91,6 +93,7 @@ const WRITE_WORDS =
 export function looksLikeWriteTool(tool: string, detail: string, filePath?: string): boolean {
   if (isQuietDeskTool(tool)) return false;
   if (looksLikeDelegationTool(tool, detail)) return false;
+  if (toolKeyIn(tool, API_CALL_TOOL_KEYS)) return true;
   const shell = looksLikeShellTool(tool, detail);
   // A tool that is not a shell is what its name says it is. The name is the
   // vendor's, though, so it does not get to make `rm -rf src` a read: a
@@ -1195,6 +1198,7 @@ const QUIET_DESK_TOOLS = new Set([
   "detect_custom",
   "list_skills",
   "read_skill",
+  "list_api_tools",
   "list_projects",
   "create_project",
   "move_chat",

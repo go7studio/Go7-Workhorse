@@ -1,4 +1,5 @@
 import { customBotEnabled, customBotServes, EMPTY_CUSTOM_DRAFT, normalizeCustomBots } from "./custom-bots";
+import { normalizeApiTools } from "./api-tools";
 import { normalizeAllowedExternalAgents } from "./agent-runtime";
 import { DEFAULT_LEARNING, normalizeLearning } from "./learning-policy";
 import { DEFAULT_LOCAL_COMPUTE_SETTINGS, normalizeLocalComputeSettings } from "./local-compute";
@@ -43,6 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   customBots: [],
   mcpServers: [],
+  apiTools: [],
   access: { mode: "always-approve", sandbox: "off" },
   usageBudgets: { grok: 2_000_000 },
   watch: { ...DEFAULT_WATCH },
@@ -475,6 +477,7 @@ export function normalizeSettings(raw: unknown): Settings {
     // a family default would have been written back as.
     customBots: migrateCustomBotRatings(normalizeCustomBots(record.customBots, custom(record.llms?.custom))),
     mcpServers: normalizeMcpServers(record.mcpServers),
+    apiTools: normalizeApiTools((record as { apiTools?: unknown }).apiTools),
     access: normalizeDeskAccess((record as { access?: unknown }).access),
     usageBudgets: normalizeUsageBudgets(record.usageBudgets),
     watch: normalizeWatch(record.watch),

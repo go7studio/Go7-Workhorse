@@ -330,6 +330,8 @@ contextBridge.exposeInMainWorld("workhorse", {
   customPrompt: (input: import("./custom-host").CustomPromptInput) => ipcRenderer.invoke("custom:prompt", input),
   probeMcpServer: (serverName: string) =>
     ipcRenderer.invoke("mcp:probe", serverName) as Promise<import("../src/lib/types").McpProbeResult>,
+  testApiTool: (tool: import("../src/lib/types").ApiToolConfig) =>
+    ipcRenderer.invoke("apiTools:test", tool) as Promise<{ ok: boolean; message: string }>,
   customAnswerPermission: (requestId: string, answer: PermissionAnswer) =>
     ipcRenderer.invoke("custom:answer-permission", { requestId, answer }),
   customCancel: (sessionId: string) => ipcRenderer.invoke("custom:cancel", sessionId),

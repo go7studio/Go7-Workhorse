@@ -662,6 +662,8 @@ export type Store = AppState & {
   setSecurityPolicy: (patch: Partial<SessionSecurityPolicy>) => void;
   setMcpServers: (servers: McpServerConfig[]) => Promise<void>;
   probeMcpServer: (serverName: string) => Promise<import("./types").McpProbeResult>;
+  setApiTools: (tools: import("./types").ApiToolConfig[]) => Promise<void>;
+  testApiTool: (tool: import("./types").ApiToolConfig) => Promise<{ ok: boolean; message: string }>;
   refreshGrokLogin: () => void;
   refreshCodexLogin: () => void;
   refreshClaudeLogin: (options?: { recheck?: boolean }) => void;
@@ -2599,6 +2601,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return { ok: false, message: "MCP testing runs in the Workhorse desktop window.", tools: [] };
     }
     return window.workhorse.probeMcpServer(serverName);
+  }, []);
+
+  const setApiTools = useCallback(async (tools: import("./types").ApiToolConfig[]) => {
+    const current = stateRef.current;
+    const next = {
+      ...current,
+      settings: { ...current.settings, apiTools: tools },
+    };
+    stateRef.current = next;
+    setState(next);
+    if (persistTimer.current) {
+      window.clearTimeout(persistTimer.current);
+      persistTimer.current = null;
+    }
+    if (!window.workhorse?.saveState) return;
+    const saved = listedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
+    await window.workhorse.saveState({
+      ...next,
+      sessions: saved,
+      activeSessionId:
+        next.activeSessionId && saved.some((session) => session.id === next.activeSessionId)
+          ? next.activeSessionId
+          : null,
+    });
+  }, []);
+
+  const testApiTool = useCallback(async (tool: import("./types").ApiToolConfig) => {
+    if (!window.workhorse?.testApiTool) {
+      return { ok: false, message: "API tool testing runs in the Workhorse desktop window." };
+    }
+    return window.workhorse.testApiTool(tool);
   }, []);
 
   const refreshVendorModels = useCallback(() => {
@@ -10940,6 +10973,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setSecurityPolicy,
       setMcpServers,
       probeMcpServer,
+      setApiTools,
+      testApiTool,
       refreshGrokLogin,
       refreshCodexLogin,
       refreshClaudeLogin,
@@ -11110,6 +11145,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setSecurityPolicy,
       setMcpServers,
       probeMcpServer,
+      setApiTools,
+      testApiTool,
       refreshGrokLogin,
       refreshCodexLogin,
       refreshClaudeLogin,

@@ -365,6 +365,7 @@ type WorkhorseBridge = {
     };
   }) => Promise<{ text?: string; stopReason?: string }>;
   probeMcpServer?: (serverName: string) => Promise<import("./lib/types").McpProbeResult>;
+  testApiTool?: (tool: import("./lib/types").ApiToolConfig) => Promise<{ ok: boolean; message: string }>;
   customCancel: (sessionId: string) => Promise<void>;
   onCustomEvent: (handler: (event: GrokBridgeEvent) => void) => () => void;
   listVendorModels: () => Promise<Record<import("./lib/types").ProviderId, import("./lib/models").ModelInfo[]>>;

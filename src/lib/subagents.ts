@@ -75,6 +75,7 @@ export type CustomBotHint = {
   id: string;
   name: string;
   model: string;
+  models?: string[];
 };
 
 export type ResolvedSpawn = {
@@ -726,6 +727,8 @@ export const WORKER_DESK_TOOLS = [
   "workhorse_list_references",
   "workhorse_list_skills",
   "workhorse_read_skill",
+  "workhorse_list_api_tools",
+  "workhorse_call_api_tool",
   "workhorse_chrome",
   "workhorse_computer",
   "workhorse_probe_runtime",
@@ -749,6 +752,7 @@ export const AUDITOR_DESK_TOOLS = [
   "workhorse_list_references",
   "workhorse_list_skills",
   "workhorse_read_skill",
+  "workhorse_list_api_tools",
   "workhorse_probe_runtime",
   // Auditors may inspect granted local outputs but never submit or cancel work.
   "workhorse_local_hosts",
@@ -2224,6 +2228,35 @@ function queryNamesGrokBot(query: string): boolean {
   return /\bgrok-bot\b|\bgrok bot\b/i.test(query);
 }
 
+function customBotHintModels(bot: CustomBotHint): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of [bot.model, ...(bot.models ?? [])]) {
+    const item = typeof raw === "string" ? raw.trim() : "";
+    if (!item || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
+
+function approvedModelOnBot(bot: CustomBotHint, rawModel: string): string | undefined {
+  const target = rawModel.trim().toLowerCase();
+  if (!target) return bot.model;
+  if (target === bot.id.trim().toLowerCase() || target === bot.name.trim().toLowerCase()) return bot.model;
+  return customBotHintModels(bot).find((item) => item.toLowerCase() === target);
+}
+
+function resolveCustomBotModel(bot: CustomBotHint, rawModel: string): string {
+  const trimmed = rawModel.trim();
+  if (!trimmed) return bot.model;
+  const approved = approvedModelOnBot(bot, trimmed);
+  if (approved) return approved;
+  throw new Error(
+    `Model ${trimmed} is not approved on ${bot.name}. Approved models: ${customBotHintModels(bot).join(", ")}.`,
+  );
+}
+
 function matchCustomBot(bots: CustomBotHint[] | undefined, query: string): CustomBotHint | undefined {
   if (!bots?.length) return undefined;
   const lower = query.trim().toLowerCase();
@@ -2233,13 +2266,13 @@ function matchCustomBot(bots: CustomBotHint[] | undefined, query: string): Custo
   return bots.find((bot) => {
     if (isGrokBotHint(bot) && !namesGrokBot) return false;
     const name = bot.name.toLowerCase();
-    const model = bot.model.toLowerCase();
     const id = bot.id.toLowerCase();
+    const models = customBotHintModels(bot).map((m) => m.toLowerCase());
     return (
       name === lower ||
-      model === lower ||
       id === lower ||
-      tokens.some((token) => token.length >= 3 && (name.includes(token) || model.includes(token)))
+      models.includes(lower) ||
+      tokens.some((token) => token.length >= 3 && (name.includes(token) || models.some((m) => m.includes(token))))
     );
   });
 }
@@ -2264,7 +2297,7 @@ function isBareBotReference(query: string, bots: CustomBotHint[] | undefined): b
   if (!bot) return false;
   const meaningful = tokensOf(query).filter((token) => !VENDOR_FILLER.has(token));
   if (meaningful.length === 0 || meaningful.length > 4) return false;
-  const hay = `${bot.name} ${bot.model} ${bot.id}`.toLowerCase();
+  const hay = `${bot.name} ${customBotHintModels(bot).join(" ")} ${bot.id}`.toLowerCase();
   return meaningful.every((token) => hay.includes(token));
 }
 
@@ -2274,7 +2307,7 @@ function exactCustomBot(bots: CustomBotHint[] | undefined, query: string): Custo
   return bots?.find((bot) =>
     bot.id.toLowerCase() === lower ||
     bot.name.toLowerCase() === lower ||
-    bot.model.toLowerCase() === lower,
+    customBotHintModels(bot).some((model) => model.toLowerCase() === lower),
   );
 }
 
@@ -2346,18 +2379,21 @@ export function resolveSpawnSpec(
   const assignedCustom = (input.customBotId
     ? customBots?.find((bot) => bot.id === input.customBotId)
     : undefined) ??
-    ((!explicit || explicit === "custom") ? exactCustomBot(customBots, rawModel) : undefined);
+    ((!explicit || explicit === "custom")
+      ? exactCustomBot(customBots, rawModel) ?? (chat ? exactCustomBot(customBots, chat) : undefined)
+      : undefined);
   if (assignedCustom && explicit !== "grok") {
+    const resolvedModel = resolveCustomBotModel(assignedCustom, rawModel);
     return {
       provider: "custom",
-      model: input.model?.trim() || assignedCustom.model,
+      model: resolvedModel,
       customBotId: assignedCustom.id,
       effort: withEffort(
         "custom",
-        input.model?.trim() || assignedCustom.model,
+        resolvedModel,
         parseEffort(input.effort ?? "") ?? parent?.effort ?? "medium",
       ),
-      title: subagentLabel("custom", input.model?.trim() || assignedCustom.model, input.description || assignedCustom.name),
+      title: subagentLabel("custom", resolvedModel, input.description || assignedCustom.name),
     };
   }
   const modelHint = explicitModelHint(rawModel, explicit);
@@ -2399,12 +2435,13 @@ export function resolveSpawnSpec(
         : undefined)
     : undefined;
   if (custom) {
+    const resolvedModel = resolveCustomBotModel(custom, rawModel);
     return {
       provider: "custom",
-      model: custom.model,
+      model: resolvedModel,
       customBotId: custom.id,
-      effort: withEffort("custom", custom.model, parseEffort(input.effort ?? "") ?? parent?.effort ?? "medium"),
-      title: subagentLabel("custom", custom.model, input.description || custom.name),
+      effort: withEffort("custom", resolvedModel, parseEffort(input.effort ?? "") ?? parent?.effort ?? "medium"),
+      title: subagentLabel("custom", resolvedModel, input.description || custom.name),
     };
   }
 

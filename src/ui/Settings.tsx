@@ -978,6 +978,8 @@ function OfferedModels({ bot }: { bot: import("../lib/types").CustomBot }) {
   const store = useStore();
   const [catalog, setCatalog] = useState<CustomCatalog | null | undefined>(undefined);
   const [tests, setTests] = useState<Record<string, CustomModelTestResult | "busy">>({});
+  const [query, setQuery] = useState("");
+  const [approvedOnly, setApprovedOnly] = useState(false);
   const { id: botId, baseUrl } = bot;
   // A bot that is off is off. Opening its editor must not reach its host or
   // spend its key, so the section reads back what it already offers and asks
@@ -1019,6 +1021,12 @@ function OfferedModels({ bot }: { bot: import("../lib/types").CustomBot }) {
     ? [primary, ...listed.map((model) => model.id).filter((id) => id !== primary)].filter(Boolean)
     : customBotModels(bot);
   const byId = new Map(listed.map((model) => [model.id, model]));
+  const needle = query.trim().toLowerCase();
+  const visibleRows = rows.filter((id) => {
+    if (approvedOnly && id !== primary && !approved.has(id)) return false;
+    if (!needle) return true;
+    return id.toLowerCase().includes(needle);
+  });
 
   const toggle = (id: string) => {
     const next = new Set(approved);
@@ -1073,8 +1081,28 @@ function OfferedModels({ bot }: { bot: import("../lib/types").CustomBot }) {
           <LearnMore page="FEATURES.md#bots-and-logins" />
         </p>
       )}
+      {rows.length > 12 ? (
+        <div className="bot-offered-filter">
+          <input
+            className="bot-model-search"
+            type="search"
+            value={query}
+            placeholder="Filter offered models…"
+            aria-label="Filter offered models"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <label className="bot-offered-pick">
+            <input
+              type="checkbox"
+              checked={approvedOnly}
+              onChange={(event) => setApprovedOnly(event.target.checked)}
+            />
+            <span>Approved only</span>
+          </label>
+        </div>
+      ) : null}
       {catalog || !live
-        ? rows.map((id) => {
+        ? visibleRows.map((id) => {
             const model = byId.get(id);
             const isPrimary = id === primary;
             const on = isPrimary || approved.has(id);

@@ -1074,6 +1074,29 @@ const TOOLS = [
     },
   },
   {
+    name: "workhorse_list_api_tools",
+    description:
+      "List configured external API tools (e.g., Lovecraft, MiniMax Media, Fal.ai) enabled for this session, with their actions and methods. Keys stay in Workhorse vault.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "workhorse_call_api_tool",
+    description:
+      "Call one configured external API tool action (art/media/utility REST endpoint). Keys stay in Workhorse vault; binary responses save under the workspace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tool: { type: "string", description: "API tool id or name" },
+        action: { type: "string", description: "Action name from workhorse_list_api_tools" },
+        body: { type: "object", description: "Optional JSON request body" },
+        query: { type: "object", description: "Optional URL query params" },
+        pathParams: { type: "object", description: "Optional path template substitutions" },
+        saveTo: { type: "string", description: "Optional workspace-relative output path" },
+      },
+      required: ["tool", "action"],
+    },
+  },
+  {
     name: "workhorse_chrome",
     description:
       "Control this chat's installed Chrome. action is navigate, snapshot, click, fill, screenshot, or console. No page script. The profile stays under Workhorse unless attachRealProfile is explicitly true after the chat allowed Chrome. Permission Always does not attach the person's profile. Plan, read-only, and strict refuse.",
@@ -4241,6 +4264,36 @@ async function callDeskTool(name: string, args: Record<string, unknown>, from?: 
     const skill = typeof args.skill === "string" ? args.skill : typeof args.name === "string" ? args.name : "";
     if (!skill.trim()) throw new Error("skill is required");
     return JSON.stringify(readDeskSkill(skill, projectFoldersFromState()), null, 2);
+  }
+  if (name === "workhorse_list_api_tools") {
+    return postBridge("/bots", botsAsk({ action: "list-api-tools", message: "list" }, from), {
+      timeoutMs: 8_000,
+      inbox: false,
+    });
+  }
+  if (name === "workhorse_call_api_tool") {
+    const tool = typeof args.tool === "string" ? args.tool.trim() : "";
+    const action = typeof args.action === "string" ? args.action.trim() : "";
+    if (!tool) throw new Error("tool is required");
+    if (!action) throw new Error("action is required");
+    return postBridge(
+      "/bots",
+      botsAsk(
+        {
+          action: "call-api-tool",
+          message: JSON.stringify({
+            tool,
+            action,
+            ...(args.body && typeof args.body === "object" && !Array.isArray(args.body) ? { body: args.body } : {}),
+            ...(args.query && typeof args.query === "object" && !Array.isArray(args.query) ? { query: args.query } : {}),
+            ...(args.pathParams && typeof args.pathParams === "object" && !Array.isArray(args.pathParams) ? { pathParams: args.pathParams } : {}),
+            ...(typeof args.saveTo === "string" && args.saveTo.trim() ? { saveTo: args.saveTo.trim() } : {}),
+          }),
+        },
+        from,
+      ),
+      { timeoutMs: 120_000, inbox: false },
+    );
   }
   if (name === "workhorse_viewer_load") {
     const sessionId = typeof args.sessionId === "string" ? args.sessionId : "";

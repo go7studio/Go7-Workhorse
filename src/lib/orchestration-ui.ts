@@ -1,5 +1,5 @@
 import { crewTurnInFlight } from "./crew-live";
-import { customBotEnabled } from "./custom-bots";
+import { customBotEnabled, customBotModels } from "./custom-bots";
 import { isGrokBotModel, isGrokBotName, isGrokBotUrl } from "./custom-http-identity";
 import { collapseToolText, splitToolLine } from "./grok-events";
 import { defaultModel } from "./models";
@@ -242,18 +242,21 @@ export function reassignCandidates(
   }
   for (const bot of settings.customBots) {
     if (!customBotEnabled(bot)) continue;
-    const model = bot.model?.trim();
-    if (!model) continue;
-    if (isGrokBotUrl(bot.baseUrl) || isGrokBotModel(model) || isGrokBotName(bot.name)) continue;
-    if (worker.provider === "custom" && worker.customBotId === bot.id) continue;
-    out.push({
-      key: `custom:${bot.id}`,
-      provider: "custom",
-      model,
-      customBotId: bot.id,
-      label: bot.name.trim() || model,
-      badge: vendorLeftoverBadge(`bot:${bot.id}`, plans, settings),
-    });
+    if (isGrokBotUrl(bot.baseUrl) || isGrokBotModel(bot.model) || isGrokBotName(bot.name)) continue;
+    const badge = vendorLeftoverBadge(`bot:${bot.id}`, plans, settings);
+    const botLabel = bot.name.trim() || bot.model;
+    for (const model of customBotModels(bot)) {
+      if (isGrokBotModel(model)) continue;
+      if (worker.provider === "custom" && worker.customBotId === bot.id && worker.model === model) continue;
+      out.push({
+        key: `custom:${bot.id}:${model}`,
+        provider: "custom",
+        model,
+        customBotId: bot.id,
+        label: model === bot.model ? botLabel : `${botLabel} · ${model}`,
+        badge,
+      });
+    }
   }
   return out;
 }

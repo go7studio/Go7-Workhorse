@@ -37,6 +37,10 @@ export type PeerAction =
   | "resize-browser"
   /** Open a local picture in the photo editor. The message is the file path. */
   | "open-media"
+  /** List non-LLM external API tool connectors enabled for the caller runtime (no secrets). */
+  | "list-api-tools"
+  /** Execute a configured non-LLM external API tool connector action using main-process vault credentials. */
+  | "call-api-tool"
   /** A read route answered from the desk's live state. See src/lib/link-read.ts. */
   | "link-read";
 

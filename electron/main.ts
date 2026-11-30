@@ -38,7 +38,10 @@ import { fetchCursorPlanUsage, fetchCursorLedgerEvents } from "./cursor-plan";
 import { fetchCustomPlanUsage, grokBotLeftoverPath } from "./custom-plan";
 import { fetchCustomModels } from "./custom-models";
 import type { PermissionAnswer } from "../src/lib/permissions";
-import type { McpServerConfig, PermissionMode, SandboxProfile } from "../src/lib/types";
+import type { ApiToolConfig, McpRuntimeId, McpServerConfig, PermissionMode, SandboxProfile } from "../src/lib/types";
+import { normalizeApiTool, publicApiToolCatalog } from "../src/lib/api-tools";
+import { mcpRuntimeIdForSession } from "../src/lib/mcp-servers";
+import { executeApiToolCall, testApiToolConfig } from "./api-tools-host";
 import { safeExternalUrl } from "../src/lib/open-external";
 import { startWorkhorseBridge, type PeerAskResult } from "./workhorse-bridge";
 import { readLinkInspectFile, watchLinkHistory } from "./link-history-file";
@@ -1433,6 +1436,71 @@ app.whenReady().then(async () => {
     if (ask.mode === "bots" && ask.action === "link-read" && ask.name === "mcp") {
       const state = readViewerState();
       return boundLinkRead(JSON.stringify(mcpInventorySnapshot(state, ask.message.trim(), ask.fromSessionId ?? "", true, observedMcpServer, loadCursorMcpHandoff("").servers)));
+    }
+    const resolveApiToolContext = (fromId?: string): { runtimeId?: McpRuntimeId; cwd: string } => {
+      const raw = readState();
+      const sessions = Array.isArray(raw.sessions) ? raw.sessions : [];
+      const session = sessions.find(
+        (item): item is { id?: string; projectId?: string; provider?: import("../src/lib/types").ProviderId; customBotId?: string; worktree?: { path?: string } } =>
+          Boolean(item) && typeof item === "object" && (item as { id?: unknown }).id === fromId,
+      );
+      const projects = Array.isArray(raw.projects) ? raw.projects : [];
+      const project = session?.projectId
+        ? projects.find(
+            (item): item is { id?: string; folders?: { path?: string }[] } =>
+              Boolean(item) && typeof item === "object" && (item as { id?: unknown }).id === session.projectId,
+          )
+        : undefined;
+      const folderPath = session?.worktree?.path || project?.folders?.[0]?.path || "";
+      const cwd = resolveOrBaseSessionCwd(folderPath, process.cwd());
+      const runtimeId = session?.provider
+        ? mcpRuntimeIdForSession({ provider: session.provider, customBotId: session.customBotId })
+        : undefined;
+      return { runtimeId, cwd };
+    };
+    if (ask.mode === "bots" && ask.action === "list-api-tools") {
+      const tools = normalizeSettings(readState().settings).apiTools ?? [];
+      const { runtimeId } = resolveApiToolContext(ask.fromSessionId);
+      return { text: JSON.stringify(publicApiToolCatalog(tools, runtimeId), null, 2) };
+    }
+    if (ask.mode === "bots" && ask.action === "call-api-tool") {
+      let parsed: Record<string, unknown> = {};
+      try {
+        const rawMsg = JSON.parse(ask.message) as unknown;
+        if (rawMsg && typeof rawMsg === "object" && !Array.isArray(rawMsg)) parsed = rawMsg as Record<string, unknown>;
+      } catch {
+        return { error: "Invalid API tool payload." };
+      }
+      const toolQuery = typeof parsed.tool === "string" ? parsed.tool : "";
+      const actionName = typeof parsed.action === "string" ? parsed.action : "";
+      const body = parsed.body && typeof parsed.body === "object" && !Array.isArray(parsed.body)
+        ? (parsed.body as Record<string, unknown>)
+        : undefined;
+      const query = parsed.query && typeof parsed.query === "object" && !Array.isArray(parsed.query)
+        ? (parsed.query as Record<string, string | number | boolean>)
+        : undefined;
+      const pathParams = parsed.pathParams && typeof parsed.pathParams === "object" && !Array.isArray(parsed.pathParams)
+        ? (parsed.pathParams as Record<string, string>)
+        : undefined;
+      const saveTo = typeof parsed.saveTo === "string" ? parsed.saveTo : undefined;
+      const tools = normalizeSettings(readState().settings).apiTools ?? [];
+      const { runtimeId, cwd } = resolveApiToolContext(ask.fromSessionId);
+      const outcome = await executeApiToolCall({
+        tools,
+        vault: credentialStore(),
+        toolQuery,
+        actionName,
+        body,
+        query,
+        pathParams,
+        cwd,
+        saveTo,
+        runtimeId,
+      });
+      if (!outcome.ok && outcome.status == null && outcome.error) {
+        return { error: outcome.error };
+      }
+      return { text: JSON.stringify(outcome, null, 2) };
     }
     const bots = ask.mode === "bots";
     const spawn = !bots && ask.mode === "spawn";
@@ -2922,6 +2990,16 @@ app.whenReady().then(async () => {
     const saved = normalizeSettings(readState().settings).mcpServers.find((server) => server.name === name);
     if (!saved) return { ok: false, message: "Save this MCP server before testing it.", tools: [] };
     return probeMcpServer(saved);
+  });
+  ipcMain.handle("apiTools:test", async (_event, rawTool: unknown) => {
+    const normalized = normalizeApiTool(rawTool);
+    if (!normalized) return { ok: false, message: "Enter a valid API tool name, HTTPS/local URL, and action." };
+    const saved = (normalizeSettings(readState().settings).apiTools ?? []).find((item) => item.id === normalized.id);
+    const tool: ApiToolConfig =
+      normalized.apiKey?.trim() || !saved?.credentialId
+        ? normalized
+        : { ...normalized, credentialId: saved.credentialId };
+    return testApiToolConfig({ tool, vault: credentialStore() });
   });
   /**
    * The custom half of the desk catalog, from what each enabled bot's host has

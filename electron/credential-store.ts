@@ -244,6 +244,19 @@ export function protectStateCredentials<T extends LooseRecord>(state: T, vault: 
     }
     vault.prune("mcp-env-", activeMcpCredentialIds);
   }
+  const apiTools = settings?.apiTools;
+  if (Array.isArray(apiTools)) {
+    const activeApiToolCredentialIds = new Set<string>();
+    for (const item of apiTools) {
+      const tool = record(item);
+      if (!tool) continue;
+      const id = typeof tool.id === "string" && tool.id.trim() ? tool.id.trim() : crypto.randomUUID();
+      secureRow(tool, vault, `api-tool-${id}`);
+      const credId = typeof tool.credentialId === "string" ? tool.credentialId.trim() : "";
+      if (credId.startsWith("api-tool-")) activeApiToolCredentialIds.add(credId);
+    }
+    vault.prune("api-tool-", activeApiToolCredentialIds);
+  }
   return next;
 }
 
@@ -265,6 +278,13 @@ function redactStateCredentials<T extends LooseRecord>(state: T): T {
     for (const item of mcpServers) {
       const server = record(item);
       if (server) delete server.env;
+    }
+  }
+  const apiTools = settings?.apiTools;
+  if (Array.isArray(apiTools)) {
+    for (const item of apiTools) {
+      const tool = record(item);
+      if (tool) delete tool.apiKey;
     }
   }
   return next;
@@ -299,6 +319,13 @@ export function hydrateStateCredentials<T extends LooseRecord>(state: T, vault: 
     for (const item of mcpServers) {
       const server = record(item);
       if (server) hydrateMcpRow(server, vault);
+    }
+  }
+  const apiTools = settings?.apiTools;
+  if (Array.isArray(apiTools)) {
+    for (const item of apiTools) {
+      const tool = record(item);
+      if (tool) hydrateRow(tool, vault);
     }
   }
   return next;

@@ -623,6 +623,27 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
     description: "Read one matching SKILL.md by name or origin:name before acting.",
     input_schema: { type: "object", properties: { skill: { type: "string" } }, required: ["skill"] },
   },
+  {
+    name: "workhorse_list_api_tools",
+    description: "List configured external API tools (such as Lovecraft, MiniMax Media, Fal.ai) enabled for this runtime and their actions.",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "workhorse_call_api_tool",
+    description: "Invoke one configured external API tool action with optional body/query/pathParams/saveTo. Secrets stay in Workhorse vault.",
+    input_schema: {
+      type: "object",
+      properties: {
+        tool: { type: "string" },
+        action: { type: "string" },
+        body: { type: "object" },
+        query: { type: "object" },
+        pathParams: { type: "object" },
+        saveTo: { type: "string" },
+      },
+      required: ["tool", "action"],
+    },
+  },
 ];
 
 /**
@@ -681,6 +702,12 @@ export function normalizeCustomToolName(name: string): string {
   if (lower === "workhorselistchats" || lower === "workhorse_listchats") return "workhorse_list_chats";
   if (lower === "workhorselistskills" || lower === "workhorse_listskills") return "workhorse_list_skills";
   if (lower === "workhorsereadskill" || lower === "workhorse_readskill") return "workhorse_read_skill";
+  if (lower === "workhorselistapitools" || lower === "workhorse_listapitools" || lower === "list_api_tools") {
+    return "workhorse_list_api_tools";
+  }
+  if (lower === "workhorsecallapitool" || lower === "workhorse_callapitool" || lower === "call_api_tool") {
+    return "workhorse_call_api_tool";
+  }
   if (lower === "workhorselisttools" || lower === "workhorse_listtools") return "workhorse_list_tools";
   if (lower === "workhorseaskchat" || lower === "workhorse_askchat") return "workhorse_ask_chat";
   if (lower === "workhorsespawnagent" || lower === "workhorse_spawnagent") return "workhorse_spawn_agent";
@@ -746,6 +773,13 @@ export function toolDetail(use: CustomToolUse): { detail: string; path?: string 
   if (name === "workhorse_ask_chat") {
     const chat = typeof input.chat === "string" ? input.chat.trim() : "";
     return { detail: chat || "another chat" };
+  }
+  if (name === "workhorse_call_api_tool") {
+    const tool = typeof input.tool === "string" ? input.tool.trim() : "";
+    const action = typeof input.action === "string" ? input.action.trim() : "";
+    const saveTo = typeof input.saveTo === "string" && input.saveTo.trim() ? input.saveTo.trim() : undefined;
+    const label = tool && action ? `${tool}:${action}` : tool || action || name;
+    return { detail: label, ...(saveTo ? { path: saveTo } : {}) };
   }
   const filePath = typeof input.path === "string" ? input.path : undefined;
   return { detail: filePath || name, path: filePath };

@@ -953,7 +953,11 @@ export function deskCallRowForCatalogModel(
     return rows.find((row) => row.id === `bot:${query.customBotId}`);
   }
   if (query.provider === "custom") {
-    return rows.find((row) => row.kind === "custom" && row.model === query.model);
+    return rows.find(
+      (row) =>
+        row.kind === "custom" &&
+        (row.model === query.model || row.models?.some((item) => item.id === query.model)),
+    );
   }
   if (query.provider === "cursor") {
     const lane = cursorWatchLane(query.model);

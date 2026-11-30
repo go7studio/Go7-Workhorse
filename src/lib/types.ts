@@ -1106,6 +1106,34 @@ export type CrewSettings = {
   enabled: boolean;
 };
 
+export type ApiToolAuthScheme = "bearer" | "x-api-key" | "header";
+
+export type ApiToolMethod = "GET" | "POST" | "PUT" | "DELETE";
+
+export type ApiToolAction = {
+  name: string;
+  description: string;
+  method: ApiToolMethod;
+  path: string;
+  defaultBody?: Record<string, unknown>;
+  saveBinaryOutput?: boolean;
+};
+
+export type ApiToolConfig = {
+  id: string;
+  name: string;
+  description: string;
+  baseUrl: string;
+  authScheme: ApiToolAuthScheme;
+  authHeaderName?: string;
+  apiKey: string;
+  credentialId?: string;
+  enabled?: boolean;
+  runtimeIds?: McpRuntimeId[];
+  actions: ApiToolAction[];
+  createdAt?: number;
+};
+
 export type Settings = {
   profile: Profile;
   llms: {
@@ -1118,6 +1146,8 @@ export type Settings = {
   };
   customBots: CustomBot[];
   mcpServers: McpServerConfig[];
+  /** Non-LLM tool / generation APIs (art, image, audio, video, REST). Secrets live in the vault. */
+  apiTools?: ApiToolConfig[];
   /** Desk default for inbound work. Only the person may tighten it. */
   access: DeskAccess;
   usageBudgets: Partial<Record<ProviderId, number>>;

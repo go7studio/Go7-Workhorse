@@ -4232,3 +4232,74 @@
   margin-left: 2px;
   padding: 1px 6px;
 }
+
+.bot-offered-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.bot-offered-filter .bot-model-search {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.api-tools-settings {
+  margin-top: 2px;
+}
+
+.mcp-settings .tiny.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: transparent;
+}
+
+.api-tool-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.api-tools-actions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.api-tool-action-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-10);
+  background: var(--bg-subtle, rgba(128, 128, 128, 0.05));
+}
+
+.api-tool-action-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) 88px minmax(140px, 1.4fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.api-tool-action-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.api-tool-action-extra > input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.error-text {
+  color: var(--danger, #e5534b);
+}
+

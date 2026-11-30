@@ -72,11 +72,12 @@ test("main-process login probes and model listings have non-blocking async paths
   assert.equal(missingCursor.connected, false);
   assert.equal(missingCursor.launchable, false);
 
-  const cursorBin = path.join(ROOT, "bin", "cursor-agent");
+  const posixRoot = ROOT.replace(/\\/g, "/");
+  const cursorBin = path.posix.join(posixRoot, "bin", "cursor-agent");
   const foundCursor = await detectCursorLoginAsync({
     platform: "darwin",
-    homedir: path.join(ROOT, "nonexistent-home"),
-    pathDirs: [path.dirname(cursorBin)],
+    homedir: path.posix.join(posixRoot, "nonexistent-home"),
+    pathDirs: [path.posix.dirname(cursorBin)],
     extraDirs: [],
     env: {},
     existsSync: (file) => file === cursorBin,

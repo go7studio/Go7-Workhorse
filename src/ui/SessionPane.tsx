@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { canPlaceInProject, omitQueuedUserMessages } from "../lib/chats";
 import { mergeTranscriptRows, type TranscriptSidecar } from "../lib/transcript-sidecar";
@@ -51,7 +51,9 @@ import { TurnActions } from "./TurnActions";
 import { UserTurn } from "./UserTurn";
 import { WorkPopout } from "./WorkPopout";
 import { TerminalPane } from "./TerminalPane";
-import { WorkshopPanel } from "./WorkshopPanel";
+const WorkshopPanel = lazy(() =>
+  import("./WorkshopPanel").then((mod) => ({ default: mod.WorkshopPanel })),
+);
 import { closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 import { ViewerPanel } from "./ViewerPanel";
 import { pinNoticesDock } from "../lib/session-dock";
@@ -995,11 +997,13 @@ export function SessionPane() {
             invert
             label="Resize workshop pane"
           />
-          <WorkshopPanel
-            sessionId={session.id}
-            enabledIds={session.workshopPacks ?? EMPTY_WORKSHOP_PACKS}
-            onClose={closeWorkshopPane}
-          />
+          <Suspense fallback={null}>
+            <WorkshopPanel
+              sessionId={session.id}
+              enabledIds={session.workshopPacks ?? EMPTY_WORKSHOP_PACKS}
+              onClose={closeWorkshopPane}
+            />
+          </Suspense>
         </aside>
       ) : null}
       {activityOpen ? (

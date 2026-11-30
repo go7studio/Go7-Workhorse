@@ -6,7 +6,8 @@ import { unsquashSentences } from "../lib/markdown";
 import { toolDetailPreview, workerCanReassign, workerCanRetry } from "../lib/orchestration-ui";
 import { deskInk } from "../lib/settings";
 import { brainCaption, brainStamp } from "../lib/session";
-import { useStore, useStoreSelector, type Store } from "../lib/store";
+import { useStoreSelector, type Store } from "../lib/store";
+import { sameSubagentRowDesk, selectSubagentRowDesk } from "../lib/store-select";
 import { subagentTurns, workerNameFromTitle, workerTaskTitle } from "../lib/subagents";
 import { describePeerTool, prettyToolStatus, prettyToolTitle, talkingToSummary, toolNameKey } from "../lib/tool-labels";
 import {
@@ -197,9 +198,12 @@ function SubagentRow({
   now: number;
   onOpenThread?: (id: string) => void;
 }) {
-  const store = useStore();
+  const store = useStoreSelector(
+    (s) => selectSubagentRowDesk(s, marker.subagentSessionId),
+    sameSubagentRowDesk,
+  );
+  const { child, planStep, settings } = store;
   const [open, setOpen] = useState(false);
-  const child = store.sessions.find((item) => item.id === marker.subagentSessionId);
   const childLive =
     child?.status === "running" || child?.status === "needs-input" || marker.toolStatus === "running";
   const title = workerFoldLabel(marker, child);
@@ -208,13 +212,9 @@ function SubagentRow({
     child?.agentRun?.executionOwner !== "parent" &&
     child?.agentRun?.status !== "interrupted" &&
     (marker.toolStatus === "failed" || child?.agentRun?.status === "failed");
-  const ink = child ? deskInk(child, store.settings) : undefined;
+  const ink = child ? deskInk(child, settings) : undefined;
   const brain = child
-    ? brainCaption(brainStamp(child), store.settings.customBots, store.settings.llms)
-    : undefined;
-  const stepId = child?.agentRun?.planStepId;
-  const planStep = stepId
-    ? store.sessions.find((session) => session.planRun?.steps?.some((item) => item.id === stepId))?.planRun?.steps?.find((item) => item.id === stepId)
+    ? brainCaption(brainStamp(child), settings.customBots, settings.llms)
     : undefined;
   const childMs = childLive ? now - marker.createdAt : undefined;
   const turns = subagentTurns(child, marker.createdAt);

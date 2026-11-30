@@ -3,18 +3,23 @@ import { permissionCardSubject } from "../lib/orchestration-ui";
 import { describeElevation } from "../lib/permissions";
 import { providerById } from "../lib/providers";
 import { deskInk, vendorLabel } from "../lib/settings";
-import { useStore } from "../lib/store";
+import { useStoreSelector } from "../lib/store";
+import { samePermissionBarDesk, selectPermissionBarDesk } from "../lib/store-select";
 import { formatPermissionDetail, permissionActionLabel } from "../lib/tool-labels";
 
 export function PermissionCard() {
-  const { pending, answerPermission, sessions, settings, activeSessionId, selectSession } = useStore();
-  const nonVendor = pending.filter((item) => item.kind !== "vendor");
-  const request = nonVendor[0];
+  const {
+    request,
+    queueCount,
+    child,
+    parent,
+    settings,
+    activeSessionId,
+    answerPermission,
+    selectSession,
+  } = useStoreSelector(selectPermissionBarDesk, samePermissionBarDesk);
   if (!request) return null;
-
   const provider = providerById(request.provider);
-  const child = sessions.find((item) => item.id === request.sessionId);
-  const parent = child?.parentId ? sessions.find((item) => item.id === child.parentId) : undefined;
   const stock = request.provider !== "custom" ? settings.llms[request.provider] : undefined;
   const label =
     request.provider !== "custom"
@@ -48,8 +53,8 @@ export function PermissionCard() {
             {elevate ? `${label} · Elevate` : `${label} · ${modeLabel(child?.mode ?? "ask")}`}
           </span>
           {subject.role ? <span className="permission-role">{subject.role}</span> : null}
-          {nonVendor.length > 1 ? (
-            <span className="permission-queue">1 of {nonVendor.length} waiting</span>
+          {queueCount > 1 ? (
+            <span className="permission-queue">1 of {queueCount} waiting</span>
           ) : null}
         </div>
         {subject.isSubagent && subject.parentTitle ? (

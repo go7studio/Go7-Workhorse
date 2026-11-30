@@ -1,8 +1,22 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import electron from "vite-plugin-electron/simple";
 import electronMcp from "vite-plugin-electron";
+import fs from "node:fs";
 import path from "node:path";
+
+function cleanDistElectronOnce(): Plugin {
+  let cleaned = false;
+  return {
+    name: "clean-dist-electron-once",
+    apply: "build",
+    buildStart() {
+      if (cleaned) return;
+      cleaned = true;
+      fs.rmSync(path.resolve(__dirname, "dist-electron"), { recursive: true, force: true });
+    },
+  };
+}
 
 export default defineConfig({
   build: {
@@ -20,6 +34,7 @@ export default defineConfig({
     },
   },
   plugins: [
+    cleanDistElectronOnce(),
     react(),
     electron({
       main: {

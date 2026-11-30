@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { crewWorkers } from "../lib/crew-tray";
 import { goalCommandForAction, goalDisplayForSession } from "../lib/goal";
-import { useActiveSession, useStore } from "../lib/store";
+import { useStoreSelector } from "../lib/store";
+import { sameGoalBarDesk, selectGoalBarDesk } from "../lib/store-select";
 import type { PlanStepStatus } from "../lib/types";
 
 function stepMark(status: PlanStepStatus): string {
@@ -13,8 +13,8 @@ function stepMark(status: PlanStepStatus): string {
 }
 
 export function GoalBar() {
-  const session = useActiveSession();
-  const store = useStore();
+  const store = useStoreSelector(selectGoalBarDesk, sameGoalBarDesk);
+  const session = store.session;
   const [stepsOpen, setStepsOpen] = useState(false);
   useEffect(() => {
     setStepsOpen(false);
@@ -25,7 +25,7 @@ export function GoalBar() {
   const completed = plan?.steps.filter((step) => step.status === "completed").length ?? 0;
   const planLabel = plan ? `Plan ${completed}/${plan.steps.length} · ${plan.status}` : "";
   const title = view?.title ?? plan?.objective ?? "Plan";
-  const workers = session ? crewWorkers(store.sessions, session.id) : [];
+  const workers = store.workers;
   const hasSteps = Boolean(plan && plan.steps.length > 0);
   const copy = (
     <div className="goal-bar-copy">
@@ -83,7 +83,7 @@ export function GoalBar() {
         <ol className="goal-plan-steps">
           {plan.steps.map((step) => {
             const assigned =
-              workers.find((item) => item.agentRun?.planStepId === step.id || step.assignedSessionId === item.id);
+              workers.find((item) => item.planStepId === step.id || step.assignedSessionId === item.id);
             return (
               <li key={step.id} className={`goal-plan-step ${step.status}`}>
                 <span className="goal-step-mark" aria-hidden="true">{stepMark(step.status)}</span>

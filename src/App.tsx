@@ -1,11 +1,10 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { setInspectOpen, useInspectOpen } from "./lib/inspect-mode";
 import { useStoreReader, useStoreSelector, type Store } from "./lib/store";
 import { requestBrowserWidth } from "./ui/pane-browser";
 import { resolvedTheme } from "./lib/theme";
 import { selectSurface, titlebarLabel } from "./lib/surface";
 import { EditContextMenu } from "./ui/EditContextMenu";
-import { InspectWorkspace } from "./ui/InspectWorkspace";
 import { NewProjectSheet } from "./ui/NewProjectSheet";
 import { ChromeAccessCard } from "./ui/ChromeAccessCard";
 import { PermissionCard } from "./ui/PermissionBar";
@@ -13,13 +12,19 @@ import { ProjectHome } from "./ui/ProjectHome";
 import { ReferenceSheet } from "./ui/ReferenceSheet";
 import { SessionPane } from "./ui/SessionPane";
 import { Sidebar } from "./ui/Sidebar";
-import { AddBot } from "./ui/AddBot";
-import { Settings } from "./ui/Settings";
 import { WatchNotices } from "./ui/WatchNotices";
 import { Welcome } from "./ui/Welcome";
-import { WorkshopBreakout } from "./ui/WorkshopBreakout";
 import { WorkshopRail } from "./ui/WorkshopRail";
 import { isWorkshopSurface } from "./lib/workshop-pack";
+
+const InspectWorkspace = lazy(() =>
+  import("./ui/InspectWorkspace").then((mod) => ({ default: mod.InspectWorkspace })),
+);
+const AddBot = lazy(() => import("./ui/AddBot").then((mod) => ({ default: mod.AddBot })));
+const Settings = lazy(() => import("./ui/Settings").then((mod) => ({ default: mod.Settings })));
+const WorkshopBreakout = lazy(() =>
+  import("./ui/WorkshopBreakout").then((mod) => ({ default: mod.WorkshopBreakout })),
+);
 
 type AppView = {
   theme: Store["theme"];
@@ -89,12 +94,20 @@ export function App() {
     return () => media.removeEventListener("change", apply);
   }, [view.theme]);
 
-  if (isWorkshopSurface()) return <WorkshopBreakout />;
+  if (isWorkshopSurface()) {
+    return (
+      <Suspense fallback={null}>
+        <WorkshopBreakout />
+      </Suspense>
+    );
+  }
 
   if (inspect) {
     return (
       <div className="app">
-        <InspectWorkspace />
+        <Suspense fallback={null}>
+          <InspectWorkspace />
+        </Suspense>
         <PermissionCard />
         <EditContextMenu />
       </div>
@@ -116,8 +129,10 @@ export function App() {
       <div className="workspace" style={{ ["--sidebar" as string]: `${view.sidebarWidth}px` }}>
         <Sidebar />
         <main className="main">
-          {surface === "settings" && <Settings />}
-          {surface === "add-bot" && <AddBot />}
+          <Suspense fallback={null}>
+            {surface === "settings" && <Settings />}
+            {surface === "add-bot" && <AddBot />}
+          </Suspense>
           {surface === "welcome" && <Welcome />}
           {surface === "session" && <SessionPane />}
           {surface === "project-home" && <ProjectHome />}

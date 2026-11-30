@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { folderName } from "../lib/id";
-import { useStore } from "../lib/store";
+import { useStoreSelector } from "../lib/store";
+import { sameSheetDesk, selectSheetDesk } from "../lib/store-select";
 import { JoinTeamField } from "./TeamBlock";
 
 function pathFromDropped(file: File): string {
@@ -11,7 +12,7 @@ function pathFromDropped(file: File): string {
 }
 
 export function NewProjectSheet() {
-  const { sheet, createProject, closeSheet } = useStore();
+  const { sheet, createProject, closeSheet } = useStoreSelector(selectSheetDesk, sameSheetDesk);
   const [name, setName] = useState("");
   const [folders, setFolders] = useState<string[]>([]);
   const [over, setOver] = useState(false);

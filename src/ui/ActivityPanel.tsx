@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { crewActivity, crewIsLive, crewWorkers } from "../lib/crew-tray";
+import { crewActivity, crewIsLive } from "../lib/crew-tray";
 import { effortLabel, modelName } from "../lib/models";
-import { permissionCardSubject, sortActivityWorkers, workerCanReassign, workerCanRetry } from "../lib/orchestration-ui";
+import { permissionCardSubject, workerCanReassign, workerCanRetry } from "../lib/orchestration-ui";
 import { statForPath, type ProjectEdit } from "../lib/project-edits";
 import { providerById } from "../lib/providers";
 import { deskInk, vendorLabel } from "../lib/settings";
-import { useStore, useStoreSelector, type Store } from "../lib/store";
+import { useStoreSelector, type Store } from "../lib/store";
+import { sameActivityPanelDesk, selectActivityPanelDesk } from "../lib/store-select";
 import { formatPermissionDetail, permissionActionLabel } from "../lib/tool-labels";
 import { formatWorked } from "../lib/turns";
 import type { PlanStepStatus, Session } from "../lib/types";
@@ -118,10 +119,9 @@ export function ActivityPanel({
   onOpenFile: (edit: ProjectEdit) => void;
   onClose: () => void;
 }) {
-  const store = useStore();
-  const session = store.sessions.find((item) => item.id === store.activeSessionId);
+  const desk = useStoreSelector(selectActivityPanelDesk, sameActivityPanelDesk);
   const [now, setNow] = useState(Date.now());
-  const runningTasks = (session?.vendorTasks ?? []).some((task) => task.status === "running");
+  const runningTasks = (desk.vendorTasks ?? []).some((task) => task.status === "running");
 
   useEffect(() => {
     if (!runningTasks) return;
@@ -129,18 +129,16 @@ export function ActivityPanel({
     return () => window.clearInterval(timer);
   }, [runningTasks]);
 
-  if (!session) return null;
+  if (!desk.sessionId) return null;
 
-  const workers = sortActivityWorkers(crewWorkers(store.sessions, session.id));
-  const workerIds = new Set(workers.map((item) => item.id));
-  const approvals = store.pending.filter(
-    (item) => item.kind !== "vendor" && (item.sessionId === session.id || workerIds.has(item.sessionId)),
-  );
-  const plan = session.planRun;
-  const groupedTasks = groupVendorTasks(session.vendorTasks);
+  const sessionId = desk.sessionId;
+  const workers = desk.workers;
+  const approvals = desk.approvals;
+  const plan = desk.planRun;
+  const groupedTasks = groupVendorTasks(desk.vendorTasks);
   const allVendorTasks = [...groupedTasks.tasks, ...groupedTasks.watchers];
-  const browsers = (session.backgroundBrowsers ?? []).filter((item) => item.status === "running");
-  const schedules = (session.scheduledRuns ?? []).filter(
+  const browsers = (desk.backgroundBrowsers ?? []).filter((item) => item.status === "running");
+  const schedules = (desk.scheduledRuns ?? []).filter(
     (run) => run.status === "pending" || run.status === "queued" || run.status === "running",
   );
   const hasBackground = allVendorTasks.length > 0 || browsers.length > 0 || schedules.length > 0;
@@ -165,15 +163,15 @@ export function ActivityPanel({
               <span>Needs approval</span>
               <strong>{approvals.length}</strong>
             </div>
-            {approvals.map((req) => {
-              const target = store.sessions.find((item) => item.id === req.sessionId);
-              const stock = req.provider !== "custom" ? store.settings.llms[req.provider] : undefined;
+            {approvals.map((req, index) => {
+              const target = desk.approvalTargets[index];
+              const stock = req.provider !== "custom" ? desk.settings.llms[req.provider] : undefined;
               const label =
                 req.provider !== "custom"
                   ? vendorLabel(req.provider, stock)
-                  : store.settings.customBots.find((bot) => bot.id === target?.customBotId)?.name ??
+                  : desk.settings.customBots.find((bot) => bot.id === target?.customBotId)?.name ??
                     providerById(req.provider).name;
-              const subject = permissionCardSubject(target, session, label);
+              const subject = permissionCardSubject(target, { title: desk.sessionTitle }, label);
               const detail = [formatPermissionDetail(req.detail, req.path), req.preview ?? ""]
                 .filter(Boolean)
                 .join(" — ");
@@ -186,17 +184,17 @@ export function ActivityPanel({
                   <p className="activity-meta">Wants to {permissionActionLabel(req.tool)}</p>
                   {detail ? <p className="activity-detail">{detail}</p> : null}
                   <div className="activity-actions">
-                    <button type="button" className="tiny deny" onClick={() => store.answerPermission(req.id, "deny")}>
+                    <button type="button" className="tiny deny" onClick={() => desk.answerPermission(req.id, "deny")}>
                       Deny
                     </button>
-                    <button type="button" className="tiny" onClick={() => store.answerPermission(req.id, "once")}>
+                    <button type="button" className="tiny" onClick={() => desk.answerPermission(req.id, "once")}>
                       Allow once
                     </button>
-                    <button type="button" className="tiny primary" onClick={() => store.answerPermission(req.id, "session")}>
+                    <button type="button" className="tiny primary" onClick={() => desk.answerPermission(req.id, "session")}>
                       Allow session
                     </button>
-                    {req.sessionId !== session.id ? (
-                      <button type="button" className="tiny" onClick={() => store.selectSession(req.sessionId)}>
+                    {req.sessionId !== sessionId ? (
+                      <button type="button" className="tiny" onClick={() => desk.selectSession(req.sessionId)}>
                         Open
                       </button>
                     ) : null}
@@ -230,7 +228,7 @@ export function ActivityPanel({
                         <button
                           type="button"
                           className="goal-step-worker"
-                          onClick={() => store.selectSession(assigned.id)}
+                          onClick={() => desk.selectSession(assigned.id)}
                         >
                           {assigned.workerName || assigned.title}
                         </button>
@@ -255,7 +253,7 @@ export function ActivityPanel({
               const role = workerRoleTag(item);
               const badge = formatVerificationBadge(item.agentRun?.verification);
               const brain = [modelName(item.provider, item.model), effortLabel(item.effort)].filter(Boolean).join(" · ");
-              const ink = deskInk(item, store.settings) || `var(--${item.provider})`;
+              const ink = deskInk(item, desk.settings) || `var(--${item.provider})`;
               return (
                 <div key={item.id} className={`activity-card${failed ? " failed" : ""}`}>
                   <div className="activity-row">
@@ -274,18 +272,18 @@ export function ActivityPanel({
                       <button
                         type="button"
                         className="tiny crew-tray-answer"
-                        onClick={() => store.selectSession(item.id)}
+                        onClick={() => desk.selectSession(item.id)}
                       >
                         Answer
                       </button>
                     ) : null}
                     {item.agentRun?.status === "interrupted" ? (
-                      <button type="button" className="tiny" onClick={() => store.resumeAgentRun(item.id)}>
+                      <button type="button" className="tiny" onClick={() => desk.resumeAgentRun(item.id)}>
                         Resume
                       </button>
                     ) : null}
                     {workerCanRetry(item) ? (
-                      <button type="button" className="tiny" onClick={() => store.retryAgentRun(item.id)}>
+                      <button type="button" className="tiny" onClick={() => desk.retryAgentRun(item.id)}>
                         Retry
                       </button>
                     ) : null}
@@ -294,7 +292,7 @@ export function ActivityPanel({
                         worker={item}
                         align="left"
                         onReassign={(candidate) =>
-                          store.reassignAgentRun(item.id, {
+                          desk.reassignAgentRun(item.id, {
                             provider: candidate.provider,
                             model: candidate.model,
                             customBotId: candidate.customBotId,
@@ -303,11 +301,11 @@ export function ActivityPanel({
                       />
                     ) : null}
                     {live ? (
-                      <button type="button" className="tiny" onClick={() => store.cancelRun(item.id)}>
+                      <button type="button" className="tiny" onClick={() => desk.cancelRun(item.id)}>
                         Stop
                       </button>
                     ) : null}
-                    <button type="button" className="tiny" onClick={() => store.selectSession(item.id)}>
+                    <button type="button" className="tiny" onClick={() => desk.selectSession(item.id)}>
                       Open ↗
                     </button>
                   </div>
@@ -346,7 +344,7 @@ export function ActivityPanel({
                       <button
                         type="button"
                         className="tiny"
-                        onClick={() => store.stopVendorTask(session.id, task.id)}
+                        onClick={() => desk.stopVendorTask(sessionId, task.id)}
                       >
                         Stop
                       </button>
@@ -354,7 +352,7 @@ export function ActivityPanel({
                       <button
                         type="button"
                         className="tiny"
-                        onClick={() => store.dismissVendorTask(session.id, task.id)}
+                        onClick={() => desk.dismissVendorTask(sessionId, task.id)}
                       >
                         Dismiss
                       </button>

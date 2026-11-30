@@ -1,5 +1,7 @@
+import { crewWorkers } from "./crew-tray";
+import { sortActivityWorkers } from "./orchestration-ui";
 import type { Store } from "./store";
-import type { Session } from "./types";
+import type { PlanStep, Session } from "./types";
 
 /**
  * Desk slices for the surfaces that sit beside a running chat.
@@ -381,5 +383,319 @@ export function sameUsageDesk(left: UsageDesk, right: UsageDesk): boolean {
     left.vendorPlanKnown === right.vendorPlanKnown &&
     left.refreshCustomPlans === right.refreshCustomPlans &&
     left.settings === right.settings
+  );
+}
+
+export type PermissionBarDesk = {
+  request: Store["pending"][number] | null;
+  queueCount: number;
+  child: Session | undefined;
+  parent: Session | undefined;
+  settings: Store["settings"];
+  activeSessionId: Store["activeSessionId"];
+  answerPermission: Store["answerPermission"];
+  selectSession: Store["selectSession"];
+};
+
+export function selectPermissionBarDesk(store: Store): PermissionBarDesk {
+  let request: Store["pending"][number] | null = null;
+  let queueCount = 0;
+  for (const item of store.pending) {
+    if (item.kind === "vendor") continue;
+    if (!request) request = item;
+    queueCount += 1;
+  }
+  const child = request ? store.sessions.find((item) => item.id === request.sessionId) : undefined;
+  const parent = child?.parentId ? store.sessions.find((item) => item.id === child.parentId) : undefined;
+  return {
+    request,
+    queueCount,
+    child,
+    parent,
+    settings: store.settings,
+    activeSessionId: store.activeSessionId,
+    answerPermission: store.answerPermission,
+    selectSession: store.selectSession,
+  };
+}
+
+export function samePermissionBarDesk(left: PermissionBarDesk, right: PermissionBarDesk): boolean {
+  if (left === right) return true;
+  if (!left.request && !right.request) {
+    return (
+      left.activeSessionId === right.activeSessionId &&
+      left.settings === right.settings &&
+      left.answerPermission === right.answerPermission &&
+      left.selectSession === right.selectSession
+    );
+  }
+  return (
+    left.request === right.request &&
+    left.queueCount === right.queueCount &&
+    left.child === right.child &&
+    left.parent === right.parent &&
+    left.settings === right.settings &&
+    left.activeSessionId === right.activeSessionId &&
+    left.answerPermission === right.answerPermission &&
+    left.selectSession === right.selectSession
+  );
+}
+
+export type ChromeAccessDesk = {
+  chromeAccessPrompt: Store["chromeAccessPrompt"];
+  session: Session | undefined;
+  deskAlways: Store["settings"]["chromeAlways"];
+  answerChromeAccess: Store["answerChromeAccess"];
+};
+
+export function selectChromeAccessDesk(store: Store): ChromeAccessDesk {
+  const sid = store.chromeAccessPrompt?.sessionId;
+  return {
+    chromeAccessPrompt: store.chromeAccessPrompt,
+    session: sid ? store.sessions.find((item) => item.id === sid) : undefined,
+    deskAlways: store.settings.chromeAlways,
+    answerChromeAccess: store.answerChromeAccess,
+  };
+}
+
+export function sameChromeAccessDesk(left: ChromeAccessDesk, right: ChromeAccessDesk): boolean {
+  if (left === right) return true;
+  return (
+    left.chromeAccessPrompt === right.chromeAccessPrompt &&
+    left.session === right.session &&
+    left.deskAlways === right.deskAlways &&
+    left.answerChromeAccess === right.answerChromeAccess
+  );
+}
+
+export type SheetDesk = {
+  sheet: Store["sheet"];
+  createProject: Store["createProject"];
+  addReference: Store["addReference"];
+  closeSheet: Store["closeSheet"];
+};
+
+export function selectSheetDesk(store: Store): SheetDesk {
+  return {
+    sheet: store.sheet,
+    createProject: store.createProject,
+    addReference: store.addReference,
+    closeSheet: store.closeSheet,
+  };
+}
+
+export function sameSheetDesk(left: SheetDesk, right: SheetDesk): boolean {
+  if (left === right) return true;
+  return (
+    left.sheet === right.sheet &&
+    left.createProject === right.createProject &&
+    left.addReference === right.addReference &&
+    left.closeSheet === right.closeSheet
+  );
+}
+
+export type ProfileHorseDesk = {
+  usage: Store["usage"];
+  settings: Store["settings"];
+};
+
+export function selectProfileHorseDesk(store: Store): ProfileHorseDesk {
+  return {
+    usage: store.usage,
+    settings: store.settings,
+  };
+}
+
+export function sameProfileHorseDesk(left: ProfileHorseDesk, right: ProfileHorseDesk): boolean {
+  if (left === right) return true;
+  return left.usage === right.usage && left.settings === right.settings;
+}
+
+export type GoalWorkerSummary = {
+  id: string;
+  title: string;
+  workerName?: string;
+  planStepId?: string;
+};
+
+export type GoalBarSession = Pick<Session, "id" | "provider" | "status" | "goal" | "planRun">;
+
+export type GoalBarDesk = {
+  session: GoalBarSession | null;
+  workers: GoalWorkerSummary[];
+  grantPlanExternalAgents: Store["grantPlanExternalAgents"];
+  dropPlan: Store["dropPlan"];
+  send: Store["send"];
+  selectSession: Store["selectSession"];
+};
+
+export function selectGoalBarDesk(store: Store): GoalBarDesk {
+  const active = activeDeskSession(store);
+  const session: GoalBarSession | null = active
+    ? {
+        id: active.id,
+        provider: active.provider,
+        status: active.status,
+        goal: active.goal,
+        planRun: active.planRun,
+      }
+    : null;
+  const workers: GoalWorkerSummary[] = active?.planRun
+    ? crewWorkers(store.sessions, active.id).map((worker) => ({
+        id: worker.id,
+        title: worker.title,
+        workerName: worker.workerName,
+        planStepId: worker.agentRun?.planStepId,
+      }))
+    : [];
+  return {
+    session,
+    workers,
+    grantPlanExternalAgents: store.grantPlanExternalAgents,
+    dropPlan: store.dropPlan,
+    send: store.send,
+    selectSession: store.selectSession,
+  };
+}
+
+export function sameGoalBarDesk(left: GoalBarDesk, right: GoalBarDesk): boolean {
+  if (left === right) return true;
+  if (
+    left.session?.id !== right.session?.id ||
+    left.session?.provider !== right.session?.provider ||
+    left.session?.status !== right.session?.status ||
+    left.session?.goal !== right.session?.goal ||
+    left.session?.planRun !== right.session?.planRun ||
+    left.grantPlanExternalAgents !== right.grantPlanExternalAgents ||
+    left.dropPlan !== right.dropPlan ||
+    left.send !== right.send ||
+    left.selectSession !== right.selectSession ||
+    left.workers.length !== right.workers.length
+  ) {
+    return false;
+  }
+  return left.workers.every(
+    (worker, index) =>
+      worker.id === right.workers[index]?.id &&
+      worker.title === right.workers[index]?.title &&
+      worker.workerName === right.workers[index]?.workerName &&
+      worker.planStepId === right.workers[index]?.planStepId,
+  );
+}
+
+export type SubagentRowDesk = {
+  child: Session | undefined;
+  planStep: PlanStep | undefined;
+  settings: Store["settings"];
+  resumeAgentRun: Store["resumeAgentRun"];
+  retryAgentRun: Store["retryAgentRun"];
+  reassignAgentRun: Store["reassignAgentRun"];
+};
+
+export function selectSubagentRowDesk(store: Store, subagentSessionId?: string): SubagentRowDesk {
+  const child = subagentSessionId ? store.sessions.find((item) => item.id === subagentSessionId) : undefined;
+  const stepId = child?.agentRun?.planStepId;
+  const planStep = stepId
+    ? store.sessions
+        .find((session) => session.planRun?.steps?.some((item) => item.id === stepId))
+        ?.planRun?.steps?.find((item) => item.id === stepId)
+    : undefined;
+  return {
+    child,
+    planStep,
+    settings: store.settings,
+    resumeAgentRun: store.resumeAgentRun,
+    retryAgentRun: store.retryAgentRun,
+    reassignAgentRun: store.reassignAgentRun,
+  };
+}
+
+export function sameSubagentRowDesk(left: SubagentRowDesk, right: SubagentRowDesk): boolean {
+  if (left === right) return true;
+  return (
+    left.child === right.child &&
+    left.planStep === right.planStep &&
+    left.settings === right.settings &&
+    left.resumeAgentRun === right.resumeAgentRun &&
+    left.retryAgentRun === right.retryAgentRun &&
+    left.reassignAgentRun === right.reassignAgentRun
+  );
+}
+
+export type ActivityPanelDesk = {
+  sessionId: string | null;
+  sessionTitle: string;
+  planRun?: Session["planRun"];
+  vendorTasks?: Session["vendorTasks"];
+  backgroundBrowsers?: Session["backgroundBrowsers"];
+  scheduledRuns?: Session["scheduledRuns"];
+  workers: Session[];
+  approvals: Store["pending"];
+  approvalTargets: Array<Session | undefined>;
+  settings: Store["settings"];
+  answerPermission: Store["answerPermission"];
+  selectSession: Store["selectSession"];
+  resumeAgentRun: Store["resumeAgentRun"];
+  retryAgentRun: Store["retryAgentRun"];
+  reassignAgentRun: Store["reassignAgentRun"];
+  cancelRun: Store["cancelRun"];
+  stopVendorTask: Store["stopVendorTask"];
+  dismissVendorTask: Store["dismissVendorTask"];
+};
+
+export function selectActivityPanelDesk(store: Store): ActivityPanelDesk {
+  const session = activeDeskSession(store);
+  const workers = session ? sortActivityWorkers(crewWorkers(store.sessions, session.id)) : [];
+  const workerIds = new Set(workers.map((item) => item.id));
+  const approvals = session
+    ? store.pending.filter((item) => item.kind !== "vendor" && (item.sessionId === session.id || workerIds.has(item.sessionId)))
+    : [];
+  const approvalTargets = approvals.map((req) => store.sessions.find((item) => item.id === req.sessionId));
+  return {
+    sessionId: session?.id ?? null,
+    sessionTitle: session?.title ?? "",
+    planRun: session?.planRun,
+    vendorTasks: session?.vendorTasks,
+    backgroundBrowsers: session?.backgroundBrowsers,
+    scheduledRuns: session?.scheduledRuns,
+    workers,
+    approvals,
+    approvalTargets,
+    settings: store.settings,
+    answerPermission: store.answerPermission,
+    selectSession: store.selectSession,
+    resumeAgentRun: store.resumeAgentRun,
+    retryAgentRun: store.retryAgentRun,
+    reassignAgentRun: store.reassignAgentRun,
+    cancelRun: store.cancelRun,
+    stopVendorTask: store.stopVendorTask,
+    dismissVendorTask: store.dismissVendorTask,
+  };
+}
+
+export function sameActivityPanelDesk(left: ActivityPanelDesk, right: ActivityPanelDesk): boolean {
+  if (left === right) return true;
+  return (
+    left.sessionId === right.sessionId &&
+    left.sessionTitle === right.sessionTitle &&
+    left.planRun === right.planRun &&
+    left.vendorTasks === right.vendorTasks &&
+    left.backgroundBrowsers === right.backgroundBrowsers &&
+    left.scheduledRuns === right.scheduledRuns &&
+    left.settings === right.settings &&
+    left.answerPermission === right.answerPermission &&
+    left.selectSession === right.selectSession &&
+    left.resumeAgentRun === right.resumeAgentRun &&
+    left.retryAgentRun === right.retryAgentRun &&
+    left.reassignAgentRun === right.reassignAgentRun &&
+    left.cancelRun === right.cancelRun &&
+    left.stopVendorTask === right.stopVendorTask &&
+    left.dismissVendorTask === right.dismissVendorTask &&
+    left.workers.length === right.workers.length &&
+    left.workers.every((worker, i) => worker === right.workers[i]) &&
+    left.approvals.length === right.approvals.length &&
+    left.approvals.every((req, i) => req === right.approvals[i]) &&
+    left.approvalTargets.length === right.approvalTargets.length &&
+    left.approvalTargets.every((target, i) => target === right.approvalTargets[i])
   );
 }

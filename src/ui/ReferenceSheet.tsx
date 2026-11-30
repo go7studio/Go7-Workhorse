@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { useStore } from "../lib/store";
+import { useStoreSelector } from "../lib/store";
+import { sameSheetDesk, selectSheetDesk } from "../lib/store-select";
 import type { ReferenceKind } from "../lib/types";
 
 export function ReferenceSheet() {
-  const { sheet, addReference, closeSheet } = useStore();
+  const { sheet, addReference, closeSheet } = useStoreSelector(selectSheetDesk, sameSheetDesk);
   const [kind, setKind] = useState<ReferenceKind>("url");
   const [value, setValue] = useState("");
   const field = useRef<HTMLInputElement>(null);

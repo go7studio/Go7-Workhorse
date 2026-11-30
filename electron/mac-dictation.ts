@@ -85,11 +85,21 @@ export function stopMacDictation(): void {
   current.stop();
 }
 
+function writeStdin(child: ChildProcess, line: string): boolean {
+  if (!child.stdin || child.stdin.destroyed || !child.stdin.writable) return false;
+  try {
+    child.stdin.write(line);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Leave the helper running so the next tap does not ask for the microphone again. */
 export function pauseMacDictation(): void {
   if (!helperIsLive(active)) return;
   active.stopped = true;
-  active.child.stdin?.write("stop\n");
+  writeStdin(active.child, "stop\n");
 }
 
 export function startMacDictation(input: {
@@ -111,8 +121,9 @@ export function startMacDictation(input: {
       active.sawTranscript = false;
       active.reported = false;
     }
-    active.child.stdin?.write(bootLine);
-    return { ok: true };
+    if (writeStdin(active.child, bootLine)) {
+      return { ok: true };
+    }
   }
   stopMacDictation();
   const existsSync = input.existsSync ?? ((file: string) => fs.existsSync(file));
@@ -138,6 +149,7 @@ export function startMacDictation(input: {
     stdio: ["pipe", "pipe", "pipe"],
     ...groupSpawnOptions(input.platform ?? process.platform),
   });
+  child.stdin?.on("error", () => undefined);
   trackProcessGroup(child, "dictation");
   const handle: DictationHandle = {
     child,
@@ -156,6 +168,7 @@ export function startMacDictation(input: {
       const waiters = devicesWaiters.splice(0, devicesWaiters.length);
       for (const waiter of waiters) waiter(line);
     }
+    if (handle.stopped && line.type !== "devices") return;
     handle.onLine(line);
   };
   const stop = () => {
@@ -165,11 +178,7 @@ export function startMacDictation(input: {
   };
   handle.stop = stop;
   active = handle;
-  try {
-    child.stdin?.write(bootLine);
-  } catch {
-    /* spawn already failed */
-  }
+  writeStdin(child, bootLine);
   child.on("error", () => {
     if (handle.stopped || handle.reported) return;
     report({

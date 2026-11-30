@@ -38,6 +38,17 @@ export const COMPILER_MEMORY_SQL =
 export const PAIR_LANE_STATUS_SQL =
   "SELECT * FROM memory_items INDEXED BY idx_memory_lane_status WHERE intelligence_lane = ? AND status = ? AND IFNULL(deleted_at, 0) = 0 ORDER BY rowid ASC";
 
+export const PAIR_CANDIDATE_SQL =
+  "SELECT id, project_id, correlation_ids FROM memory_items INDEXED BY idx_memory_lane_status WHERE intelligence_lane = ? AND status = ? AND IFNULL(deleted_at, 0) = 0 AND project_id IS NOT NULL AND project_id != '' AND correlation_ids IS NOT NULL AND correlation_ids != '[]' AND correlation_ids != 'null' ORDER BY rowid ASC";
+
+export const RUN_COMPLETED_INPUT_IDS_SQL =
+  "SELECT input_memory_ids FROM compiler_runs WHERE intelligence_lane = ? AND status = 'completed' AND input_memory_ids IS NOT NULL";
+
+export const RUN_ABANDONED_INPUT_IDS_SQL =
+  "SELECT input_memory_ids FROM compiler_runs WHERE intelligence_lane = ? AND status = 'failed' AND error_class = ? AND input_memory_ids IS NOT NULL";
+
+const MEMORY_BY_ID_SQL = "SELECT * FROM memory_items WHERE id = ? LIMIT 1";
+
 export const RUN_MENTIONS_MEMORY_SQL =
   "SELECT 1 AS hit FROM compiler_runs WHERE intelligence_lane = ? AND status = 'completed' AND instr(input_memory_ids, ?) > 0 LIMIT 1";
 
@@ -961,46 +972,108 @@ export class SqliteMemoryStore implements MemoryStore {
 
   /**
    * One human record and one agent record that still share a project and a
-   * correlation and are not both already settled. Status seeks use
-   * `idx_memory_lane_status`. Whether an id was settled uses
-   * `idx_runs_lane_status_started`. The walk stops at the first such pair.
+   * correlation and are not both already settled. Preloads mismatch-settled IDs
+   * and scans each lane once (projected to id/project/correlations via
+   * `idx_memory_lane_status`) so large agent tables do not trigger O(H * A)
+   * nested full-table scans on the main thread.
    */
   unreconciledPair(): MemoryItem[] {
     const db = this.conn();
+    type HumanCandidate = { rank: number; id: string; reconciled: boolean };
+    const humansByProject = new Map<string, Map<string, HumanCandidate[]>>();
+    let humanRank = 0;
+
+    const humanStmt = db.prepare(PAIR_CANDIDATE_SQL);
     for (const status of PAIR_STATUSES) {
-      for (const raw of db.prepare(PAIR_LANE_STATUS_SQL).iterate(HUMAN_INTELLIGENCE_LANE, status) as Iterable<Record<string, unknown>>) {
-        const human = rowMemory(raw);
-        if (!human.projectId) continue;
-        const agent = this.firstUnreconciledAgent(human);
-        if (agent) return [human, agent];
+      for (const raw of humanStmt.iterate(HUMAN_INTELLIGENCE_LANE, status) as Iterable<Record<string, unknown>>) {
+        const projectId = typeof raw.project_id === "string" ? raw.project_id : "";
+        if (!projectId) continue;
+        const corrIds = parseJson<string[]>(raw.correlation_ids, []);
+        if (!Array.isArray(corrIds) || corrIds.length === 0) continue;
+        const id = String(raw.id);
+        let byCorr = humansByProject.get(projectId);
+        if (!byCorr) {
+          byCorr = new Map<string, HumanCandidate[]>();
+          humansByProject.set(projectId, byCorr);
+        }
+        const entry: HumanCandidate = { rank: humanRank++, id, reconciled: false };
+        for (const corrId of corrIds) {
+          if (typeof corrId !== "string" || !corrId) continue;
+          let list = byCorr.get(corrId);
+          if (!list) {
+            list = [];
+            byCorr.set(corrId, list);
+          }
+          list.push(entry);
+        }
       }
     }
-    return [];
-  }
+    if (humanRank === 0) return [];
 
-  private firstUnreconciledAgent(human: MemoryItem): MemoryItem | undefined {
-    const db = this.conn();
-    for (const status of PAIR_STATUSES) {
-      for (const raw of db.prepare(PAIR_LANE_STATUS_SQL).iterate(AGENT_INTELLIGENCE_LANE, status) as Iterable<Record<string, unknown>>) {
-        const agent = rowMemory(raw);
-        if (agent.projectId !== human.projectId) continue;
-        if (!(human.correlationIds ?? []).some((id) => agent.correlationIds?.includes(id))) continue;
-        if (this.bothReconciled(human.id, agent.id)) continue;
-        return agent;
+    const reconciledIds = new Set<string>();
+    const addSettledIds = (rawIds: unknown) => {
+      const ids = parseJson<string[]>(rawIds, []);
+      if (!Array.isArray(ids)) return;
+      for (const id of ids) {
+        if (typeof id === "string" && id) reconciledIds.add(id);
+      }
+    };
+    for (const row of db.prepare(RUN_COMPLETED_INPUT_IDS_SQL).iterate(MISMATCH_INTELLIGENCE_LANE) as Iterable<Record<string, unknown>>) {
+      addSettledIds(row.input_memory_ids);
+    }
+    for (const row of db.prepare(RUN_ABANDONED_INPUT_IDS_SQL).iterate(MISMATCH_INTELLIGENCE_LANE, ABANDONED_INPUT) as Iterable<Record<string, unknown>>) {
+      addSettledIds(row.input_memory_ids);
+    }
+    if (reconciledIds.size > 0) {
+      for (const byCorr of humansByProject.values()) {
+        for (const list of byCorr.values()) {
+          for (const entry of list) {
+            if (reconciledIds.has(entry.id)) entry.reconciled = true;
+          }
+        }
       }
     }
-    return undefined;
-  }
 
-  private bothReconciled(humanId: string, agentId: string): boolean {
-    return this.idReconciled(humanId) && this.idReconciled(agentId);
-  }
+    let bestHumanRank = Number.POSITIVE_INFINITY;
+    let bestHumanId = "";
+    let bestAgentId = "";
+    const agentStmt = db.prepare(PAIR_CANDIDATE_SQL);
+    for (const status of PAIR_STATUSES) {
+      for (const raw of agentStmt.iterate(AGENT_INTELLIGENCE_LANE, status) as Iterable<Record<string, unknown>>) {
+        const projectId = typeof raw.project_id === "string" ? raw.project_id : "";
+        const byCorr = humansByProject.get(projectId);
+        if (!byCorr) continue;
+        const corrIds = parseJson<string[]>(raw.correlation_ids, []);
+        if (!Array.isArray(corrIds) || corrIds.length === 0) continue;
+        const agentId = String(raw.id);
+        let agentReconciled: boolean | undefined;
+        for (const corrId of corrIds) {
+          if (typeof corrId !== "string" || !corrId) continue;
+          const candidates = byCorr.get(corrId);
+          if (!candidates) continue;
+          for (const candidate of candidates) {
+            if (candidate.rank >= bestHumanRank) break;
+            if (candidate.reconciled) {
+              if (agentReconciled === undefined) agentReconciled = reconciledIds.has(agentId);
+              if (agentReconciled) continue;
+            }
+            bestHumanRank = candidate.rank;
+            bestHumanId = candidate.id;
+            bestAgentId = agentId;
+            break;
+          }
+        }
+        if (bestHumanRank === 0) break;
+      }
+      if (bestHumanRank === 0) break;
+    }
 
-  private idReconciled(id: string): boolean {
-    const needle = `"${id}"`;
-    const db = this.conn();
-    if (db.prepare(RUN_MENTIONS_MEMORY_SQL).get(MISMATCH_INTELLIGENCE_LANE, needle)) return true;
-    return Boolean(db.prepare(RUN_ABANDONED_MENTIONS_SQL).get(MISMATCH_INTELLIGENCE_LANE, ABANDONED_INPUT, needle));
+    if (!bestHumanId || !bestAgentId) return [];
+    const byId = db.prepare(MEMORY_BY_ID_SQL);
+    const humanRaw = byId.get(bestHumanId) as Record<string, unknown> | undefined;
+    const agentRaw = byId.get(bestAgentId) as Record<string, unknown> | undefined;
+    if (!humanRaw || !agentRaw) return [];
+    return [rowMemory(humanRaw), rowMemory(agentRaw)];
   }
 
   /** Counts for the Learning pane. Aggregates only: the tables are not loaded. */

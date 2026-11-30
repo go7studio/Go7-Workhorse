@@ -200,8 +200,7 @@ test("mac-dictation.swift and Composer harden inbound mic vs native dictation", 
   assert.match(main, /ipcMain\.handle\("mic:dictate-native-stop"/);
   assert.match(main, /process\.platform !== "darwin"/);
   assert.match(main, /Menu\.sendActionToFirstResponder\("startDictation:"\)/);
-  assert.match(main, /Menu\.sendActionToFirstResponder\("cancelOperation:"\)/);
-  assert.match(main, /win\.blurWebView\(\)/);
+  assert.match(main, /Menu\.sendActionToFirstResponder\("stopDictation:"\)/);
   assert.match(main, /win\.focusOnWebView\(\)/);
 
   const preload = fs.readFileSync(path.join(ROOT, "electron", "preload.ts"), "utf8");
@@ -216,15 +215,14 @@ test("mac-dictation.swift and Composer harden inbound mic vs native dictation", 
   assert.match(composer, /onCompositionStart=\{/);
   assert.match(composer, /onCompositionUpdate=\{/);
   assert.match(composer, /onCompositionEnd=\{/);
-  assert.match(composer, /onBlur=\{/);
+  assert.match(composer, /onBlur=\{\(\) => \{\s*if \(nativeDictationRef\.current\) void stopMic\(\);\s*\}\}/);
   assert.match(composer, /nativeDictationRef/);
   assert.match(composer, /usedNativeCompositionRef/);
   assert.match(composer, /composingRef/);
   assert.match(composer, /const isMacPlatform = \(\) => \/Mac\/i\.test\(navigator\.platform\);/);
   assert.match(composer, /nativeDictationRef\.current = true;[\s\S]{0,120}recordingRef\.current = true;[\s\S]{0,120}setRecording\(true\)/);
   assert.match(composer, /micDictateNativeStop/);
-  assert.match(composer, /field\.current\?\.blur\(\)/);
-  assert.match(composer, /const hadNative = isMacPlatform\(\) && \(nativeDictationRef\.current \|\| composingRef\.current \|\| usedNativeCompositionRef\.current\);/);
+  assert.match(composer, /const stopNative = isMacPlatform\(\);[\s\S]{0,80}if \(recordingRef\.current \|\| stopNative\) void stopMic\(stopNative\);/);
   assert.match(composer, /onMouseDown=\{\(event\) => event\.preventDefault\(\)\}/);
   assert.match(composer, /!event\.nativeEvent\.isComposing/);
   assert.match(composer, /const stopMic = async \(forceNativeStop = false\) => \{[\s\S]{0,420}micEpoch\.current \+= 1;/);

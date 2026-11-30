@@ -1941,11 +1941,7 @@ app.whenReady().then(async () => {
     if (process.platform !== "darwin") return false;
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win && !win.isDestroyed()) {
-      Menu.sendActionToFirstResponder("cancelOperation:");
-      win.blurWebView();
-      setTimeout(() => {
-        if (!win.isDestroyed()) win.focusOnWebView();
-      }, 60);
+      Menu.sendActionToFirstResponder("stopDictation:");
     }
     return true;
   });

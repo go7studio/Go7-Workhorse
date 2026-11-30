@@ -495,7 +495,6 @@ export const Composer = memo(function Composer({
     recordingRef.current = false;
     dictationRef.current = false;
     if (isMacPlatform() && (nativeDictationRef.current || composingRef.current || usedNativeCompositionRef.current)) {
-      field.current?.blur();
       void window.workhorse?.micDictateNativeStop?.();
     }
     nativeDictationRef.current = false;
@@ -694,7 +693,6 @@ export const Composer = memo(function Composer({
     setRecording(false);
     setListenLevel(0);
     if (wasNative && isMacPlatform()) {
-      field.current?.blur();
       void window.workhorse?.micDictateNativeStop?.();
     }
     if (hadHelper || !wasNative) {
@@ -955,18 +953,25 @@ export const Composer = memo(function Composer({
       pick(matches[active]);
       return;
     }
-    const spoken = (recordingRef.current || nativeDictationRef.current || composingRef.current)
+    const hadNative = isMacPlatform() && (nativeDictationRef.current || composingRef.current || usedNativeCompositionRef.current);
+    const spoken = (recordingRef.current || hadNative)
       ? (field.current?.value ?? valueRef.current)
       : text;
-    const hadNative = isMacPlatform() && (nativeDictationRef.current || composingRef.current || usedNativeCompositionRef.current);
-    if (recordingRef.current || hadNative) void stopMic(hadNative);
+    const stopNative = isMacPlatform();
+    if (recordingRef.current || stopNative) void stopMic(stopNative);
     usedNativeCompositionRef.current = false;
     if (!spoken.trim() && images.length === 0) return;
     send(spoken, { images, steer: running && mode === "steer" });
+    valueRef.current = "";
     setValue("");
     setImages([]);
     setPreserveVoiceDraft(false);
     if (sessionId) setComposerDraft(sessionId, "", [], true);
+    if (hadNative) {
+      window.requestAnimationFrame(() => {
+        if (field.current && valueRef.current === "") field.current.value = "";
+      });
+    }
   };
 
   const pick = (command: typeof matches[number]) => {
@@ -1213,12 +1218,7 @@ export const Composer = memo(function Composer({
             setPreserveVoiceDraft(true);
           }}
           onBlur={() => {
-            if (!nativeDictationRef.current) return;
-            nativeDictationRef.current = false;
-            composingRef.current = false;
-            recordingRef.current = false;
-            setRecording(false);
-            setListenLevel(0);
+            if (nativeDictationRef.current) void stopMic();
           }}
           onChange={(event) => {
             const next = event.target.value;

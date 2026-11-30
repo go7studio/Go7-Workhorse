@@ -8,6 +8,19 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.4](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.3...v0.8.4) (2026-11-30)
+
+
+### Features
+
+* show the Worked trace as a Cursor-style timeline ([770cd72](https://github.com/go7studio/Go7-Workhorse/commit/770cd72e106e3e6d018a9f7c8823f949d7621b64))
+* show the Worked trace as a Cursor-style timeline ([f712dda](https://github.com/go7studio/Go7-Workhorse/commit/f712dda6e387e040e84fd6defc19f0d0276d0c71))
+
+
+### Bug Fixes
+
+* keep the Worked scroll change off the browser and setup imports ([c40a067](https://github.com/go7studio/Go7-Workhorse/commit/c40a067b4f644f90555d60bc43e380aadf19c568))
+
 ## [0.8.3](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.2...v0.8.3) (2026-11-30)
 
 

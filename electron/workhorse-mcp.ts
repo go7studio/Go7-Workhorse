@@ -29,7 +29,7 @@ import { applyVendorCatalog, resetVendorCatalog } from "../src/lib/models";
 import { retiredAutoModelError } from "../src/lib/routing";
 import { passGrantedAccess } from "../src/lib/permissions";
 import { attachedChromeTools } from "./chrome-host";
-import type { AttachmentKind, ChatImage, CustomLlm, MissionCaps, MissionIteration, Session, SessionEnvironment, UsageEvent, WatchDayMarks, WatchPermits } from "../src/lib/types";
+import type { AttachmentKind, ChatImage, CustomLlm, McpExposureProfile, MissionCaps, MissionIteration, Session, SessionEnvironment, UsageEvent, WatchDayMarks, WatchPermits } from "../src/lib/types";
 import {
   attachmentKind,
   attachmentMime,
@@ -468,58 +468,55 @@ const TOOLS = [
   {
     name: "workhorse_delegate",
     description:
-      "New slice only. Workhorse picks the worker. Cannot target a named worker — use workhorse_ask_chat with that row's id. fromSessionId is the parent from list_chats, never the worker. Leave initialBrain unset for full Auto; set it only for the first coordinator. Descendants route independently unless a slice is explicitly assigned. Do not perform the task yourself. If this fails, report the exact Workhorse error before any direct fallback.",
+      "Delegate a new slice; Workhorse chooses the worker. Use workhorse_ask_chat to contact a named worker. Leave initialBrain unset for Auto; descendants route independently.",
     inputSchema: {
       type: "object",
       properties: {
-        task: { type: "string", description: "Complete task for the Workhorse worker" },
+        task: { type: "string", description: "Complete task for the worker" },
         description: { type: "string", description: "Short 3–5 word label" },
         initialBrain: {
           type: "object",
-          description: "Optional first coordinating brain; descendants stay independently routed. grok / grok-4.7 is ACP Grok. grok-bot is accepted as shorthand for provider custom + model grok-bot only when the user chose Grok Bot to call, analyze, or dispatch — never for orchestration or builder work.",
+          description:
+            "Optional first coordinator; descendants route independently. grok/grok-4.7 = ACP Grok; grok-bot = custom/grok-bot only to call, analyze, or dispatch (never build/orchestrate).",
           properties: {
-            provider: { type: "string", description: "First coordinator vendor: grok, claude, codex, cursor, custom, or grok-bot shorthand" },
-            model: { type: "string", description: "First coordinator model" },
-            effort: { type: "string", description: "First coordinator reasoning level" },
+            provider: { type: "string", description: "grok, claude, codex, cursor, custom, or grok-bot" },
+            model: { type: "string", description: "Coordinator model" },
+            effort: { type: "string", description: "Reasoning level" },
           },
           additionalProperties: false,
         },
         loop: {
           type: "object",
-          description: "Opt-in adaptive sequential mission. Omit for one wave.",
+          description: "Opt-in adaptive sequential mission; omit for one wave.",
           properties: {
             acceptanceCriteria: { type: "array", items: { type: "string" }, description: "Concrete completion checks" },
-            maxIterations: { type: "number", description: "2-8 passes; default 4" },
-            maxCostUsd: { type: "number", description: "Mission dollar ceiling. Before each new pass the desk sums what the mission spent across every worker in it. At or over the ceiling the pass does not start. A worker mid-turn is never stopped. A vendor the desk cannot price adds no dollars." },
-            maxTokens: { type: "number", description: "Mission token ceiling, summed the same way and checked the same moment. Tokens count even when the desk does not know the price." },
+            maxIterations: { type: "number", description: "2-8 passes (default 4)" },
+            maxCostUsd: { type: "number", description: "Mission USD ceiling checked before each new pass" },
+            maxTokens: { type: "number", description: "Mission token ceiling checked before each new pass" },
           },
           required: ["acceptanceCriteria"],
           additionalProperties: false,
         },
-        permission: { type: "string", description: "Ignored. This chat's Permission is the person's setting; the worker copies it. Do not pass permission." },
-        sandbox: { type: "string", description: "Ignored. This chat's Sandbox is the person's setting; the worker copies it. Do not pass sandbox." },
-        computer: {
-          type: "boolean",
-          description:
-            "Omit to hand this chat's Computer down to the worker. Pass false to leave Computer off on that worker. Passing true cannot turn Computer on when this chat has it off.",
-        },
+        permission: { type: "string", description: "Ignored. This chat's Permission is the person's setting; worker copies it." },
+        sandbox: { type: "string", description: "Ignored. This chat's Sandbox is the person's setting; worker copies it." },
+        computer: { type: "boolean", description: "Pass false to leave Computer off; omit to inherit." },
         route: { type: "string", description: "auto (default), quick, balanced, or deep" },
-        role: { type: "string", description: "auditor when this slice checks another worker's output, so it routes deep instead of being sized from the prompt. It does not restrict the worker or pick a different vendor from the builder — name the builder in exclude for that." },
-        exclude: { type: "array", items: { type: "string" }, description: "Provider, model, or bot terms this worker and its descendants must avoid" },
-        constraints: { type: "array", items: { type: "string" }, description: "Task boundaries and acceptance requirements" },
-        capabilities: { type: "array", items: { type: "string" }, description: "Desired expertise; free-form" },
-        skills: { type: "array", items: { type: "string" }, description: "Exact installed skill names. Leave unset unless the user named skills." },
-        tools: { type: "array", items: { type: "string" }, description: "Tools the task requires" },
-        files: { type: "array", items: { type: "string" }, description: "Files to attach to the worker" },
-        timeoutSeconds: { type: "number", description: "Ignored. The desk does not stop a worker on a runtime limit. The worker runs until it finishes or is cancelled." },
-        tokenBudget: { type: "number", description: "Ignored. The desk does not stop a worker on a token ceiling. This chat's billed spend is on the meter." },
-        isolation: { type: "string", description: "worktree or shared. Omit to inherit this chat's workspace: isolated worktree stays a worktree, local folder stays the local folder. Nested helpers are always shared." },
-        planStepId: { type: "string", description: "Optional executable plan step id" },
+        role: { type: "string", description: "auditor to review another worker's output; combine with exclude to avoid the builder" },
+        exclude: { type: "array", items: { type: "string" }, description: "Vendors, models, or bots to avoid" },
+        constraints: { type: "array", items: { type: "string" }, description: "Task boundaries and acceptance rules" },
+        capabilities: { type: "array", items: { type: "string" }, description: "Desired expertise" },
+        skills: { type: "array", items: { type: "string" }, description: "Exact skill names when user-requested" },
+        tools: { type: "array", items: { type: "string" }, description: "Required tools" },
+        files: { type: "array", items: { type: "string" }, description: "Files to attach" },
+        timeoutSeconds: { type: "number", description: "Ignored. The desk does not stop a worker on a runtime limit." },
+        tokenBudget: { type: "number", description: "Ignored; spend counts on the chat meter." },
+        isolation: { type: "string", description: "worktree or shared (omit to inherit parent workspace)" },
+        planStepId: { type: "string", description: "Optional plan step id" },
         folder: { type: "string", description: "Optional absolute working folder" },
-        wait: { type: "boolean", description: "Ignored on Link. Always returns the worker id promptly." },
-        fromSessionId: { type: "string", description: "Required parent Workhorse chat id from workhorse_list_chats. Never the worker id." },
-        traceId: { type: "string", description: "Optional trace id for this orchestration loop; Workhorse creates one when an adaptive loop omits it" },
-        idempotencyKey: { type: "string", description: "Send one per intended task. A retry with the same key gets the first answer back, not a second worker. Workhorse creates one when omitted and echoes it." },
+        wait: { type: "boolean", description: "Ignored on Link; returns worker id promptly." },
+        fromSessionId: { type: "string", description: "Required parent chat id from workhorse_list_chats." },
+        traceId: { type: "string", description: "Optional orchestration trace id" },
+        idempotencyKey: { type: "string", description: "Unique key per task to prevent duplicate spawns on retry" },
       },
       required: ["task", "fromSessionId"],
     },
@@ -527,50 +524,46 @@ const TOOLS = [
   {
     name: "workhorse_continue_mission",
     description:
-      "Continue an opt-in adaptive mission after one terminal worker wave. Pass that wave's worker ids and only the remaining work. Workhorse preserves the mission criteria, exclusions, and coordinating brain. Set initialBrain to change the brain or route to opt back into automatic routing.",
+      "Continue an adaptive mission after a terminal wave with only the remaining work. Set initialBrain to swap coordinator or route to re-enable Auto.",
     inputSchema: {
       type: "object",
       properties: {
-        previousWorkerIds: { type: "array", items: { type: "string" }, description: "Worker ids from the terminal pass" },
-        previousPass: { type: "number", description: "Pass number reported by that worker wave" },
-        remainingWork: { type: "string", description: "What remains after assessing the prior evidence" },
-        evidence: { type: "array", items: { type: "string" }, description: "Optional verified facts from the harness or user" },
+        previousWorkerIds: { type: "array", items: { type: "string" }, description: "Worker ids from prior pass" },
+        previousPass: { type: "number", description: "Prior pass number" },
+        remainingWork: { type: "string", description: "Remaining work after reviewing evidence" },
+        evidence: { type: "array", items: { type: "string" }, description: "Verified facts from harness or user" },
         description: { type: "string", description: "Short 3-5 word label" },
         initialBrain: {
           type: "object",
-          description: "Optional replacement for the prior pass's coordinating brain. Omit to keep its vendor, model, and effort.",
+          description: "Replacement coordinator; omit to keep prior vendor/model/effort.",
           properties: {
-            provider: { type: "string", description: "Replacement vendor: grok, claude, codex, cursor, custom, or grok-bot shorthand" },
+            provider: { type: "string", description: "grok, claude, codex, cursor, custom, or grok-bot" },
             model: { type: "string", description: "Replacement model" },
-            effort: { type: "string", description: "Replacement thinking effort" },
+            effort: { type: "string", description: "Replacement reasoning effort" },
           },
           additionalProperties: false,
         },
         loop: {
           type: "object",
-          description: "Optional new ceilings for the rest of the mission. Omit to keep the ones it already carries. A higher ceiling lets a mission that stopped at its cap go on.",
+          description: "Optional new mission caps; omit to keep existing caps.",
           properties: {
-            maxCostUsd: { type: "number", description: "New mission dollar ceiling, read before this pass starts" },
-            maxTokens: { type: "number", description: "New mission token ceiling, read before this pass starts" },
+            maxCostUsd: { type: "number", description: "New USD ceiling" },
+            maxTokens: { type: "number", description: "New token ceiling" },
           },
           additionalProperties: false,
         },
-        permission: { type: "string", description: "Ignored. This chat's Permission is the person's setting; the worker copies it. Do not pass permission." },
-        sandbox: { type: "string", description: "Ignored. This chat's Sandbox is the person's setting; the worker copies it. Do not pass sandbox." },
-        computer: {
-          type: "boolean",
-          description:
-            "Omit to hand this chat's Computer down to the worker. Pass false to leave Computer off on that worker. Passing true cannot turn Computer on when this chat has it off.",
-        },
-        route: { type: "string", description: "Omit to keep the prior brain; auto, quick, balanced, or deep opts into routing" },
-        timeoutSeconds: { type: "number", description: "Ignored. The desk does not stop a worker on a runtime limit. The worker runs until it finishes or is cancelled." },
-        tokenBudget: { type: "number", description: "Ignored. The desk does not stop a worker on a token ceiling. This chat's billed spend is on the meter." },
+        permission: { type: "string", description: "Ignored. This chat's Permission is the person's setting; worker copies it." },
+        sandbox: { type: "string", description: "Ignored. This chat's Sandbox is the person's setting; worker copies it." },
+        computer: { type: "boolean", description: "Pass false to leave Computer off; omit to inherit." },
+        route: { type: "string", description: "auto, quick, balanced, or deep; omit to keep prior brain" },
+        timeoutSeconds: { type: "number", description: "Ignored. The desk does not stop a worker on a runtime limit." },
+        tokenBudget: { type: "number", description: "Ignored." },
         isolation: { type: "string", description: "worktree or shared" },
         folder: { type: "string", description: "Optional absolute working folder" },
-        wait: { type: "boolean", description: "Ignored on Link. Always returns the next worker id promptly." },
-        fromSessionId: { type: "string", description: "Required parent Workhorse chat id. Never the worker id." },
-        idempotencyKey: { type: "string", description: "Send one per intended follow-up. A retry with the same key gets the first answer back." },
-        traceId: { type: "string", description: "Trace id for this mission loop" },
+        wait: { type: "boolean", description: "Ignored on Link." },
+        fromSessionId: { type: "string", description: "Required parent chat id." },
+        idempotencyKey: { type: "string", description: "Unique retry key per follow-up." },
+        traceId: { type: "string", description: "Mission trace id" },
       },
       required: ["previousWorkerIds", "previousPass", "remainingWork", "fromSessionId"],
     },
@@ -578,43 +571,41 @@ const TOOLS = [
   {
     name: "workhorse_list_chats",
     description:
-      "List live chats and their workers. Default is compact JSON (id, title, worker, parentId, status, next, project) so host output caps do not clip the list. Every parent chat is listed. Workers are listed while they run and for 24 hours after they finish; pass all to include the older finished ones. Pass full for preview/sidebar. Pass parents to omit workers. Use this to pick a parent for delegate, or to find a named worker such as Marlow. If several rows share a worker name, pass id to ask or status. fromSessionId for delegate is the parent id, never the worker. Archived and deleted chats are omitted.",
+      "List live chats and active/recent (24h) workers as compact JSON (use all=true for older workers, parents=true to omit workers, full=true for previews).",
     inputSchema: {
       type: "object",
       properties: {
-        parents: { type: "boolean", description: "If true, omit workers (rows with a parentId)." },
-        full: { type: "boolean", description: "If true, include preview, sidebar, provider, and model." },
-        all: { type: "boolean", description: "If true, also list workers that finished more than 24 hours ago." },
+        parents: { type: "boolean", description: "Omit worker sessions" },
+        full: { type: "boolean", description: "Include preview, sidebar, provider, and model" },
+        all: { type: "boolean", description: "Include workers finished over 24h ago" },
       },
       additionalProperties: false,
     },
   },
   {
     name: "workhorse_read_chat",
-    description:
-      "Read another chat’s transcript. Pass id from list_chats when names repeat. The user will see that you are reading that chat.",
+    description: "Read another chat's transcript (prefer id from list_chats).",
     inputSchema: {
       type: "object",
       properties: {
-        chat: { type: "string", description: "Session id. Title or worker name only when unique." },
-        limit: { type: "number", description: "Max messages from the end (default 40)" },
+        chat: { type: "string", description: "Session id (or unique title/worker name)" },
+        limit: { type: "number", description: "Max trailing messages (default 40)" },
       },
       required: ["chat"],
     },
   },
   {
     name: "workhorse_ask_chat",
-    description:
-      "Talk to an existing named worker (Marlow) or live chat. Pass that row's id from list_chats. This is not a new slice — use workhorse_delegate for that. Later read_chat or agent_status. The desk journals the reply and wakes the parent chat.",
+    description: "Message an existing named worker or live chat by id from list_chats (use delegate for new slices).",
     inputSchema: {
       type: "object",
       properties: {
-        chat: { type: "string", description: "Session id from list_chats. Worker name only when unique." },
-        message: { type: "string", description: "Question or request for that chat" },
-        fromSessionId: { type: "string", description: "Parent Workhorse chat id for this orchestration loop. Never the worker id." },
-        traceId: { type: "string", description: "Trace id supplied in the Workhorse task context." },
-        wait: { type: "boolean", description: "Ignored on Link. Always returns promptly." },
-        idempotencyKey: { type: "string", description: "Send one per intended message. A retry with the same key gets the first answer back." },
+        chat: { type: "string", description: "Session id (or unique worker name)" },
+        message: { type: "string", description: "Question or instruction" },
+        fromSessionId: { type: "string", description: "Parent chat id" },
+        traceId: { type: "string", description: "Trace id" },
+        wait: { type: "boolean", description: "Ignored on Link." },
+        idempotencyKey: { type: "string", description: "Unique retry key" },
       },
       required: ["chat", "message"],
     },
@@ -622,99 +613,58 @@ const TOOLS = [
   {
     name: "workhorse_spawn_agent",
     description:
-      "Dispatch a bounded Workhorse worker. For an unassigned slice, leave provider, model, effort, chat, and worker unset so the desk auto-selects from task fit and current capacity. Explicit user assignments win. A squad row from workhorse_find_bots may be passed as provider and model; the desk keeps that pick while it clears the domain bar. Use workhorse_delegate for an ordinary single task. If workhorse_list_bots said an explicitly assigned vendor is not callable, do not call it.",
+      "Dispatch a bounded worker. Leave provider/model/effort/chat/worker unset for Auto routing; A squad row from workhorse_find_bots may be passed as provider and model.",
     inputSchema: {
       type: "object",
       properties: {
-        prompt: { type: "string", description: "Full task for the subagent" },
+        prompt: { type: "string", description: "Full task brief" },
         description: { type: "string", description: "Short 3–5 word label" },
-        worker: {
-          type: "string",
-          description:
-            "Name of a worker already on this chat (Wren, Wanda). Pass it to continue the same topic with what that worker learned. Leave empty to mint a new name for a new topic — a new worker starts with a clear head. Do not name an idle worker just to save a start. A busy worker still gets a colleague.",
-        },
-        provider: {
-          type: "string",
-          description: "grok, codex, claude, cursor, or custom. Only for a user's assignment or a workhorse_find_bots pick; otherwise unset",
-        },
-        model: {
-          type: "string",
-          description: "Such as gpt-5.6-terra. Only for a user's assignment or a workhorse_find_bots pick; otherwise unset",
-        },
-        permission: { type: "string", description: "Ignored. This chat's Permission is the person's setting; the worker copies it. Do not pass permission." },
-        sandbox: { type: "string", description: "Ignored. This chat's Sandbox is the person's setting; the worker copies it. Do not pass sandbox." },
-        computer: {
-          type: "boolean",
-          description:
-            "Omit to hand this chat's Computer down to the worker. Pass false to leave Computer off on that worker. Passing true cannot turn Computer on when this chat has it off.",
-        },
+        worker: { type: "string", description: "Existing worker name to continue that thread; omit so a new worker starts with a clear head." },
+        provider: { type: "string", description: "grok, codex, claude, cursor, or custom (user/find_bots pick only)" },
+        model: { type: "string", description: "Explicit model id (user/find_bots pick only)" },
+        permission: { type: "string", description: "Ignored. This chat's Permission is the person's setting; worker copies it." },
+        sandbox: { type: "string", description: "Ignored. This chat's Sandbox is the person's setting; worker copies it." },
+        computer: { type: "boolean", description: "Pass false to leave Computer off; omit to inherit." },
         route: { type: "string", description: "auto, quick, balanced, or deep" },
-        role: { type: "string", description: "auditor when this slice checks another worker's output, so it routes deep instead of being sized from the prompt. It does not restrict the worker or pick a different vendor from the builder — name the builder in exclude for that." },
-        domain: {
-          type: "string",
-          description: "Optional: coding, image-generation, writing, visual, data, or general. The kind of work this slice is; omit to read it from the prompt",
-        },
-        chat: { type: "string", description: "Optional existing chat or vendor name to copy (Codex, Terra, Test)" },
-        planStepId: { type: "string", description: "Optional executable plan step id" },
-        rationale: { type: "string", description: "Why this agent fits this step" },
-        skills: { type: "array", items: { type: "string" }, description: "Exact installed skill names. Leave unset unless the user named skills." },
-        capabilities: { type: "array", items: { type: "string" }, description: "Desired expertise; free-form" },
+        role: { type: "string", description: "auditor for review slices (combine with exclude to avoid builder)" },
+        domain: { type: "string", description: "coding, image-generation, writing, visual, data, or general" },
+        chat: { type: "string", description: "Optional chat/vendor name to copy" },
+        planStepId: { type: "string", description: "Optional plan step id" },
+        rationale: { type: "string", description: "Why this agent fits" },
+        skills: { type: "array", items: { type: "string" }, description: "Exact skill names when user-requested" },
+        capabilities: { type: "array", items: { type: "string" }, description: "Desired expertise" },
         tools: { type: "array", items: { type: "string" }, description: "Required tools" },
         constraints: { type: "array", items: { type: "string" }, description: "Assignment boundaries" },
-        paths: { type: "array", items: { type: "string" }, description: "Expected repo-relative paths used for scope checks and changed-file reporting. Separate from attached files." },
-        doneWhen: { type: "string", description: "Explicit completion condition for this worker slice." },
-        verifyCommand: { type: "string", description: "Exact shell command the worker should run to verify its slice before reporting complete." },
-        exclude: { type: "array", items: { type: "string" }, description: "Provider, model, or bot terms this worker and its descendants must avoid" },
-        after: {
-          type: "array",
-          items: { type: "string" },
-          description:
-            "Names of this chat's workers that must finish first, such as a release note after the code it describes. The desk queues this one, starts it when they are done, and hands it their reports. If one of them does not finish, this one does not start.",
-        },
-        files: { type: "array", items: { type: "string" }, description: "Files to attach to the worker" },
-        effort: { type: "string", description: "Explicit user override only. Omit to keep a reused worker's thinking level; otherwise the desk derives it from task depth" },
-        fast: {
-          type: "boolean",
-          description:
-            "Fast call option when Grok, Claude, or Cursor offers it. Omit to keep a reused worker's Fast setting; otherwise the desk leaves Fast off.",
-        },
-        timeoutSeconds: { type: "number", description: "Ignored. The desk does not stop a worker on a runtime limit. The worker runs until it finishes or is cancelled." },
-        tokenBudget: { type: "number", description: "Ignored. The desk does not stop a worker on a token ceiling. This chat's billed spend is on the meter." },
-        isolation: { type: "string", description: "worktree or shared. Omit to inherit this chat's workspace: isolated worktree stays a worktree, local folder stays the local folder. Nested helpers are always shared." },
-        seed: {
-          type: "string",
-          description: "Omit to start a new worker. inherit asks the desk to reuse any idle worker on the same bot and inherit its transcript. fresh starts cold with only a handoff — no parent conversation.",
-        },
-        handoff: {
-          type: "object",
-          description: "Bounded report for seed=fresh: status, summary, evidence, nextSteps, blocker.",
-        },
+        paths: { type: "array", items: { type: "string" }, description: "Expected repo-relative paths used for scope checks and changed-file reporting." },
+        doneWhen: { type: "string", description: "Completion condition for this slice" },
+        verifyCommand: { type: "string", description: "Shell command the worker runs to verify before reporting done" },
+        exclude: { type: "array", items: { type: "string" }, description: "Vendors, models, or bots to avoid" },
+        after: { type: "array", items: { type: "string" }, description: "Names of this chat's workers that must finish first." },
+        files: { type: "array", items: { type: "string" }, description: "Files to attach" },
+        effort: { type: "string", description: "Explicit effort override; omit to auto-size" },
+        fast: { type: "boolean", description: "Fast option for Grok/Claude/Cursor when explicitly wanted" },
+        timeoutSeconds: { type: "number", description: "Ignored. The desk does not stop a worker on a runtime limit." },
+        tokenBudget: { type: "number", description: "Ignored." },
+        isolation: { type: "string", description: "worktree or shared (omit to inherit; helpers always shared)" },
+        seed: { type: "string", description: "inherit asks the desk to reuse any idle worker; fresh uses handoff; omit for new" },
+        handoff: { type: "object", description: "Report for seed=fresh: status, summary, evidence, nextSteps, blocker" },
         loop: {
           type: "object",
-          description: "Opt-in adaptive sequential mission. Its opening worker is gated before dispatch.",
+          description: "Opt-in adaptive sequential mission",
           properties: {
             acceptanceCriteria: { type: "array", items: { type: "string" }, description: "Concrete completion checks" },
-            maxIterations: { type: "number", description: "2-8 passes; default 4" },
-            maxCostUsd: { type: "number", description: "Mission dollar ceiling. Before each new pass the desk sums what the mission spent across every worker in it. At or over the ceiling the pass does not start. A worker mid-turn is never stopped. A vendor the desk cannot price adds no dollars." },
-            maxTokens: { type: "number", description: "Mission token ceiling, summed the same way and checked the same moment. Tokens count even when the desk does not know the price." },
+            maxIterations: { type: "number", description: "2-8 passes (default 4)" },
+            maxCostUsd: { type: "number", description: "Mission USD ceiling checked before each new pass" },
+            maxTokens: { type: "number", description: "Mission token ceiling checked before each new pass" },
           },
           required: ["acceptanceCriteria"],
           additionalProperties: false,
         },
-        missionIteration: {
-          type: "object",
-          description: "Optional inherited adaptive mission manifest. Build is honoured only from matching desk state.",
-        },
-        folder: { type: "string", description: "Optional absolute folder the worker must use as cwd" },
-        wait: {
-          type: "boolean",
-          description: "On Link this is ignored and the worker id returns promptly. On the desk, true waits for this worker.",
-        },
-        fromSessionId: {
-          type: "string",
-          description: "Parent Workhorse chat id from workhorse_list_chats. Reuse it for spawn, await, status, and cancel in one orchestration loop.",
-        },
-        traceId: { type: "string", description: "Trace id supplied in the Workhorse task context." },
+        missionIteration: { type: "object", description: "Inherited adaptive mission manifest" },
+        folder: { type: "string", description: "Optional absolute cwd" },
+        wait: { type: "boolean", description: "true to await completion on desk; ignored on Link" },
+        fromSessionId: { type: "string", description: "Parent chat id" },
+        traceId: { type: "string", description: "Trace id" },
       },
       required: ["prompt"],
     },
@@ -4332,6 +4282,78 @@ function projectFoldersFromState(): string[] {
   return folders;
 }
 
+const WORKER_HELPER_SPAWN_FIELDS = new Set([
+  "prompt",
+  "description",
+  "paths",
+  "constraints",
+  "doneWhen",
+  "verifyCommand",
+  "files",
+  "skills",
+  "capabilities",
+  "tools",
+  "exclude",
+  "folder",
+  "wait",
+  "fromSessionId",
+  "traceId",
+]);
+
+function compactSchemaText(text: string, maxChars: number): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxChars) return clean;
+  const dot = clean.indexOf(". ");
+  if (dot > 12 && dot + 1 <= maxChars) return clean.slice(0, dot + 1);
+  return `${clean.slice(0, Math.max(12, maxChars - 1)).trimEnd()}…`;
+}
+
+function compactSchemaProperties(
+  props: Record<string, unknown>,
+  allowKeys?: ReadonlySet<string>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(props)) {
+    if (allowKeys && !allowKeys.has(key)) continue;
+    if (!raw || typeof raw !== "object") {
+      out[key] = raw;
+      continue;
+    }
+    const row = raw as Record<string, unknown>;
+    if (typeof row.description === "string") {
+      out[key] = { ...row, description: compactSchemaText(row.description, 64) };
+    } else {
+      out[key] = row;
+    }
+  }
+  return out;
+}
+
+/**
+ * Trim non-orchestrator MCP schemas at `tools/list` time so worker and auditor
+ * turns do not spend token budget on orchestrator-only options or multi-sentence
+ * desk prose while keeping every advertised tool name and property intact.
+ */
+export function projectToolForProfile<T extends { name: string; description: string; inputSchema: Record<string, unknown> }>(
+  tool: T,
+  profile: McpExposureProfile,
+): T {
+  if (profile !== "worker" && profile !== "auditor") return tool;
+  const schema = tool.inputSchema as { properties?: Record<string, unknown>; [k: string]: unknown };
+  const props = schema.properties;
+  const allow = profile === "worker" && tool.name === "workhorse_spawn_agent" ? WORKER_HELPER_SPAWN_FIELDS : undefined;
+  return {
+    ...tool,
+    description: compactSchemaText(tool.description, 110),
+    inputSchema: props
+      ? {
+          ...schema,
+          properties: compactSchemaProperties(props, allow),
+        }
+      : schema,
+  };
+}
+
 export async function handleWorkhorseRpc(
   message: JsonRpc,
   ctx?: { fromSessionId?: string },
@@ -4398,24 +4420,27 @@ export async function handleWorkhorseRpc(
             },
           }
         : undefined;
-      return {
-        ...tool,
-        inputSchema: {
-          ...schema,
-          properties: {
-            ...baseProperties,
-            capabilityId: {
-              type: "string",
-              enum: [...(tool.name === "workhorse_local_invoke"
-                ? localDiscovery.invocationCapabilityIds
-                : localDiscovery.capabilityIds)].sort(),
-              description: "A capability currently healthy and authorized for this caller",
+      return projectToolForProfile(
+        {
+          ...tool,
+          inputSchema: {
+            ...schema,
+            properties: {
+              ...baseProperties,
+              capabilityId: {
+                type: "string",
+                enum: [...(tool.name === "workhorse_local_invoke"
+                  ? localDiscovery.invocationCapabilityIds
+                  : localDiscovery.capabilityIds)].sort(),
+                description: "A capability currently healthy and authorized for this caller",
+              },
+              ...(workflow ? { workflow } : {}),
             },
-            ...(workflow ? { workflow } : {}),
           },
         },
-      };
-    });
+        profile,
+      );
+    }).map((tool) => (tool.name !== "workhorse_local_invoke" && tool.name !== "workhorse_local_upload" ? projectToolForProfile(tool, profile) : tool));
     return {
       jsonrpc: "2.0",
       id: message.id,

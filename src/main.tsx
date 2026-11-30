@@ -1,14 +1,17 @@
-import { StrictMode } from "react";
+import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
 import { StoreProvider } from "./lib/store";
 import { isWorkshopSurface } from "./lib/workshop-pack";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
-import { WorkshopBreakout } from "./ui/WorkshopBreakout";
 import "./styles/app.css";
 import "./styles/crew-dots.css";
 import "./styles/viewer.css";
+
+const WorkshopBreakout = lazy(() =>
+  import("./ui/WorkshopBreakout").then((mod) => ({ default: mod.WorkshopBreakout })),
+);
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root");
@@ -19,15 +22,17 @@ if (!root) throw new Error("Missing #root");
 createRoot(root).render(
   <StrictMode>
     <ErrorBoundary>
-      {isWorkshopSurface() ? (
-        <WorkshopBreakout />
-      ) : (
-        <StoreProvider>
-          <ErrorBoundary>
-            <App />
-          </ErrorBoundary>
-        </StoreProvider>
-      )}
+      <Suspense fallback={null}>
+        {isWorkshopSurface() ? (
+          <WorkshopBreakout />
+        ) : (
+          <StoreProvider>
+            <ErrorBoundary>
+              <App />
+            </ErrorBoundary>
+          </StoreProvider>
+        )}
+      </Suspense>
     </ErrorBoundary>
   </StrictMode>,
 );

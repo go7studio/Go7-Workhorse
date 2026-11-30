@@ -8,6 +8,13 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.5](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.4...v0.8.5) (2026-11-30)
+
+
+### Features
+
+* harden dictation, orchestration, browser panes, stability, and InfoTip UI ([#438](https://github.com/go7studio/Go7-Workhorse/issues/438)) ([e3701bf](https://github.com/go7studio/Go7-Workhorse/commit/e3701bfa12869fd8efa66664c6c180458254254f))
+
 ## [0.8.4](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.3...v0.8.4) (2026-11-30)
 
 

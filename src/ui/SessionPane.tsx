@@ -87,7 +87,9 @@ function followLatestClass(el: HTMLElement, following: boolean) {
 function sizeThread(el: HTMLElement) {
   const view = sizeTranscriptView(el, transcriptPaddingY(getComputedStyle(el)));
   const stack = el.querySelector(":scope > .transcript-stack");
-  if (stack instanceof HTMLElement) stack.style.minHeight = `${view}px`;
+  if (!(stack instanceof HTMLElement)) return;
+  const next = `${view}px`;
+  if (stack.style.minHeight !== next) stack.style.minHeight = next;
 }
 
 /** Clean finish vs a wave that named failed/interrupted/cancelled workers. */
@@ -255,6 +257,11 @@ export function SessionPane() {
   const [paint, setPaint] = useState({ id: "", from: 0 });
   const scroller = useRef<HTMLDivElement>(null);
   const stack = useRef<HTMLDivElement>(null);
+  const lastThreadSize = useRef<{ el: HTMLElement | null; height: number; editsOpen: boolean }>({
+    el: null,
+    height: -1,
+    editsOpen: false,
+  });
   const followBottom = useRef(true);
   const userMoved = useRef(false);
   const landedSession = useRef<string | undefined>(undefined);
@@ -484,12 +491,14 @@ export function SessionPane() {
     const pin = shouldPinLatest(followBottom.current, userMoved.current);
     if (!pin) {
       sizeThread(el);
+      lastThreadSize.current = { el, height: el.clientHeight, editsOpen: editsBarOpen };
       filling.current = false;
       return;
     }
     const previous = el.style.scrollBehavior;
     el.style.scrollBehavior = "auto";
     sizeThread(el);
+    lastThreadSize.current = { el, height: el.clientHeight, editsOpen: editsBarOpen };
     el.scrollTop = el.scrollHeight;
     filling.current = false;
     const frame = requestAnimationFrame(() => {
@@ -506,7 +515,15 @@ export function SessionPane() {
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    sizeThread(el);
+    const height = el.clientHeight;
+    if (
+      lastThreadSize.current.el !== el ||
+      lastThreadSize.current.height !== height ||
+      lastThreadSize.current.editsOpen !== editsBarOpen
+    ) {
+      sizeThread(el);
+      lastThreadSize.current = { el, height, editsOpen: editsBarOpen };
+    }
     followLatestClass(el, followBottom.current);
     if (shouldPinLatest(followBottom.current, userMoved.current)) pinLatest.request();
   }, [session?.messages, session?.status, editsBarOpen, pinLatest]);

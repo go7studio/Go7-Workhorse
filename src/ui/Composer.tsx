@@ -437,12 +437,19 @@ export const Composer = memo(function Composer({
     const el = field.current;
     if (!el) return;
     fitComposerField(el, value);
+  }, [value]);
+
+  useEffect(() => {
+    const el = field.current;
+    if (!el) return;
     const pane = el.closest(".session-col");
     if (!(pane instanceof HTMLElement) || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => fitComposerField(el, valueRef.current));
+    const observer = new ResizeObserver(() => {
+      if (field.current) fitComposerField(field.current, valueRef.current);
+    });
     observer.observe(pane);
     return () => observer.disconnect();
-  }, [value]);
+  }, [sessionId]);
 
   const addFiles = async (files: Array<File | DroppedFile>) => {
     if (files.length === 0) return;

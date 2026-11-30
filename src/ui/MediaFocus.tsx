@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { imageSrc } from "../lib/images";
 import { pathToMediaUrl } from "../lib/media-display";
 import { useStoreSelector } from "../lib/store";
@@ -915,9 +916,10 @@ export function MediaFocus({
         </button>
       </figure>
       )}
-      {open ? (
-        <div className="image-zoom media-focus" role="dialog" aria-modal="true" aria-label={image.name}>
-          <button className="image-zoom-close" type="button" onClick={close} aria-label="Close">
+      {open ? (() => {
+        const modal = (
+          <div className="image-zoom media-focus" role="dialog" aria-modal="true" aria-label={image.name}>
+            <button className="image-zoom-close" type="button" onClick={close} aria-label="Close">
             Close
           </button>
           <div
@@ -1223,7 +1225,9 @@ export function MediaFocus({
             </form>
           </div>
         </div>
-      ) : null}
+        );
+        return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
+      })() : null}
     </>
   );
 }

@@ -16,7 +16,7 @@ import {
 import { CURSOR_ACP_NOT_INSTALLED, isCursorAppCommand, isGrokCommand } from "./cursor-login";
 import { buildCursorLaunchSpec, cursorSpawnArgs } from "./cursor-launch";
 import { cursorFamilyId, rememberedCursorBases } from "../src/lib/cursor-catalog";
-import { listVendorModels } from "./vendor-models";
+import { listVendorModelsAsync } from "./vendor-models";
 import { composeVendorPrompt } from "../src/lib/context-preface";
 import { titleFromRecord } from "./grok-title";
 import { answerComputerPermission } from "./computer-host";
@@ -52,7 +52,7 @@ let lastCursorCatalogRead = 0;
  * A desk that restores a Cursor chat on boot launches before that, so the
  * family id would resolve against an empty catalog and Cursor would reject it.
  */
-function warmCursorCatalog(model: string | null | undefined): void {
+async function warmCursorCatalog(model: string | null | undefined): Promise<void> {
   const family = cursorFamilyId(model?.trim() || "");
   const known = rememberedCursorBases();
   if (family && known.some((row) => row.id === family)) return;
@@ -60,7 +60,7 @@ function warmCursorCatalog(model: string | null | undefined): void {
   if (known.length > 0 && now - lastCursorCatalogRead < CURSOR_CATALOG_RETRY_MS) return;
   lastCursorCatalogRead = now;
   try {
-    listVendorModels();
+    await listVendorModelsAsync();
   } catch {
     // Stock fallback still resolves to a slug Cursor listed.
   }
@@ -193,7 +193,7 @@ export class CursorSessionHost {
   }
 
   private async ensureAgent(input: GrokSessionOpenInput, emit: CursorEventSink): Promise<void> {
-    warmCursorCatalog(input.model);
+    await warmCursorCatalog(input.model);
     const key = cursorLaunchKey(input);
     let slot = this.slots.get(input.sessionId);
     if (slot && !slot.agent.canReuse) {

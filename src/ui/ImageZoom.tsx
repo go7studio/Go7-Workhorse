@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 
 type Box = { left: number; top: number; width: number; height: number };
 
@@ -148,29 +149,32 @@ export function ImageZoom({
       <button className="image-zoom-open" type="button" aria-label={alt ? `Open ${alt}` : "Open image"} onClick={openAt}>
         <img className={className} src={src} alt={alt} decoding={decoding} loading={loading} onError={onError} />
       </button>
-      {open ? (
-        <div
-          ref={frameRef}
-          className={scale > 1 ? "image-zoom is-zoomed" : "image-zoom"}
-          role="dialog"
-          aria-modal="true"
-          aria-label={alt || "Image"}
-          onClick={close}
-        >
-          <button className="image-zoom-close" type="button" onClick={close} aria-label="Close image">
-            Close
-          </button>
-          <img
-            ref={imgRef}
-            className={scale > 1 ? "zoomed" : ""}
-            src={src}
-            alt={alt}
-            decoding={decoding}
-            style={zoomedWidth ? { width: zoomedWidth } : undefined}
-            onClick={toggleZoom}
-          />
-        </div>
-      ) : null}
+      {open ? (() => {
+        const modal = (
+          <div
+            ref={frameRef}
+            className={scale > 1 ? "image-zoom is-zoomed" : "image-zoom"}
+            role="dialog"
+            aria-modal="true"
+            aria-label={alt || "Image"}
+            onClick={close}
+          >
+            <button className="image-zoom-close" type="button" onClick={close} aria-label="Close image">
+              Close
+            </button>
+            <img
+              ref={imgRef}
+              className={scale > 1 ? "zoomed" : ""}
+              src={src}
+              alt={alt}
+              decoding={decoding}
+              style={zoomedWidth ? { width: zoomedWidth } : undefined}
+              onClick={toggleZoom}
+            />
+          </div>
+        );
+        return typeof document !== "undefined" ? createPortal(modal, document.body) : modal;
+      })() : null}
     </>
   );
 }

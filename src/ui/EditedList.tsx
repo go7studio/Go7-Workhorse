@@ -63,12 +63,14 @@ export const EditedList = memo(function EditedList({
     edits.map((item) => item.path),
   );
   const shownStats = heldStats.current;
+  const totalAdded = edits.reduce((sum, item) => sum + (statForPath(shownStats, item.path)?.added ?? 0), 0);
+  const totalDeleted = edits.reduce((sum, item) => sum + (statForPath(shownStats, item.path)?.deleted ?? 0), 0);
   useEffect(() => () => clearTimeout(closeTimer.current), []);
   useEffect(() => {
     if (!compact || open || closing) return;
     const width = boxRef.current?.offsetWidth ?? 0;
     if (width) pillWidth.current = width;
-  });
+  }, [compact, open, closing, edits.length, totalAdded, totalDeleted]);
   const toggleOpen = () => {
     if (!compact) {
       setOpen((value) => !value);
@@ -115,8 +117,6 @@ export const EditedList = memo(function EditedList({
     closeTimer.current = setTimeout(() => setBoxWidth(null), ms);
   };
   if (compact && edits.length === 0) return null;
-  const totalAdded = edits.reduce((sum, item) => sum + (statForPath(shownStats, item.path)?.added ?? 0), 0);
-  const totalDeleted = edits.reduce((sum, item) => sum + (statForPath(shownStats, item.path)?.deleted ?? 0), 0);
   const showTotalStat = showLineStats && (totalAdded > 0 || totalDeleted > 0);
   const summary = (
     <>

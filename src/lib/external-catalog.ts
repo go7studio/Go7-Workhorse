@@ -6,6 +6,11 @@ export type DetectIo = {
   execFile?: (file: string, args: string[]) => { status: number; stdout: string; stderr: string };
 };
 
+export type DetectIoAsync = {
+  existsSync: (path: string) => boolean;
+  execFile?: (file: string, args: string[]) => Promise<{ status: number; stdout: string; stderr: string }>;
+};
+
 export type AgentRuntimeStatus = {
   runtimeId: AgentRuntimeId;
   binaryPresent: boolean;
@@ -74,48 +79,80 @@ function readFlag(io: DetectIo, file: string, args: string[]): { ok: boolean; te
   }
 }
 
-export function detectAgentRuntime(runtimeId: AgentRuntimeId, paths: CatalogPaths, io: DetectIo): AgentRuntimeStatus {
+async function readFlagAsync(io: DetectIoAsync, file: string, args: string[]): Promise<{ ok: boolean; text: string }> {
+  if (!io.execFile) return { ok: false, text: "" };
+  try {
+    const result = await io.execFile(file, args);
+    return { ok: result.status === 0, text: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() };
+  } catch {
+    return { ok: false, text: "" };
+  }
+}
+
+function findRuntimePaths(runtimeId: AgentRuntimeId, paths: CatalogPaths, existsSync: (path: string) => boolean) {
   const configPath = runtimeId === "openclaw" ? openClawConfigPath(paths) : hermesConfigPath(paths);
-  const configPresent = io.existsSync(configPath);
+  const configPresent = existsSync(configPath);
   let binaryPath: string | undefined;
   for (const candidate of binaryCandidates(runtimeId, paths)) {
-    if (io.existsSync(candidate)) {
+    if (existsSync(candidate)) {
       binaryPath = candidate;
       break;
     }
   }
-  const binaryPresent = Boolean(binaryPath);
-  let version: string | undefined;
-  let authenticated = false;
-  let reachable = false;
-  if (binaryPath) {
-    const versionHit = readFlag(io, binaryPath, ["--version"]);
-    const match = versionHit.text.match(/\d+\.\d+(?:\.\d+)?/);
-    if (match) version = match[0];
-    if (runtimeId === "openclaw") {
-      const status = readFlag(io, binaryPath, ["status", "--json"]);
-      reachable = status.ok;
-      authenticated = status.ok && !/unauth|login required|not logged/i.test(status.text);
-    } else {
-      const status = readFlag(io, binaryPath, ["status"]);
-      reachable = status.ok;
-      authenticated = status.ok && !/unauth|login required|not logged/i.test(status.text);
-    }
-  }
+  return { configPath, configPresent, binaryPath };
+}
+
+function finalizeRuntimeStatus(
+  runtimeId: AgentRuntimeId,
+  found: { configPath: string; configPresent: boolean; binaryPath?: string },
+  versionHit: { ok: boolean; text: string },
+  statusHit: { ok: boolean; text: string },
+): AgentRuntimeStatus {
+  const version = versionHit.text.match(/\d+\.\d+(?:\.\d+)?/)?.[0];
+  const reachable = Boolean(found.binaryPath && statusHit.ok);
+  const authenticated = Boolean(found.binaryPath && statusHit.ok && !/unauth|login required|not logged/i.test(statusHit.text));
   return {
     runtimeId,
-    binaryPresent,
-    configPresent,
+    binaryPresent: Boolean(found.binaryPath),
+    configPresent: found.configPresent,
     authenticated,
     reachable,
     ...(version ? { version } : {}),
-    ...(binaryPath ? { binaryPath } : {}),
-    ...(configPresent ? { configPath } : {}),
+    ...(found.binaryPath ? { binaryPath: found.binaryPath } : {}),
+    ...(found.configPresent ? { configPath: found.configPath } : {}),
   };
+}
+
+export function detectAgentRuntime(runtimeId: AgentRuntimeId, paths: CatalogPaths, io: DetectIo): AgentRuntimeStatus {
+  const found = findRuntimePaths(runtimeId, paths, io.existsSync);
+  if (!found.binaryPath) return finalizeRuntimeStatus(runtimeId, found, { ok: false, text: "" }, { ok: false, text: "" });
+  const versionHit = readFlag(io, found.binaryPath, ["--version"]);
+  const statusArgs = runtimeId === "openclaw" ? ["status", "--json"] : ["status"];
+  const statusHit = readFlag(io, found.binaryPath, statusArgs);
+  return finalizeRuntimeStatus(runtimeId, found, versionHit, statusHit);
+}
+
+export async function detectAgentRuntimeAsync(
+  runtimeId: AgentRuntimeId,
+  paths: CatalogPaths,
+  io: DetectIoAsync,
+): Promise<AgentRuntimeStatus> {
+  const found = findRuntimePaths(runtimeId, paths, io.existsSync);
+  if (!found.binaryPath) return finalizeRuntimeStatus(runtimeId, found, { ok: false, text: "" }, { ok: false, text: "" });
+  const statusArgs = runtimeId === "openclaw" ? ["status", "--json"] : ["status"];
+  const [versionHit, statusHit] = await Promise.all([
+    readFlagAsync(io, found.binaryPath, ["--version"]),
+    readFlagAsync(io, found.binaryPath, statusArgs),
+  ]);
+  return finalizeRuntimeStatus(runtimeId, found, versionHit, statusHit);
 }
 
 export function detectAllRuntimes(paths: CatalogPaths, io: DetectIo): AgentRuntimeStatus[] {
   return (["openclaw", "hermes"] as const).map((id) => detectAgentRuntime(id, paths, io));
+}
+
+export function detectAllRuntimesAsync(paths: CatalogPaths, io: DetectIoAsync): Promise<AgentRuntimeStatus[]> {
+  return Promise.all((["openclaw", "hermes"] as const).map((id) => detectAgentRuntimeAsync(id, paths, io)));
 }
 
 export function defaultCatalogAgents(status: AgentRuntimeStatus): ExternalAgent[] {

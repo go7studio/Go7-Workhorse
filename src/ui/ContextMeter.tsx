@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { customReplaySlice } from "../lib/custom-history";
 import { estimateChatContext, formatRetainedPct, retainedContextStats, type ChatContextStats, type ContextCategory } from "../lib/context-stats";
 import { contextWindowFor, formatWindow } from "../lib/models";
@@ -161,7 +162,9 @@ export function ContextMeter({
     };
     place();
     const onPointer = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node | null;
+      if (target && (root.current?.contains(target) || pop.current?.contains(target))) return;
+      setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
@@ -260,55 +263,58 @@ export function ContextMeter({
           <em>of {formatWindow(shownTotal)}</em>
         </span>
       </button>
-      {open && (
-        <div
-          ref={pop}
-          className="context-pop"
-          role="dialog"
-          aria-label="This chat’s context"
-          style={anchor ? { top: anchor.top, left: anchor.left } : { top: 56, left: 12 }}
-        >
-          <header>
-            <strong>Retained context</strong>
-            <span>
-              {formatTokens(stats.used)} of {formatTokens(stats.total)} · {formatRetainedPct(stats.used, stats.usagePct)}
-            </span>
-          </header>
-          <div className="context-stack" aria-hidden="true">
-            {stats.occupying.map((row) => (
-              <i
-                key={row.id}
-                className={`seg ${row.id}`}
-                style={{ flexGrow: categoryShare(row.tokens, stackTotal) }}
-              />
-            ))}
-            <i className="seg free" style={{ flexGrow: Math.max(categoryShare(stats.free, stackTotal), 8) }} />
+      {open && (() => {
+        const popover = (
+          <div
+            ref={pop}
+            className="context-pop"
+            role="dialog"
+            aria-label="This chat’s context"
+            style={anchor ? { top: anchor.top, left: anchor.left } : { top: 56, left: 12 }}
+          >
+            <header>
+              <strong>Retained context</strong>
+              <span>
+                {formatTokens(stats.used)} of {formatTokens(stats.total)} · {formatRetainedPct(stats.used, stats.usagePct)}
+              </span>
+            </header>
+            <div className="context-stack" aria-hidden="true">
+              {stats.occupying.map((row) => (
+                <i
+                  key={row.id}
+                  className={`seg ${row.id}`}
+                  style={{ flexGrow: categoryShare(row.tokens, stackTotal) }}
+                />
+              ))}
+              <i className="seg free" style={{ flexGrow: Math.max(categoryShare(stats.free, stackTotal), 8) }} />
+            </div>
+            {empty ? (
+              <p className="context-empty">Context empty.</p>
+            ) : (
+              <>
+                <ContextRows
+                  rows={[
+                    ...stats.occupying,
+                    { id: "free", label: "Free space", tokens: stats.free },
+                  ]}
+                />
+                {stats.extra.length > 0 && (
+                  <>
+                    <p className="context-aside">Not counted</p>
+                    <ContextRows rows={stats.extra} />
+                  </>
+                )}
+              </>
+            )}
+            {stats.autoCompactAt ? (
+              <footer>
+                <span>Auto-compact at {stats.autoCompactAt}%</span>
+              </footer>
+            ) : null}
           </div>
-          {empty ? (
-            <p className="context-empty">Context empty.</p>
-          ) : (
-            <>
-              <ContextRows
-                rows={[
-                  ...stats.occupying,
-                  { id: "free", label: "Free space", tokens: stats.free },
-                ]}
-              />
-              {stats.extra.length > 0 && (
-                <>
-                  <p className="context-aside">Not counted</p>
-                  <ContextRows rows={stats.extra} />
-                </>
-              )}
-            </>
-          )}
-          {stats.autoCompactAt ? (
-            <footer>
-              <span>Auto-compact at {stats.autoCompactAt}%</span>
-            </footer>
-          ) : null}
-        </div>
-      )}
+        );
+        return typeof document !== "undefined" ? createPortal(popover, document.body) : popover;
+      })()}
     </div>
   );
 }

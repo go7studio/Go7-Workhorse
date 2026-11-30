@@ -89,7 +89,7 @@
   left: auto;
   right: clamp(16px, 4cqi, 48px);
   bottom: clamp(76px, 12cqh, 100px);
-  z-index: var(--z-sticky);
+  z-index: var(--z-sheet);
   width: min(760px, 56cqi);
   height: auto;
   max-height: min(60cqh, calc(100% - 120px));

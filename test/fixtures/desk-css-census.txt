@@ -27,7 +27,7 @@ fe8aa9612419  .titlebar span
 b3224b6e993a  .workspace.is-browser-open
 426c09a8d022  html.pane-dragging .workspace.is-browser-open, .workspace.is-browser-open.is-browser-snap
 426c09a8d022  @media (prefers-reduced-motion: reduce) { .workspace.is-browser-open
-7aa23dde11cf  .sidebar
+f0b0ac054a6d  .sidebar
 70ac4986d58d  .split-handle
 aa1aa2cc9498  .split-handle.invert
 469183153e7b  .split-handle::after
@@ -262,7 +262,7 @@ e16c8184ecb3  .dot.pulse
 e7a717d57938  .send:disabled
 bfc05dd5f76f  @keyframes pulse
 161840af7d6b  @keyframes bounce
-d76c99a3b41e  .session-header
+f6b9ca42df5b  .session-header
 c92bb8231fb7  .session-header.slim
 0c09c5ad1d32  .session-header.slim .context-meter-wrap, .session-header.slim .context-meter
 378e76576ae0  .session-who
@@ -271,7 +271,7 @@ fe153de89b2e  .mode-seg
 470a5c4046e8  .mode-pill
 59e9ea048d4f  .mode-pill.on
 031f4ecd02d4  .session-edits-slot
-42dc8d550d64  .session-edits-slot.open
+15bf95b1518f  .session-edits-slot.open
 a73317ef977e  .session-edits-slot.open.away
 426c09a8d022  .session-edits-slot.open.away, .session-edits-slot.open.away .edited-block
 d7facf2b4170  .session-edits
@@ -363,6 +363,7 @@ afa846fd9a50  .turn.system .md
 421a14f01c07  .turn.crew-done
 6f21c55b45c9  .turn.crew-done::before, .turn.crew-done::after
 a9f56b14def1  .crew-done-card
+d6a0a1963a42  .crew-done-action
 45e6e33c1c1d  .crew-done-card strong
 6f042b566bbc  .crew-done-card span
 73750255c6d0  .crew-done.failed .crew-done-card strong
@@ -380,7 +381,15 @@ c341ff4261e1  .work-pop > summary::before
 10e743865424  .work-draft
 dd54efae43e6  .work-draft-label
 bd4c95de08aa  .work-draft-text
+31304a6a148d  @keyframes work-dissolve
 91467debf00c  .work-body
+9939696b364e  .work-label, .work-fold > summary, .work-tagline
+d0f1573aae1b  .work-arrive
+694e73dfc47a  .work-arrive.is-in
+824a775fe72d  .work-tagline
+694e73dfc47a  .work-tagline.is-in
+e6b3fabcd933  .work-come
+f8929d68dbb3  .work-come.is-open
 5d5dd8e3a10a  .work-body .thought
 c9ba435a4b08  .work-step[data-kind="thought"] .thought-live
 87c688c10487  .work-fold
@@ -773,6 +782,75 @@ dd2b15786b06  .image-zoom.media-focus .media-focus-player
 99bb29778774  .composer-thumb button.composer-photo
 c5973adaf99d  .md-photo-edit, .say-photo-edit
 4be5de2849c6  .say-photo
+3307317a163b  .permission-role
+c16a3f76abe0  .permission-queue
+af3479759115  .permission-parent
+38d9725e3cd4  .permission-jump
+4d64bddfc4a9  .tool-line-wrap
+08b68c2e1e56  .tool-line-btn
+36ecc2c518f7  .tool-detail
+0390371940b2  .tool-detail.is-open
+bab8092f6131  .tool-detail-clip
+a9fd68747ac5  .tool-line-btn:hover .tool-name
+380956c6337d  .tool-caret
+6ab56d2d8736  .tool-detail-box
+49ccaa992dbd  .session.has-activity
+d544629c1796  .session-activity
+5f804233f272  .session-activity.out
+a288f3b6e5c0  @keyframes activity-pane-in
+091fa4a1f1df  @keyframes activity-pane-out
+d50ca3ac0cb0  @media (prefers-reduced-motion: reduce) { .session-activity, .session-activity.out
+ed89e4939f57  .activity-btn-badge
+8223f8200a81  .activity-btn-badge.urgent
+0249d01c6d5d  .activity-needs-pill
+d4133cfcebf1  .activity-panel
+4bc3b8992eb9  .activity-head
+c936b146e023  .activity-head strong
+72544e037775  .activity-body
+e23bf17a42a9  .activity-empty
+e2891ac7f755  .activity-section
+95f3e104532d  .activity-section-head
+9c5227c39e0d  .activity-section-head strong
+f3491f9f7cd8  .activity-card
+77b766026356  .activity-card.urgent
+a6f1515c38c5  .activity-card.failed
+039d80cd8dd7  .activity-row
+5aaa8358279b  .activity-row strong
+3d6b11d35ec4  .activity-meta
+02fdbf69e589  .activity-detail
+73750255c6d0  .activity-detail.failed
+6cd65c475a44  .activity-paths
+a8dcdb6cc910  .activity-actions
+73750255c6d0  .activity-actions .tiny.deny
+089d5b23606b  .activity-actions .tiny.primary
+5a7d72a87cc1  .activity-plan-list
+1d084a5c9795  .activity-file-row
+2d787250282c  .activity-file-row:hover
+82a614479670  .verify-badge
+7578d03ca9d0  .crew-tray-title
+6122a13e6754  .crew-tray-title > strong
+8727d2f04416  .verify-badge.pass
+26093fad64c9  .verify-badge.fail
+661551534b28  .verify-badge.warn
+bf5f46012bc7  .reassign-wrap
+dfff403cdd00  .reassign-menu
+42cf58176abe  .reassign-menu.left
+7c89c9a87f47  .reassign-item
+2d787250282c  .reassign-item:hover
+6122a13e6754  .reassign-label
+88974920a73b  .reassign-badge
+a4496f0df62a  .vendor-task-btn
+375eda22217e  .bot-offered-filter
+763bce444295  .bot-offered-filter .bot-model-search
+3e967279bfee  .api-tools-settings
+e54a37fc70b8  .mcp-settings .tiny.primary
+21540b80bdf6  .api-tool-presets
+bb588bbf9299  .api-tools-actions-list
+ed7e0e6c8a64  .api-tool-action-card
+c4d90fb3710b  .api-tool-action-row
+608813106d8c  .api-tool-action-extra
+6532c50d4753  .api-tool-action-extra > input
+70b550146df6  .error-text
 a0fdae5f0116  .sheet-backdrop
 3649330087ef  .sheet
 40f0a45a34fb  .sheet h3
@@ -1388,7 +1466,7 @@ ad9235b5bfcf  @keyframes rise
 b9a41401110e  @keyframes work-open
 d50ca3ac0cb0  @media (prefers-reduced-motion: reduce) { .work-body, .work-fold-body, .thought
 426c09a8d022  @media (prefers-reduced-motion: reduce) { .work-pop > summary, .work-pop > summary::before
-9bf0accac987  .session-setup
+660d6c41d644  .session-setup
 4aa43d7e841d  .session-setup > *:not(.setup-tide)
 6e22c58a7a6a  .session-setup.tide-unknown .setup-tide
 b107f7d52332  .setup-tide
@@ -1456,6 +1534,7 @@ f1bc0c968db0  .setup-heading > div > strong, .setup-choice-title > strong
 507a7964b740  .setup-subgroup .section-label
 1236811eaabe  .session-setup .setup-note
 a2296702220e  .setup-vendor-leftover
+44da45cda2d4  .session-setup .setup-effort.setup-segment.setup-vendors > button
 bd8d09caa00a  .setup-auto-card
 99185539f2b7  .setup-auto-card strong
 6ce3545c5ea8  .setup-auto-card span
@@ -1612,14 +1691,14 @@ a9fd68747ac5  .composer-mic:hover
 3dba0a1cc8cf  .composer-mic-device
 a9fd68747ac5  .composer-mic-device:hover, .composer-mic-device[aria-expanded="true"]
 bc35f7312404  .composer-mic-name
-4aefcffec858  .composer-mic-menu
+0c272d6c5f64  .composer-mic-menu
 c580eb902390  .composer-mic-menu p
 7c4a8e0ddc21  .composer-mic-menu button
 2d787250282c  .composer-mic-menu button:hover, .composer-mic-menu button[aria-checked="true"]
 2ebe64ed43c8  .composer-listen
 9a3532edd15c  .composer.listening .composer-listen
 a5736aeacba7  .composer-listen > span
-b9f29bf23932  .composer-plus-menu
+2db842bc8659  .composer-plus-menu
 56276571b44c  .composer-plus-menu button
 3b1d7c2bfc94  .plus-copy
 cdd9ef03d8ae  .plus-copy strong
@@ -1709,6 +1788,12 @@ f6869948e164  .browser-start-option
 566952eb2f83  .browser-start-option strong
 234f9b1947ec  .browser-start-option span
 2d787250282c  .browser-start-option:hover
+683ac1f23d59  .browser-address
+ffd631dd649a  .browser-address input
+0821bf3b8fae  .browser-address button
+13afac3072e5  .browser-address-error
+133aa15dbb37  .pane-web-page
+7206a0cc1ccd  .pane-web-frame
 26bd7731ca99  .workshop-rail.is-browser .workshop-rail-body
 e3a380722806  .pane-browser-slot
 220ffee0a1f9  .workshop-rail .pane-browser-slot .file-review, .workshop-rail .pane-browser-slot .viewer-panel, .workshop-rail .pane-browser-slot .terminal-pane
@@ -1830,7 +1915,7 @@ f16b6ecdef9b  .media-create-panel
 378e76576ae0  .media-create-actions
 00e709caaefe  .media-create-refuse
 02419cffd4a2  .media-create-message
-8fe7af24f122  .workshop-manage-drawer
+104fe9b4f182  .workshop-manage-drawer
 efcc7f3c4494  .workshop-manage-rail-dim
 04fd13a39bf5  .workshop-manage-sheet
 9e8413a2596f  .workshop-manage-sheet-head

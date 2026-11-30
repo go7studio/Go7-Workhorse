@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { CURSOR_ACP_NOT_INSTALLED } from "../src/lib/cursor-lane";
 import { deskToolEnv, extraDeskDirs } from "./desk-path";
 import { detectCursorAccessDefaults } from "./vendor-access";
@@ -92,6 +92,27 @@ export function cursorProbeEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Pr
  */
 const probedAgents = new Map<string, boolean>();
 
+function execFileProbe(
+  filePath: string,
+  args: string[],
+  timeout: number,
+): Promise<{ stdout: string; stderr: string; error?: Error }> {
+  return new Promise((resolve) => {
+    execFile(
+      filePath,
+      args,
+      { encoding: "utf8", timeout, windowsHide: true, env: cursorProbeEnv() },
+      (error, stdout, stderr) => {
+        resolve({
+          stdout: typeof stdout === "string" ? stdout : "",
+          stderr: typeof stderr === "string" ? stderr : "",
+          ...(error ? { error } : {}),
+        });
+      },
+    );
+  });
+}
+
 function probeCursorBinary(filePath: string, prefixArgs: string[] = []): boolean {
   const key = [filePath, ...prefixArgs].join("\0");
   const known = probedAgents.get(key);
@@ -103,6 +124,16 @@ function probeCursorBinary(filePath: string, prefixArgs: string[] = []): boolean
     env: cursorProbeEnv(),
   });
   const cursor = /Cursor Agent/i.test(`${result.stdout ?? ""}\n${result.stderr ?? ""}`);
+  probedAgents.set(key, cursor);
+  return cursor;
+}
+
+async function probeCursorBinaryAsync(filePath: string, prefixArgs: string[] = []): Promise<boolean> {
+  const key = [filePath, ...prefixArgs].join("\0");
+  const known = probedAgents.get(key);
+  if (known !== undefined) return known;
+  const result = await execFileProbe(filePath, [...prefixArgs, "--help"], 3_000);
+  const cursor = /Cursor Agent/i.test(`${result.stdout}\n${result.stderr}`);
   probedAgents.set(key, cursor);
   return cursor;
 }
@@ -122,6 +153,12 @@ function probeCursorAuth(filePath: string, prefixArgs: string[] = []): boolean |
   });
   if (result.error) return undefined;
   return cursorAboutLoggedIn(`${result.stdout ?? ""}\n${result.stderr ?? ""}`);
+}
+
+async function probeCursorAuthAsync(filePath: string, prefixArgs: string[] = []): Promise<boolean | undefined> {
+  const result = await execFileProbe(filePath, [...prefixArgs, "about"], 8_000);
+  if (result.error) return undefined;
+  return cursorAboutLoggedIn(`${result.stdout}\n${result.stderr}`);
 }
 
 function winVersionRank(name: string): number {
@@ -167,7 +204,7 @@ export function isGrokCommand(command: string): boolean {
   return name === "grok" || name === "grok.exe";
 }
 
-export function resolveCursorBinary(input: CursorLoginDetectInput = {}): string | null {
+function cursorBinaryCandidates(input: CursorLoginDetectInput = {}) {
   const env = input.env ?? process.env;
   const platform = input.platform ?? process.platform;
   const join = pathMod(platform).join;
@@ -177,39 +214,23 @@ export function resolveCursorBinary(input: CursorLoginDetectInput = {}): string 
   const exe = platform === "win32" ? ".exe" : "";
 
   const override = env.CURSOR_ACP_BIN?.trim();
-  if (override) return existsSync(override) ? override : null;
+  if (override) return { direct: existsSync(override) ? override : null, ambiguousOnPath: null, homeCursorAgent: null, homeBin: null, fallback: null };
 
   const cursorAgent = `cursor-agent${exe}`;
   const ambiguousAgent = `agent${exe}`;
   const onPath = lookOnPath([cursorAgent], pathDirs, existsSync, join);
-  if (onPath) return onPath;
-  const probeBinary = input.probeBinary ?? probeCursorBinary;
+  if (onPath) return { direct: onPath, ambiguousOnPath: null, homeCursorAgent: null, homeBin: null, fallback: null };
+
   const ambiguousOnPath = lookOnPath([ambiguousAgent], pathDirs, existsSync, join);
-  if (ambiguousOnPath && probeBinary(ambiguousOnPath)) return ambiguousOnPath;
-
   const homeCursorAgent = join(homedir, ".local", "bin", cursorAgent);
-  if (existsSync(homeCursorAgent)) return homeCursorAgent;
   const homeBin = join(homedir, ".local", "bin", ambiguousAgent);
-  if (existsSync(homeBin) && probeBinary(homeBin)) return homeBin;
-
-  // A desk launched from Finder or launchd inherits PATH=/usr/bin:/bin:/usr/sbin:/sbin,
-  // so a cursor-agent installed under /opt/homebrew/bin is invisible above and
-  // Cursor reports itself as never installed. Only the unambiguous name is
-  // looked up here: probing a bare `agent` found in an installer directory
-  // would spawn whatever happens to carry that name.
   const onDesk = lookOnPath(
     [cursorAgent],
     input.extraDirs ?? extraDeskDirs(homedir, env, platform),
     existsSync,
     join,
   );
-  if (onDesk) return onDesk;
-
-  // Official Windows CLI: node.exe + index.js under %LOCALAPPDATA%\cursor-agent\versions.
-  // The editor (Cursor.exe) and the .cmd wrappers are not spawnable ACP commands.
   const winPack = resolveCursorWindowsPackage({ ...input, env, platform, existsSync });
-  if (winPack) return winPack.command;
-
   const supportAgent = join(
     homedir,
     "Library",
@@ -223,8 +244,38 @@ export function resolveCursorBinary(input: CursorLoginDetectInput = {}): string 
     "bin",
     "cursor-agent",
   );
-  if (existsSync(supportAgent)) return supportAgent;
-  return null;
+  const fallback =
+    onDesk ||
+    winPack?.command ||
+    (existsSync(supportAgent) ? supportAgent : null);
+
+  return {
+    direct: null,
+    ambiguousOnPath,
+    homeCursorAgent: existsSync(homeCursorAgent) ? homeCursorAgent : null,
+    homeBin: existsSync(homeBin) ? homeBin : null,
+    fallback,
+  };
+}
+
+export function resolveCursorBinary(input: CursorLoginDetectInput = {}): string | null {
+  const step = cursorBinaryCandidates(input);
+  if (step.direct !== null) return step.direct;
+  const probeBinary = input.probeBinary ?? probeCursorBinary;
+  if (step.ambiguousOnPath && probeBinary(step.ambiguousOnPath)) return step.ambiguousOnPath;
+  if (step.homeCursorAgent) return step.homeCursorAgent;
+  if (step.homeBin && probeBinary(step.homeBin)) return step.homeBin;
+  return step.fallback;
+}
+
+export async function resolveCursorBinaryAsync(input: CursorLoginDetectInput = {}): Promise<string | null> {
+  const step = cursorBinaryCandidates(input);
+  if (step.direct !== null) return step.direct;
+  const probeBinary = input.probeBinary ?? probeCursorBinaryAsync;
+  if (step.ambiguousOnPath && (await probeBinary(step.ambiguousOnPath))) return step.ambiguousOnPath;
+  if (step.homeCursorAgent) return step.homeCursorAgent;
+  if (step.homeBin && (await probeBinary(step.homeBin))) return step.homeBin;
+  return step.fallback;
 }
 
 export function hasCursorLoginArtifact(
@@ -250,6 +301,42 @@ export function resolveCursorPrefixArgs(
   return [];
 }
 
+function finalizeCursorDetect(
+  input: CursorLoginDetectInput,
+  ctx: { env: NodeJS.Dict<string>; join: (...parts: string[]) => string; existsSync: (filePath: string) => boolean; cursorHome: string },
+  binary: string | null,
+  prefixArgs: string[],
+  envAuth: boolean,
+  authProbe: boolean | undefined,
+): CursorLoginDetectResult {
+  if (!binary || isCursorAppCommand(binary) || isGrokCommand(binary)) {
+    return {
+      connected: false,
+      launchable: false,
+      launchBlocker: CURSOR_CLI_NOT_ON_PATH,
+      needsAuth: false,
+      binary: null,
+      prefixArgs: [],
+      cursorHome: ctx.cursorHome,
+    };
+  }
+  const loggedIn =
+    envAuth || authProbe === true || (authProbe === undefined && hasCursorLoginArtifact(ctx.cursorHome, ctx.existsSync, ctx.env, ctx.join));
+  const readFile = input.readFile ?? ((filePath: string) => fs.readFileSync(filePath, "utf8"));
+  const accessDefaults = detectCursorAccessDefaults({ home: ctx.cursorHome, join: ctx.join, readFile, env: ctx.env });
+  return {
+    connected: loggedIn,
+    // The binary resolved and passed the app/grok rejection above, so a launch
+    // has a command to spawn. Whether the login behind it is good is `connected`.
+    launchable: true,
+    needsAuth: !loggedIn,
+    binary,
+    prefixArgs,
+    cursorHome: ctx.cursorHome,
+    ...(accessDefaults ? { accessDefaults } : {}),
+  };
+}
+
 export function detectCursorLogin(input: CursorLoginDetectInput = {}): CursorLoginDetectResult {
   const env = input.env ?? process.env;
   const platform = input.platform ?? process.platform;
@@ -260,31 +347,31 @@ export function detectCursorLogin(input: CursorLoginDetectInput = {}): CursorLog
   const resolved = { ...input, env, homedir, platform, existsSync };
   const binary = resolveCursorBinary(resolved);
   const prefixArgs = resolveCursorPrefixArgs(resolved, binary);
-  if (!binary || isCursorAppCommand(binary) || isGrokCommand(binary)) {
-    return {
-      connected: false,
-      launchable: false,
-      launchBlocker: CURSOR_CLI_NOT_ON_PATH,
-      needsAuth: false,
-      binary: null,
-      prefixArgs: [],
-      cursorHome,
-    };
-  }
   const envAuth = Boolean(env.CURSOR_API_KEY?.trim() || env.CURSOR_AUTH_TOKEN?.trim());
-  const authProbe = envAuth ? true : (input.probeAuth ?? ((file) => probeCursorAuth(file, prefixArgs)))(binary);
-  const loggedIn = envAuth || authProbe === true || (authProbe === undefined && hasCursorLoginArtifact(cursorHome, existsSync, env, join));
-  const readFile = input.readFile ?? ((filePath: string) => fs.readFileSync(filePath, "utf8"));
-  const accessDefaults = detectCursorAccessDefaults({ home: cursorHome, join, readFile, env });
-  return {
-    connected: loggedIn,
-    // The binary resolved and passed the app/grok rejection above, so a launch
-    // has a command to spawn. Whether the login behind it is good is `connected`.
-    launchable: true,
-    needsAuth: !loggedIn,
-    binary,
-    prefixArgs,
-    cursorHome,
-    ...(accessDefaults ? { accessDefaults } : {}),
-  };
+  const authProbe =
+    !binary || isCursorAppCommand(binary) || isGrokCommand(binary) || envAuth
+      ? envAuth
+      : (input.probeAuth ?? ((file) => probeCursorAuth(file, prefixArgs)))(binary);
+  return finalizeCursorDetect(input, { env, join, existsSync, cursorHome }, binary, prefixArgs, envAuth, authProbe);
+}
+
+/** Non-blocking Cursor login check for main-process IPC so subprocess probes do not stall frames. */
+export async function detectCursorLoginAsync(input: CursorLoginDetectInput = {}): Promise<CursorLoginDetectResult> {
+  const env = input.env ?? process.env;
+  const platform = input.platform ?? process.platform;
+  const join = pathMod(platform).join;
+  const existsSync = input.existsSync ?? ((filePath: string) => fs.existsSync(filePath));
+  const homedir = input.homedir ?? os.homedir();
+  const cursorHome = (env.CURSOR_HOME?.trim() || join(homedir, ".cursor")).replace(/[\\/]+$/, "");
+  const resolved = { ...input, env, homedir, platform, existsSync };
+  const binary = await resolveCursorBinaryAsync(resolved);
+  const prefixArgs = resolveCursorPrefixArgs(resolved, binary);
+  const envAuth = Boolean(env.CURSOR_API_KEY?.trim() || env.CURSOR_AUTH_TOKEN?.trim());
+  const authProbe =
+    !binary || isCursorAppCommand(binary) || isGrokCommand(binary) || envAuth
+      ? envAuth
+      : input.probeAuth
+        ? input.probeAuth(binary, prefixArgs)
+        : await probeCursorAuthAsync(binary, prefixArgs);
+  return finalizeCursorDetect(input, { env, join, existsSync, cursorHome }, binary, prefixArgs, envAuth, authProbe);
 }

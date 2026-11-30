@@ -200,14 +200,13 @@ function decodeStateValue(value: unknown): string | undefined {
 
 export function readCursorStateAccessToken(
   filePath: string,
-  copyFile: (src: string, dest: string) => void = (src, dest) => fs.copyFileSync(src, dest),
+  copyFile: (src: string, dest: string) => void = (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_FICLONE),
   openDb: (target: string) => string | undefined = readTokenFromSqlite,
 ): string | undefined {
   try {
-    const token = openDb(filePath);
-    if (token) return token;
+    return openDb(filePath);
   } catch {
-    /* locked or missing; try a copy next */
+    /* locked or missing; try a CoW/temp copy next */
   }
   // The copy holds the Cursor login, and copyFileSync keeps the source's mode,
   // usually 0644. It used to land under a guessable name straight in the shared

@@ -923,7 +923,7 @@ html.pane-dragging .workshop-rail {
 .workshop-manage-drawer {
   position: fixed;
   inset: 0;
-  z-index: var(--z-sticky);
+  z-index: var(--z-sheet);
   display: flex;
   align-items: stretch;
   justify-content: flex-end;

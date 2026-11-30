@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -319,6 +319,19 @@ export function macKeychainHasClaudeLogin(): boolean {
   }
 }
 
+export function macKeychainHasClaudeLoginAsync(): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile(
+      "security",
+      ["find-generic-password", "-s", "Claude Code-credentials"],
+      { timeout: 3000, env: deskHelperEnv() },
+      (error) => {
+        resolve(!error);
+      },
+    );
+  });
+}
+
 /** A credential past its expiry is not a login. Missing expiry means unknown, so allow it. */
 export function oauthNotExpired(value: unknown, now: number): boolean {
   if (!value || typeof value !== "object") return false;
@@ -435,6 +448,16 @@ export function detectClaudeLogin(input: ClaudeLoginDetectInput = {}): ClaudeLog
     claudeHome,
     ...(accessDefaults ? { accessDefaults } : {}),
   };
+}
+
+/** Non-blocking Claude login detection so macOS keychain checks never hold the main loop. */
+export async function detectClaudeLoginAsync(input: ClaudeLoginDetectInput = {}): Promise<ClaudeLoginDetectResult> {
+  const platform = input.platform ?? process.platform;
+  if (input.keychainHasLogin || platform !== "darwin") return detectClaudeLogin(input);
+  const stored = (input.storedToken ?? storedClaudeToken)();
+  const problem = input.tokenProblem === undefined ? claudeTokenProblem(stored) : input.tokenProblem;
+  const hasKeychain = stored && !problem ? false : await macKeychainHasClaudeLoginAsync();
+  return detectClaudeLogin({ ...input, keychainHasLogin: () => hasKeychain });
 }
 
 export function isElectronAcpCommand(

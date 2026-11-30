@@ -1931,10 +1931,23 @@ app.whenReady().then(async () => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win && !win.isDestroyed()) {
       if (!win.isFocused()) win.focus();
+      win.focusOnWebView();
       event.sender.focus();
     }
     Menu.sendActionToFirstResponder("startDictation:");
     return { ok: true as const };
+  });
+  ipcMain.handle("mic:dictate-native-stop", (event) => {
+    if (process.platform !== "darwin") return false;
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) {
+      Menu.sendActionToFirstResponder("cancelOperation:");
+      win.blurWebView();
+      setTimeout(() => {
+        if (!win.isDestroyed()) win.focusOnWebView();
+      }, 60);
+    }
+    return true;
   });
   ipcMain.handle("mic:dictate-start", (event, raw: unknown) => {
     const requested = typeof raw === "string" ? raw.trim() : "";

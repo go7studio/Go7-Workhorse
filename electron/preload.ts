@@ -70,6 +70,7 @@ contextBridge.exposeInMainWorld("workhorse", {
     ipcRenderer.invoke("mic:transcribe", input) as Promise<import("./mic-host").MicTranscriptResult>,
   micDictateNative: () =>
     ipcRenderer.invoke("mic:dictate-native") as Promise<{ ok: true } | { ok: false; reason: string }>,
+  micDictateNativeStop: () => ipcRenderer.invoke("mic:dictate-native-stop") as Promise<boolean>,
   micDictateStart: (deviceId?: string) =>
     ipcRenderer.invoke("mic:dictate-start", deviceId ?? null) as Promise<{ ok: true } | { ok: false; reason: string }>,
   micDictateStop: () => ipcRenderer.invoke("mic:dictate-stop") as Promise<boolean>,

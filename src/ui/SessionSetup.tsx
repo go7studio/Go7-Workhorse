@@ -15,6 +15,7 @@ import { leftoverForCard, setupPaintsTide, vendorTidePercent } from "../lib/usag
 import type { EffortLevel, PermissionMode, ProviderId, SandboxProfile } from "../lib/types";
 import { computerChoiceForChat, computerModelIsAlways } from "../lib/computer-seat";
 import { ComputerSeatCard } from "./ComputerSeatCard";
+import { InfoTip } from "./InfoTip";
 
 const PERMISSIONS: { id: PermissionMode; label: string }[] = [
   { id: "ask", label: "Ask each time" },
@@ -260,14 +261,16 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                 sells many behind one key — and this is where a chat picks. */}
             {session.routingMode === "auto" ? (
               <div className="setup-auto-card" role="status" aria-live="polite">
-                <strong>
-                  Auto picks {modelName(session.provider, session.model)}
-                </strong>
-                <span>
-                  {session.routingDecision?.reason
-                    || "Workhorse chooses the connected model with the best fit and headroom for each turn."}
-                </span>
-                <em>Choose a provider above to pin a specific model.</em>
+                <div className="setup-label-row">
+                  <strong>
+                    Auto picks {modelName(session.provider, session.model)}
+                  </strong>
+                  <InfoTip
+                    label="What is Auto routing?"
+                    text="Workhorse chooses the connected model with the best fit and headroom for each turn. Pick a provider above to pin a specific model."
+                  />
+                </div>
+                {session.routingDecision?.reason ? <span>{session.routingDecision.reason}</span> : null}
               </div>
             ) : session.provider === "custom" ? (
               <div className="setup-effort setup-models setup-model-list" role="listbox" aria-label="Model">
@@ -323,8 +326,12 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
         <div className="setup-compact-stack">
           <section className="setup-card setup-environment-card">
             <div className="setup-heading compact">
-              <div>
+              <div className="setup-label-row">
                 <strong>Workspace</strong>
+                <InfoTip
+                  label="What is Workspace?"
+                  text="Local folder shares your project directory directly. Isolated worktree creates a separate Git branch for this chat."
+                />
               </div>
             </div>
             <div className="setup-effort setup-segment setup-environments" role="listbox" aria-label="Environment">
@@ -366,7 +373,17 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
             </div>
             {session.routingMode !== "auto" && supportsFastMode(session.provider, session.model) && (
               <div className="setup-subgroup">
-                <div className="section-label">Fast</div>
+                <div className="section-label setup-label-row">
+                  <span>Fast</span>
+                  <InfoTip
+                    label="What is Fast?"
+                    text={
+                      session.provider === "cursor"
+                        ? "Prefer Cursor’s faster launch slug when the model lists one."
+                        : "Ask the vendor for its faster path when this model offers it."
+                    }
+                  />
+                </div>
                 <div className="setup-effort setup-segment setup-fast" role="listbox" aria-label="Fast">
                   <button
                     type="button"
@@ -385,11 +402,6 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                     Fast
                   </button>
                 </div>
-                <p className="row-meta">
-                  {session.provider === "cursor"
-                    ? "Prefer Cursor’s faster launch slug when the model lists one."
-                    : "Ask the vendor for its faster path when this model offers it."}
-                </p>
               </div>
             )}
             {/* On Auto the level is picked with the model on every send — quick
@@ -417,7 +429,10 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
             </div>
             {contextSizes.length > 1 && (
               <div className="setup-subgroup">
-                <div className="section-label">Context</div>
+                <div className="section-label setup-label-row">
+                  <span>Context</span>
+                  <InfoTip label="What is Context?" text="How much this chat can hold." />
+                </div>
                 <div className="setup-effort setup-segment setup-context" role="listbox" aria-label="Context window">
                   {contextSizes.map((size) => (
                     <button
@@ -431,14 +446,17 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                     </button>
                   ))}
                 </div>
-                <p className="row-meta">How much this chat can hold.</p>
               </div>
             )}
           </section>
 
           <section className="setup-card">
-            <div className="setup-choice-title">
+            <div className="setup-choice-title setup-label-row">
               <strong>File access</strong>
+              <InfoTip
+                label="What is File access?"
+                text="Full access can write anywhere. Workspace only keeps writes inside the linked folder. Read-only blocks edits. Strict restricts writes and network."
+              />
             </div>
             <div className="setup-effort setup-segment" role="radiogroup" aria-label="File access">
               {SANDBOXES.map((item) => (
@@ -458,7 +476,16 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
 
           <section className="setup-card setup-blender-card">
             <div className="setup-switch-row">
-              <strong>Blender</strong>
+              <span className="setup-label-row">
+                <strong>Blender</strong>
+                <InfoTip
+                  label="What is Blender?"
+                  text={
+                    BLENDER_PRESET.permissionWarning ??
+                    "Blender stays off until you turn it on here. The next turn can then run Python inside Blender."
+                  }
+                />
+              </span>
               <button
                 className={`setup-switch${presetOn(session.presets, "blender") ? " on" : ""}`}
                 type="button"
@@ -470,25 +497,29 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                 <span>{presetOn(session.presets, "blender") ? "On" : "Off"}</span>
               </button>
             </div>
-            <p className="setup-lede">{BLENDER_PRESET.permissionWarning}</p>
           </section>
         </div>
 
         <section className="setup-card setup-access-card">
           <div className="setup-heading">
-            <div>
+            <div className="setup-label-row">
               <strong>Access</strong>
+              {session.hidden ? (
+                <InfoTip
+                  label="Worker access seat"
+                  text="Copied from the parent chat when this worker started. Changing it here is yours — orchestration cannot retune this seat."
+                />
+              ) : null}
             </div>
           </div>
           <p className="setup-posture">{selectedPermission.label} · {selectedSandbox.label}</p>
-          {session.hidden ? (
-            <p className="setup-lede">
-              Copied from the parent chat when this worker started. Changing it here is yours — orchestration cannot retune this seat.
-            </p>
-          ) : null}
           <div className="setup-block">
-            <div className="setup-choice-title">
+            <div className="setup-choice-title setup-label-row">
               <strong>Approval behavior</strong>
+              <InfoTip
+                label="What is Approval behavior?"
+                text="Ask each time confirms tools before running. Accept edits auto-allows file changes. Always allow skips ordinary prompts. Plan mode investigates without editing."
+              />
             </div>
             <div className="setup-effort setup-segment" role="radiogroup" aria-label="Approval behavior">
               {PERMISSIONS.map((item) => (

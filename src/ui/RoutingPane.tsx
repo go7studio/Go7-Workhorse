@@ -6,6 +6,7 @@ import { judgeBotFor } from "../lib/judge";
 import { useStore } from "../lib/store";
 import type { RoutingSettings } from "../lib/types";
 import { watchVendorStatuses } from "../lib/watch";
+import { InfoTip } from "./InfoTip";
 
 const TIERS = [
   { id: "quick", mark: "Q", label: "Quick", hint: "Short asks: rename, format, list, translate." },
@@ -107,7 +108,8 @@ export function RoutingPane() {
         />
         <SwitchRow
           label="Judge reports"
-          copy={judgeCopy}
+          copy={judgeReady ? "Score report text with Jev." : judgeCheck?.why === "no-key" ? "Needs Vercel AI Gateway key." : "Needs Vercel AI Gateway + Jev."}
+          info={judgeCopy}
           on={judgeOn}
           disabled={!judgeReady && !judgeOn}
           onChange={(on) => store.updateJudge({ enabled: on })}
@@ -120,21 +122,28 @@ export function RoutingPane() {
         />
         <SwitchRow
           label="Weigh leftover"
-          copy="Score each bot by how far it is under its weekly pace."
+          copy="Score each bot against its weekly pace."
           on={routing.capacityAware}
           onChange={(on) => set({ capacityAware: on })}
         />
         <SwitchRow
           label="Prefer spare"
-          copy="Favor whoever has the most left, not only avoid whoever is behind."
+          copy="Favor whoever has the most left."
+          info="Favor whoever has the most left, not only avoid whoever is behind."
           on={routing.preferExcess}
           disabled={!weighs}
           onChange={(on) => set({ preferExcess: on })}
         />
         <div className={`settings-row${weighs ? "" : " off"}`}>
           <div className="settings-row-copy">
-            <strong>Weekly reserve</strong>
-            <span>Down-rank bots at or below this weekly reserve. A bank about to reset is spent down, not benched.</span>
+            <div className="setup-label-row">
+              <strong>Weekly reserve</strong>
+              <InfoTip
+                label="What is Weekly reserve?"
+                text="Down-rank bots at or below this weekly reserve. A bank about to reset is spent down, not benched."
+              />
+            </div>
+            <span>Hold back below this percent.</span>
           </div>
           <div className="settings-control">
             <input
@@ -154,7 +163,10 @@ export function RoutingPane() {
 
       <div className="settings-picks">
         <div className="settings-picks-head">
-          <div className="section-label">Picks now</div>
+          <div className="section-label setup-label-row">
+            <span>Picks now</span>
+            <InfoTip label="What are tiers?" text="Quick is for short asks; Deep is for harder work." />
+          </div>
           {/* Auto chats always draw from these; spawned workers do while the
               switch above is on. */}
           <span>{`From ${inPlay} ${inPlay === 1 ? "bot" : "bots"} · ${routing.enabled ? "Auto chats and spawned workers" : "Auto chats only"}`}</span>
@@ -174,9 +186,6 @@ export function RoutingPane() {
           })}
         </div>
       </div>
-      <p className="row-meta settings-note">
-        Quick is for short asks; Deep is for harder work.
-      </p>
     </>
   );
 }
@@ -184,12 +193,14 @@ export function RoutingPane() {
 function SwitchRow({
   label,
   copy,
+  info,
   on,
   disabled = false,
   onChange,
 }: {
   label: string;
   copy: string;
+  info?: string;
   on: boolean;
   disabled?: boolean;
   onChange: (on: boolean) => void;
@@ -197,7 +208,10 @@ function SwitchRow({
   return (
     <div className={`settings-row${disabled ? " off" : ""}`}>
       <div className="settings-row-copy">
-        <strong>{label}</strong>
+        <div className="setup-label-row">
+          <strong>{label}</strong>
+          {info ? <InfoTip label={`What is ${label}?`} text={info} /> : null}
+        </div>
         <span>{copy}</span>
       </div>
       <div className="settings-control">

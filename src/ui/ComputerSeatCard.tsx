@@ -1,4 +1,5 @@
 import type { ComputerChoice } from "../lib/computer-seat";
+import { InfoTip } from "./InfoTip";
 
 const CHOICES: { id: ComputerChoice; label: string }[] = [
   { id: "off", label: "Off" },
@@ -19,10 +20,14 @@ export function ComputerSeatCard({
   worker?: boolean;
   onChange: (choice: ComputerChoice) => void;
 }) {
+  const infoText = worker
+    ? "This worker inherited the parent chat. Always keeps this model on. The parent can pass computer false to withhold it."
+    : "On drives Finder, Explorer, and System Settings from this chat. Always keeps this model on across chats. A spawn hands this seat down unless that call passes computer false.";
   return (
     <div className="setup-block">
-      <div className="setup-choice-title">
+      <div className="setup-choice-title setup-label-row">
         <strong>Computer</strong>
+        <InfoTip label="What is Computer?" text={infoText} />
       </div>
       <div className="setup-effort setup-segment" role="radiogroup" aria-label="Computer">
         {CHOICES.map((item) => (
@@ -40,11 +45,6 @@ export function ComputerSeatCard({
           </button>
         ))}
       </div>
-      <p className="setup-lede">
-        {worker
-          ? "This worker inherited the parent chat. Always keeps this model on. The parent can pass computer false to withhold it."
-          : "On drives Finder, Explorer, and System Settings from this chat. Always keeps this model on across chats. A spawn hands this seat down unless that call passes computer false."}
-      </p>
     </div>
   );
 }

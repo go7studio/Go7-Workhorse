@@ -28,7 +28,6 @@ import { clampPaneWidth, ACTIVITY_PANE, FILE_PANE, WORKSHOP_PANE } from "../lib/
 import { useStoreSelector } from "../lib/store";
 import { sameSessionPaneDesk, selectSessionPaneDesk } from "../lib/store-select";
 import { ActivityHeaderButton, ActivityPanel, ChildNeedsPill } from "./ActivityPanel";
-import { subscribeOpenSetup } from "./setup-request";
 import { Composer } from "./Composer";
 import { GoalBar } from "./GoalBar";
 import { CrewTray } from "./CrewTray";
@@ -55,7 +54,7 @@ import { TerminalPane } from "./TerminalPane";
 const WorkshopPanel = lazy(() =>
   import("./WorkshopPanel").then((mod) => ({ default: mod.WorkshopPanel })),
 );
-import { closeBrowser, closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
+import { closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 import { ViewerPanel } from "./ViewerPanel";
 import { pinNoticesDock } from "../lib/session-dock";
 import { presetOn } from "../lib/environment-presets";
@@ -292,7 +291,6 @@ export function SessionPane() {
   );
   const toggleSetup = useCallback(() => setSetupOpen((value) => !value), []);
   const openSetup = useCallback(() => setSetupOpen(true), []);
-  useEffect(() => subscribeOpenSetup(() => setSetupOpen(true)), []);
   const working = session ? vendorTurnWorking(session) : false;
   const project = desk.projects.find((item) => item.id === session?.projectId);
   const localCwd = primaryFolder(project, desk.folderExists)?.path ?? "";
@@ -748,13 +746,13 @@ export function SessionPane() {
     if (activityOpen && !activityOut) closeActivityPane();
     else openActivity();
   };
-  const browserShown = browser.pages.length > 0 || browser.workshop;
   const openBrowser = () => {
-    if (browserShown) {
-      closeBrowser();
+    if (!browser.workshop && browser.pages.length === 0) {
+      openBrowserPage({ id: "start", title: "New tab" });
       return;
     }
-    openBrowserPage({ id: "start", title: "New tab" });
+    const showing = browser.activeId === "workshop" ? browser.workshop : browser.pages.some((page) => page.id === browser.activeId);
+    selectBrowserPage(showing ? browser.activeId : "start");
   };
   const dismissFile = (file: ProjectEdit) => {
     setHiddenByChat((current) => {
@@ -829,10 +827,10 @@ export function SessionPane() {
         <div className="session-header-tools">
           <ActivityHeaderButton open={activityOpen && !activityOut} onToggle={toggleActivity} />
           <button
-            className={`tiny${browserShown ? " active-kind" : ""}`}
+            className={`tiny${browser.host ? " active-kind" : ""}`}
             type="button"
-            aria-pressed={browserShown}
-            title={browserShown ? "Close the browser" : "Open the browser"}
+            aria-pressed={browser.host}
+            title="Open the browser"
             onClick={openBrowser}
           >
             Browser

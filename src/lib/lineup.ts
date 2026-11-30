@@ -470,9 +470,8 @@ export function lineupJoinPrompt(
       JOIN_CHECK_RULE,
       "Start with blockers, then the rest. Name which worker found each item.",
       "When you say which bot or model did a slice, use its `ran on` line above. Do not name one from memory.",
-      "Use the structured findings, then the prose reports for context.",
-      "Do not paste worker notes, file checklists, “let me check” narration, or raw slice dumps into this chat.",
-      "Cite which slice a fact came from. Failed or empty slices: one line on what is missing. Do not ask 1/2/3.",
+      "Structure the handoff clearly: (1) Outcome & blockers, (2) How we got here (root cause, key decisions/pivots, and when 2+ workers ran, a compact table: Worker | Model | Slice | Files | Verified), (3) Changes (grouped exact paths from `changed:`), (4) Verification & gaps (exact commands and pass/fail counts, clearly separating head-checked vs worker-reported vs not run — never hide skipped checks), and (5) Status & next step (git committed/uncommitted state if files changed).",
+      "Synthesize from the structured findings and prose reports. Do not paste raw worker transcripts or “let me check” narration. Failed or empty slices: one line on what is missing. Do not ask 1/2/3.",
     );
   }
   if (options?.parentTookOver) {
@@ -529,7 +528,7 @@ export function formatAwaitAgentsSnapshot(input: {
         running.length === 0
           ? input.reports?.some((row) => row.executionOwner === "parent")
             ? "Workers finished, but the parent took over. Do not claim a fully Workhorse-owned completion. Join the reports and say who did the finishing work."
-            : `All workers finished and their reports are above. Join them now for the user. ${JOIN_CHECK_RULE.replace("the folder above", "the project folder")} Start with blockers, then the rest, and name which worker found each item. The desk will not send a separate join. Do not ask the user to pick 1/2/3.`
+            : `All workers finished and their reports are above. Join them now for the user. ${JOIN_CHECK_RULE.replace("the folder above", "the project folder")} Start with blockers, then the rest, and name which worker found each item. Cover root cause/decisions, changed files, exact checks run (plus any skipped), and a compact worker table when 2+ workers ran. The desk will not send a separate join. Do not ask the user to pick 1/2/3.`
           : "Workers are still running. Keep talking to the user. Do not ask them to pick. Do not sit on this tool.",
     },
     null,

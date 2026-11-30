@@ -4395,3 +4395,189 @@
   color: var(--danger, #e5534b);
 }
 
+.turn-receipt {
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-10);
+  background: color-mix(in srgb, var(--bg-solid) 65%, transparent);
+}
+
+.turn-receipt-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--text-11);
+  text-align: left;
+  cursor: pointer;
+}
+
+.turn-receipt-bar:hover {
+  color: var(--text);
+}
+
+.turn-receipt-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.turn-receipt-chip {
+  color: var(--text-secondary);
+  font-weight: 560;
+}
+
+.turn-receipt-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: var(--text-11);
+  font-weight: 560;
+  line-height: 1.4;
+}
+
+.turn-receipt-badge.pass {
+  border-color: color-mix(in srgb, var(--ok, #22c55e) 40%, var(--line));
+  background: color-mix(in srgb, var(--ok, #22c55e) 12%, transparent);
+  color: var(--ok, #16a34a);
+}
+
+.turn-receipt-badge.fail {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+.turn-receipt-badge.warn {
+  border-color: color-mix(in srgb, var(--warn, #eab308) 45%, var(--line));
+  background: color-mix(in srgb, var(--warn, #eab308) 12%, transparent);
+  color: var(--warn, #ca8a04);
+}
+
+.turn-receipt-toggle {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+}
+
+.turn-receipt-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--line);
+}
+
+.turn-receipt-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.turn-receipt-heading {
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+  font-weight: 600;
+}
+
+.turn-receipt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.turn-receipt-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-6);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-11);
+  text-align: left;
+}
+
+.turn-receipt-file,
+.turn-receipt-worker {
+  cursor: pointer;
+}
+
+.turn-receipt-file:hover,
+.turn-receipt-worker:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.turn-receipt-path,
+.turn-receipt-worker-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+}
+
+.turn-receipt-worker-name {
+  font-family: inherit;
+  font-weight: 560;
+}
+
+.turn-receipt-tag {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+}
+
+.turn-receipt-tag.fail {
+  color: var(--danger);
+}
+
+.turn-receipt-cmd code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: var(--text-11);
+}
+
+.turn-receipt-cmd-state {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: var(--text-11);
+  font-weight: 560;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.turn-receipt-cmd-state.passed {
+  color: var(--ok, #16a34a);
+}
+
+.turn-receipt-cmd-state.failed {
+  color: var(--danger);
+}
+
+.turn-receipt-note {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+}
+
+

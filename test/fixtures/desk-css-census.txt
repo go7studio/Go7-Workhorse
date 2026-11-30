@@ -851,6 +851,32 @@ c4d90fb3710b  .api-tool-action-row
 608813106d8c  .api-tool-action-extra
 6532c50d4753  .api-tool-action-extra > input
 70b550146df6  .error-text
+2dc5ea040411  .turn-receipt
+018d30ec19be  .turn-receipt-bar
+a9fd68747ac5  .turn-receipt-bar:hover
+45b1bded4bb7  .turn-receipt-summary
+275b3a23835a  .turn-receipt-chip
+15005c08c12c  .turn-receipt-badge
+8727d2f04416  .turn-receipt-badge.pass
+26093fad64c9  .turn-receipt-badge.fail
+661551534b28  .turn-receipt-badge.warn
+2b411917b904  .turn-receipt-toggle
+21ccb8e04854  .turn-receipt-body
+2befb59f42e9  .turn-receipt-group
+124af09c2996  .turn-receipt-heading
+8f7910598a1c  .turn-receipt-list
+ad0508cf35fc  .turn-receipt-item
+7c0f86ab5456  .turn-receipt-file, .turn-receipt-worker
+9abd39d67819  .turn-receipt-file:hover, .turn-receipt-worker:hover
+c98dcff5782e  .turn-receipt-path, .turn-receipt-worker-name
+9c5b8ad1831e  .turn-receipt-worker-name
+86dbb179e968  .turn-receipt-tag
+73750255c6d0  .turn-receipt-tag.fail
+3996b316a0bc  .turn-receipt-cmd code
+d987a2ccfc93  .turn-receipt-cmd-state
+838f7f87b7d6  .turn-receipt-cmd-state.passed
+73750255c6d0  .turn-receipt-cmd-state.failed
+06a0a9fb218a  .turn-receipt-note
 a0fdae5f0116  .sheet-backdrop
 3649330087ef  .sheet
 40f0a45a34fb  .sheet h3
@@ -1498,25 +1524,26 @@ a44e027fcc91  .setup-grid
 632029ad4051  .setup-grid button.on
 965d3440ee3c  .setup-grid button strong
 c4d4621f4ee4  .setup-grid button span
-699ad4257392  .session-setup
+9b3cf45f1a1c  .session-setup
 8f838ef8a425  .session-setup .setup-tide
 c308c0890ebb  .session-setup .setup-tide-water
 6e22c58a7a6a  .session-setup .setup-tide-wave, .session-setup .setup-tide-glint
-431f854df9e2  .session-setup .setup-intro
+2fe220b6d1d7  .session-setup .setup-intro
 9c0219674eaf  .setup-kicker
 6faf7678b979  .session-setup .setup-intro strong
 2bc62b0b0591  .session-setup .setup-intro p
 dd5cac286925  .setup-close
 36f733f0b739  .setup-close:hover
 e1b52dd02f10  .setup-card
-71ca57506cb9  .setup-top-grid
+4176c37dee0b  .setup-top-grid
 dc46aebc5280  .setup-top-grid .setup-model-card
 7d8686b83190  .setup-top-grid .setup-compact-stack
 b40f84a4b5fe  .setup-top-grid .setup-access-card
-b9270eba65cc  .setup-model-card
-f3354deca940  .setup-model-card .setup-subgroup:last-child
+e6f45cb3ae33  .setup-model-card
+69271fc98e5f  .setup-model-card > .setup-heading, .setup-model-card > .setup-subgroup:not(.setup-models-block)
+2232ce9af730  .setup-model-card .setup-models-block
 02419cffd4a2  .setup-top-grid .setup-card
-b6197dfbae4b  .setup-compact-stack
+675fdf11941d  .setup-compact-stack
 092aafe123d1  .setup-top-grid .setup-effort button
 e9f2bacf99e8  .setup-top-grid .setup-vendors
 02419cffd4a2  .setup-access-card
@@ -1533,6 +1560,7 @@ f1bc0c968db0  .setup-heading > div > strong, .setup-choice-title > strong
 5313025c2edb  .setup-subgroup + .setup-subgroup
 507a7964b740  .setup-subgroup .section-label
 1236811eaabe  .session-setup .setup-note
+a7a6c1cd2709  .setup-environment-card .setup-note
 a2296702220e  .setup-vendor-leftover
 44da45cda2d4  .session-setup .setup-effort.setup-segment.setup-vendors > button
 bd8d09caa00a  .setup-auto-card
@@ -1545,6 +1573,16 @@ bd8d09caa00a  .setup-auto-card
 fcb3e1902965  .setup-provider-dot
 1bbf33ae8307  .session-setup .setup-effort button.on
 d79e58314f14  .session-setup .setup-models
+cd70563705a0  .setup-model-filter
+12852d711630  .setup-model-filter:focus
+9b275861f041  .setup-models-block > .section-label
+809e0b6c0e80  .setup-model-count
+1c6569c7a289  .setup-model-well
+5e25696643ab  .setup-model-well::-webkit-scrollbar
+119bd9b53652  .setup-model-well::-webkit-scrollbar-thumb
+a73f9b791ba5  .setup-model-well::-webkit-scrollbar-track
+1d1468f806cd  .setup-model-well .setup-auto-card
+96419c8c32be  .setup-model-empty
 f13de893c64b  .setup-models button
 51cd18e85a20  .setup-models button strong
 a2296702220e  .setup-models button > span
@@ -1560,6 +1598,8 @@ aa75644121bb  .setup-environments strong, .setup-environments em
 8bfd10444d4a  .session-setup .setup-effort.setup-segment
 5c5e84f7e669  .session-setup .setup-effort.setup-segment > button
 ea581ab099ee  .session-setup .setup-effort.setup-segment > button.on
+ca4510831a12  .session-setup .setup-effort.setup-segment:not(.setup-vendors)
+0230c30f3317  .session-setup .setup-effort.setup-segment:not(.setup-vendors) > button
 57e9ed6aff24  .session-setup .setup-model-list > button
 8dca625e7282  .session-setup .setup-model-list > button::before
 95a4af9cc737  .session-setup .setup-model-list > button.on
@@ -1588,11 +1628,13 @@ dd599080d1d3  .setup-choice-copy em
 8b3eb28a7d0e  .setup-access-note > span
 aa30f90f37d0  .setup-access-note p
 dc43553488c7  .setup-access-note strong
-d5000b5b82ff  @container session (max-width: 720px) { .session-setup
+6af55092a487  @container session (max-width: 720px) { .session-setup
 b9270eba65cc  @container session (max-width: 720px) { .session-setup .setup-models
-d032b71f339c  @container session (max-width: 720px) { .setup-top-grid .setup-model-card, .setup-top-grid .setup-compact-stack, .setup-top-grid .setup-access-card
+9bed860e32d2  @container session (max-width: 720px) { .setup-model-card .setup-models-block
+0fa7e092c5c0  @container session (max-width: 720px) { .setup-model-well
+96aa393127f5  @container session (max-width: 720px) { .setup-top-grid .setup-model-card, .setup-top-grid .setup-compact-stack, .setup-top-grid .setup-access-card
 abc76c3a394f  @container session (max-width: 720px) { .session-setup .setup-split
-abc76c3a394f  @container session (max-width: 720px) { .setup-top-grid
+2f82597145b8  @container session (max-width: 720px) { .setup-top-grid
 29007a68285a  @container session (max-width: 720px) { .setup-top-grid .setup-environments
 abc76c3a394f  @container session (max-width: 480px) { .setup-environments, .session-setup .setup-grid
 6e22c58a7a6a  @container session (max-width: 480px) { .setup-current
@@ -1609,6 +1651,7 @@ aeddc1fcd00d  .watch-bar .watch-option
 716bfc05a2bf  .watch-option-head
 75c5ba74e620  .watch-option strong
 413f49c27c66  .watch-bar .watch-copy, .picker .watch-copy
+a7a6c1cd2709  .setup-environment-card .setup-note
 8f4a36e4251a  .switch
 47e5bd3c326a  .switch::after
 0090064d4136  .switch.on
@@ -1682,6 +1725,13 @@ eabaa162e47e  .watch-toast span
 d08d75561c4f  @media (max-width: 720px) { .watch-banners
 89a911999e56  @media (max-width: 720px) { .watch-toast
 2ca7b0e7d766  @media (max-width: 720px) { .watch-toast .actions
+a369aa7d8b48  .setup-label-row
+cc898fa7d99e  .setup-choice-title.setup-label-row
+3b6fad0b298d  .setup-block + .setup-block
+3a1d29b90e6e  .info-tip-btn
+19e75f8e8e44  .info-tip-btn:hover, .info-tip-btn.on
+c9d0e583fd69  .info-tip-pop
+02419cffd4a2  .info-tip-pop p
 6e22c58a7a6a  .composer-file-input
 769889337a66  .composer-attach
 a9fd68747ac5  .composer-attach:hover, .composer-attach.on

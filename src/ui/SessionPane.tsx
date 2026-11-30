@@ -56,6 +56,7 @@ const WorkshopPanel = lazy(() =>
 );
 import { browserHeaderClass, closeBrowser, closeBrowserPage, closeBrowserPages, openBrowserPage, pressHeaderBrowser, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 import { ViewerPanel } from "./ViewerPanel";
+import { TurnReceipt } from "./TurnReceipt";
 import { pinNoticesDock } from "../lib/session-dock";
 import { presetOn } from "../lib/environment-presets";
 import { previewAsset, previewFileName, viewerWatchFolder, type ViewerAsset } from "../lib/viewer";
@@ -151,6 +152,7 @@ const AssistantTurn = memo(function AssistantTurn({
   cwd,
   vendorSessionId,
   onFork,
+  onOpenFile,
   onOpenThread,
   onRevealSpilled,
   onUsePrompt,
@@ -165,6 +167,7 @@ const AssistantTurn = memo(function AssistantTurn({
   cwd: string;
   vendorSessionId?: string;
   onFork: (id: string) => void;
+  onOpenFile: (filePath: string) => void;
   onOpenThread: (id: string) => void;
   onRevealSpilled: () => void;
   onUsePrompt?: (text: string) => void;
@@ -197,6 +200,9 @@ const AssistantTurn = memo(function AssistantTurn({
       {body ? (
         <div className={`say final${live ? " streaming" : ""}`}>
           <MessageBody text={body} cwd={cwd} vendorSessionId={vendorSessionId} />
+          {!live ? (
+            <TurnReceipt block={block} cwd={cwd} onOpenFile={onOpenFile} onOpenThread={onOpenThread} />
+          ) : null}
           {!live ? (
             <TurnActions actions={[
               { id: "copy", label: "Copy", run: () => copyText(body) },
@@ -652,6 +658,20 @@ export function SessionPane() {
     rememberFile(file);
     openBrowserPage({ id, title: file.name });
   };
+  const openReceiptFile = (filePath: string) => {
+    const existing = displayEdits.find((item) => sameEditPath(item.path, filePath));
+    revealFile(
+      existing ?? {
+        path: filePath,
+        name: fileNameFromPath(filePath),
+        folder: fileFolderFromPath(filePath, roots),
+        edits: 1,
+        at: Date.now(),
+        provider: session.provider,
+        customBotId: session.customBotId,
+      },
+    );
+  };
   const reviewChanges = () => {
     if (!cwd || !window.workhorse?.listGitChanges) {
       setPaneNote("This chat isn't in a project. Link a folder, then Review lists the changed files.");
@@ -962,6 +982,7 @@ export function SessionPane() {
               cwd={cwd}
               vendorSessionId={session.vendorSessionId}
               onFork={desk.forkFrom}
+              onOpenFile={openReceiptFile}
               onOpenThread={desk.selectSession}
               onRevealSpilled={revealSpilled}
               onUsePrompt={index === suggestIndex ? sendMarksToChat : undefined}

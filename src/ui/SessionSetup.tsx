@@ -33,6 +33,13 @@ const SANDBOXES: { id: SandboxProfile; label: string }[] = [
 
 const SETUP_VENDORS: Exclude<ProviderId, "custom">[] = ["grok", "codex", "claude", "cursor"];
 
+const MODEL_FILTER_THRESHOLD = 6;
+
+function modelMatchesQuery(haystacks: (string | undefined)[], needle: string): boolean {
+  if (!needle) return true;
+  return haystacks.some((value) => (value ?? "").toLowerCase().includes(needle));
+}
+
 export function SessionSetup({ onClose }: { onClose: () => void }) {
   const session = useActiveSession();
   const {
@@ -65,8 +72,16 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
     setChatPreset,
   } = useStore();
   const root = useRef<HTMLDivElement>(null);
+  const modelWellRef = useRef<HTMLDivElement>(null);
   const [environmentBusy, setEnvironmentBusy] = useState<"local" | "worktree" | null>(null);
   const [environmentNote, setEnvironmentNote] = useState("");
+  const modelScope = `${session?.routingMode ?? ""}:${session?.provider ?? ""}:${session?.customBotId ?? ""}`;
+  const [modelScopeSeen, setModelScopeSeen] = useState(modelScope);
+  const [modelQuery, setModelQuery] = useState("");
+  if (modelScope !== modelScopeSeen) {
+    setModelScopeSeen(modelScope);
+    if (modelQuery) setModelQuery("");
+  }
 
   useEffect(() => {
     refreshGrokPlan();
@@ -76,6 +91,20 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
     refreshGeminiPlan();
     refreshCustomPlans();
   }, [refreshGrokPlan, refreshCodexPlan, refreshClaudePlan, refreshCursorPlan, refreshGeminiPlan, refreshCustomPlans]);
+
+  useEffect(() => {
+    const well = modelWellRef.current;
+    if (!well) return;
+    const active = well.querySelector('[aria-selected="true"]');
+    if (!(active instanceof HTMLElement)) return;
+    const wellRect = well.getBoundingClientRect();
+    const itemRect = active.getBoundingClientRect();
+    if (itemRect.top < wellRect.top) {
+      well.scrollTop -= wellRect.top - itemRect.top;
+    } else if (itemRect.bottom > wellRect.bottom) {
+      well.scrollTop += itemRect.bottom - wellRect.bottom;
+    }
+  }, [session?.model, session?.provider, session?.routingMode, session?.customBotId, modelQuery]);
 
   useEffect(() => {
     const onPointer = (event: MouseEvent) => {
@@ -158,6 +187,28 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
     session.customBotId,
     session.contextWindow,
   );
+  const modelQueryNeedle = modelQuery.trim().toLowerCase();
+  const offeredCustom = session.provider === "custom" ? customBotModels(bot) : [];
+  const offeredStock =
+    session.routingMode !== "auto" && session.provider !== "custom"
+      ? modelsForPicker(session.provider)
+      : [];
+  const customModels = offeredCustom.filter((id) => {
+    const parsed = parseModelId(id);
+    return modelMatchesQuery([id, modelChipLabel(parsed), parsed.maker ? makerLabel(parsed.maker) : ""], modelQueryNeedle);
+  });
+  const stockModels = offeredStock.filter((model) =>
+    modelMatchesQuery([model.id, modelName(session.provider, model.id)], modelQueryNeedle),
+  );
+  const offeredModelCount =
+    session.routingMode === "auto"
+      ? 0
+      : session.provider === "custom"
+        ? offeredCustom.length
+        : offeredStock.length;
+  const visibleModelCount =
+    session.provider === "custom" ? customModels.length : stockModels.length;
+  const showModelFilter = session.routingMode !== "auto" && offeredModelCount > MODEL_FILTER_THRESHOLD;
 
   return (
     <div
@@ -254,72 +305,104 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
             {routeLabel ? <p className="setup-note">{routeLabel}</p> : null}
           </div>
 
-          <div className="setup-subgroup">
-            <div className="section-label">Available models</div>
+          <div className="setup-subgroup setup-models-block">
+            <div className="section-label">
+              <span>Available models</span>
+              {showModelFilter ? (
+                <span className="setup-model-count">
+                  {modelQueryNeedle ? `${visibleModelCount} of ${offeredModelCount}` : `${offeredModelCount}`}
+                </span>
+              ) : null}
+            </div>
+            {showModelFilter ? (
+              <input
+                type="search"
+                className="setup-model-filter"
+                placeholder="Filter models"
+                aria-label="Filter models"
+                value={modelQuery}
+                onChange={(event) => setModelQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && modelQuery) {
+                    event.stopPropagation();
+                    setModelQuery("");
+                  }
+                }}
+              />
+            ) : null}
             {/* A custom chat's models are the ones approved on its own bot, not
                 a stock catalogue. One connection can serve several — Synthetic
-                sells many behind one key — and this is where a chat picks. */}
-            {session.routingMode === "auto" ? (
-              <div className="setup-auto-card" role="status" aria-live="polite">
-                <div className="setup-label-row">
-                  <strong>
-                    Auto picks {modelName(session.provider, session.model)}
-                  </strong>
-                  <InfoTip
-                    label="What is Auto routing?"
-                    text="Workhorse chooses the connected model with the best fit and headroom for each turn. Pick a provider above to pin a specific model."
-                  />
+                sells many behind one key — and this is where a chat picks.
+                The well owns scrolling so long lists never stretch the sheet. */}
+            <div className="setup-model-well" ref={modelWellRef}>
+              {session.routingMode === "auto" ? (
+                <div className="setup-auto-card" role="status" aria-live="polite">
+                  <div className="setup-label-row">
+                    <strong>
+                      Auto picks {modelName(session.provider, session.model)}
+                    </strong>
+                    <InfoTip
+                      label="What is Auto routing?"
+                      text="Workhorse chooses the connected model with the best fit and headroom for each turn. Pick a provider above to pin a specific model."
+                    />
+                  </div>
+                  {session.routingDecision?.reason ? <span>{session.routingDecision.reason}</span> : null}
                 </div>
-                {session.routingDecision?.reason ? <span>{session.routingDecision.reason}</span> : null}
-              </div>
-            ) : session.provider === "custom" ? (
-              <div className="setup-effort setup-models setup-model-list" role="listbox" aria-label="Model">
-                {customBotModels(bot).map((id) => {
-                  const on = session.model === id;
-                  const parsed = parseModelId(id);
-                  return (
-                    <button
-                      key={id}
-                      className={on ? "on" : undefined}
-                      type="button"
-                      aria-selected={on}
-                      title={id}
-                      onClick={() => setSessionModel("custom", id, bot?.id)}
-                    >
-                      <strong>{modelChipLabel(parsed)}</strong>
-                      <span>
-                        {id === bot?.model
-                          ? "default"
-                          : parsed.alias
-                            ? "routes to best"
-                            : parsed.maker
-                              ? makerLabel(parsed.maker)
-                              : ""}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="setup-effort setup-models setup-model-list" role="listbox" aria-label="Model">
-                {modelsForPicker(session.provider).map((model) => {
-                  const on =
-                    session.model === model.id ||
-                    (session.provider === "cursor" && cursorFamilyId(session.model) === model.id);
-                  return (
-                    <button
-                      key={model.id}
-                      className={on ? "on" : undefined}
-                      type="button"
-                      aria-selected={on}
-                      onClick={() => setSessionModel(session.provider, model.id)}
-                    >
-                      <strong>{modelName(session.provider, model.id)}</strong>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+              ) : session.provider === "custom" ? (
+                modelQueryNeedle && customModels.length === 0 ? (
+                  <p className="setup-model-empty">No models match.</p>
+                ) : (
+                  <div className="setup-effort setup-models setup-model-list" role="listbox" aria-label="Model">
+                    {customModels.map((id) => {
+                      const on = session.model === id;
+                      const parsed = parseModelId(id);
+                      return (
+                        <button
+                          key={id}
+                          className={on ? "on" : undefined}
+                          type="button"
+                          aria-selected={on}
+                          title={id}
+                          onClick={() => setSessionModel("custom", id, bot?.id)}
+                        >
+                          <strong>{modelChipLabel(parsed)}</strong>
+                          <span>
+                            {id === bot?.model
+                              ? "default"
+                              : parsed.alias
+                                ? "routes to best"
+                                : parsed.maker
+                                  ? makerLabel(parsed.maker)
+                                  : ""}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )
+              ) : modelQueryNeedle && stockModels.length === 0 ? (
+                <p className="setup-model-empty">No models match.</p>
+              ) : (
+                <div className="setup-effort setup-models setup-model-list" role="listbox" aria-label="Model">
+                  {stockModels.map((model) => {
+                    const on =
+                      session.model === model.id ||
+                      (session.provider === "cursor" && cursorFamilyId(session.model) === model.id);
+                    return (
+                      <button
+                        key={model.id}
+                        className={on ? "on" : undefined}
+                        type="button"
+                        aria-selected={on}
+                        onClick={() => setSessionModel(session.provider, model.id)}
+                      >
+                        <strong>{modelName(session.provider, model.id)}</strong>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </section>
 

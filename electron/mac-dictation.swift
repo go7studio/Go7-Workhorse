@@ -150,6 +150,7 @@ final class DeskDictation {
     task?.cancel()
     let next = SFSpeechAudioBufferRecognitionRequest()
     next.shouldReportPartialResults = true
+    next.taskHint = .dictation
     if #available(macOS 13, *) {
       next.addsPunctuation = true
     }
@@ -184,7 +185,7 @@ final class DeskDictation {
   }
 
   private func scheduleRestartLocked(generation: UInt64) {
-    queue.asyncAfter(deadline: .now() + 0.2) {
+    queue.asyncAfter(deadline: .now() + 0.02) {
       guard generation == self.sessionGeneration, !self.paused else { return }
       self.listening = false
       self.setActiveRequest(nil)

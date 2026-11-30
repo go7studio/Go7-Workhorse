@@ -81,6 +81,67 @@ function selectActivityBadge(store: Store): { count: number; urgent: boolean } {
   };
 }
 
+export type ActivityHeaderState = { open: boolean; closing: boolean };
+
+/** The header control is lit only while the drawer is open and not leaving. */
+export function activityHeaderLit(state: ActivityHeaderState): boolean {
+  return state.open && !state.closing;
+}
+
+/**
+ * One press of the Activity header.
+ * Closed opens and lights. Open puts the light out. Reduced motion removes the drawer on that press.
+ * A press during the close animation finishes the close so the drawer cannot stick.
+ */
+export function pressActivityHeader(state: ActivityHeaderState, reducedMotion: boolean): ActivityHeaderState {
+  if (state.closing) return { open: false, closing: false };
+  if (state.open) return reducedMotion ? { open: false, closing: false } : { open: true, closing: true };
+  return { open: true, closing: false };
+}
+
+/** The leave animation ended. The drawer is gone and the light stays out. */
+export function finishActivityHeaderClose(state: ActivityHeaderState): ActivityHeaderState {
+  if (!state.closing) return state;
+  return { open: false, closing: false };
+}
+
+function ActivityHeaderFace({
+  open,
+  count,
+  urgent,
+  onToggle,
+}: {
+  open: boolean;
+  count: number;
+  urgent: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      className={`tiny${open ? " active-kind" : ""}`}
+      type="button"
+      aria-pressed={open}
+      title={open ? "Close activity" : "Open activity"}
+      onClick={onToggle}
+    >
+      Activity
+      {count > 0 ? (
+        <span className={`activity-btn-badge${urgent ? " urgent" : ""}`}>{count}</span>
+      ) : null}
+    </button>
+  );
+}
+
+/** Test helper so `ActivityHeaderButton` remains the single exported React component. */
+export function renderActivityHeaderFace(props: {
+  open: boolean;
+  count: number;
+  urgent: boolean;
+  onToggle: () => void;
+}) {
+  return <ActivityHeaderFace {...props} />;
+}
+
 export function ActivityHeaderButton({
   open,
   onToggle,
@@ -92,20 +153,7 @@ export function ActivityHeaderButton({
     selectActivityBadge,
     (a, b) => a.count === b.count && a.urgent === b.urgent,
   );
-  return (
-    <button
-      className={`tiny${open ? " active-kind" : ""}`}
-      type="button"
-      aria-pressed={open}
-      title="Open activity drawer (plan, crew, background tasks, changes)"
-      onClick={onToggle}
-    >
-      Activity
-      {count > 0 ? (
-        <span className={`activity-btn-badge${urgent ? " urgent" : ""}`}>{count}</span>
-      ) : null}
-    </button>
-  );
+  return <ActivityHeaderFace open={open} count={count} urgent={urgent} onToggle={onToggle} />;
 }
 
 export function ActivityPanel({

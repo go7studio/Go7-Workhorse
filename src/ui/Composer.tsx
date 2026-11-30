@@ -301,6 +301,7 @@ export const Composer = memo(function Composer({
   const recordingRef = useRef(false);
   const startingMicRef = useRef(false);
   const dictationRef = useRef(false);
+  const composingRef = useRef(false);
   const micEpoch = useRef(0);
   const openPhoto = usePhotoEdit();
   const [videoEditorId, setVideoEditorId] = useState<string | null>(null);
@@ -763,6 +764,19 @@ export const Composer = memo(function Composer({
     if (recordingRef.current || startingMicRef.current) return;
     startingMicRef.current = true;
     try {
+      if (/Mac/i.test(navigator.platform) && typeof window.workhorse?.micDictateNative === "function") {
+        const node = field.current;
+        if (node && document.activeElement !== node) {
+          node.focus();
+          await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+        }
+        const native = await window.workhorse.micDictateNative();
+        if (native?.ok) {
+          setListenStatus("");
+          setPreserveVoiceDraft(true);
+          return;
+        }
+      }
       const access = await window.workhorse?.micRequestAccess?.();
       if (access && !access.granted) {
         setListenStatus(
@@ -1136,9 +1150,15 @@ export const Composer = memo(function Composer({
           onMouseUp={noteVoiceCaret}
           onKeyUp={noteVoiceCaret}
           onCompositionStart={() => {
+            composingRef.current = true;
+            setPreserveVoiceDraft(true);
             if (recordingRef.current || dictationRef.current || startingMicRef.current) {
               void stopMic();
             }
+          }}
+          onCompositionEnd={() => {
+            composingRef.current = false;
+            setPreserveVoiceDraft(true);
           }}
           onChange={(event) => {
             const next = event.target.value;
@@ -1559,9 +1579,16 @@ export const Composer = memo(function Composer({
           aria-label={recording ? "Stop listening" : "Listen"}
           aria-pressed={recording}
           title={recording ? "Stop listening" : "Listen"}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
-            if (recordingRef.current || dictationRef.current || startingMicRef.current) void stopMic();
-            else void startMic();
+            if (recordingRef.current || dictationRef.current || startingMicRef.current) {
+              void stopMic();
+            } else if (composingRef.current) {
+              field.current?.blur();
+              window.requestAnimationFrame(() => field.current?.focus());
+            } else {
+              void startMic();
+            }
           }}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">

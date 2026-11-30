@@ -144,6 +144,7 @@ type WorkhorseBridge = {
     audioBase64: string;
     mimeType: string;
   }) => Promise<import("../electron/mic-host").MicTranscriptResult>;
+  micDictateNative?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
   micDictateStart?: (deviceId?: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
   micDictateStop?: () => Promise<boolean>;
   micListDevices?: () => Promise<

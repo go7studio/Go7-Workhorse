@@ -26,6 +26,10 @@ export function isBrowserStart(id: string): boolean {
   return id === "start" || id.startsWith("start:");
 }
 
+export function isBrowserWeb(id: string): boolean {
+  return id === "web" || id.startsWith("web:");
+}
+
 let startSerial = 0;
 
 /** Another New tab. The first one keeps the id "start"; later ones are start:1, start:2, … */
@@ -85,6 +89,29 @@ export function closeBrowser() {
   for (const id of ids) {
     for (const listener of closeListeners) listener(id);
   }
+}
+
+/** Header light: pages or Workshop are on screen. */
+export function browserHeaderPressed(): boolean {
+  return snap.pages.length > 0 || snap.workshop;
+}
+
+/** Lit header control. Same class the session header applies while the pane is open. */
+export function browserHeaderClass(open: boolean): string {
+  return `tiny${open ? " active-kind" : ""}`;
+}
+
+/**
+ * Header Browser control.
+ * The first call opens the New tab pane. The next call clears pages and Workshop.
+ */
+export function pressHeaderBrowser(): boolean {
+  if (browserHeaderPressed()) {
+    closeBrowser();
+    return false;
+  }
+  openBrowserPage({ id: "start", title: "New tab" });
+  return true;
 }
 
 export function selectBrowserPage(id: string) {

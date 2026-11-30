@@ -192,9 +192,26 @@ test("mac-dictation.swift and Composer harden inbound mic vs native dictation", 
   assert.match(swift, /engine\.reset\(\)/);
   assert.match(swift, /hasPrefix\("start "\)/);
   assert.match(swift, /AVAudioEngineConfigurationChange/);
+  assert.match(swift, /taskHint = \.dictation/);
+
+  const main = fs.readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8");
+  assert.match(main, /\bMenu\b/);
+  assert.match(main, /ipcMain\.handle\("mic:dictate-native"/);
+  assert.match(main, /process\.platform !== "darwin"/);
+  assert.match(main, /Menu\.sendActionToFirstResponder\("startDictation:"\)/);
+
+  const preload = fs.readFileSync(path.join(ROOT, "electron", "preload.ts"), "utf8");
+  assert.match(preload, /micDictateNative/);
+
+  const envTypes = fs.readFileSync(path.join(ROOT, "src", "vite-env.d.ts"), "utf8");
+  assert.match(envTypes, /micDictateNative\?:/);
 
   const composer = fs.readFileSync(path.join(ROOT, "src", "ui", "Composer.tsx"), "utf8");
   assert.match(composer, /onCompositionStart=\{/);
+  assert.match(composer, /onCompositionEnd=\{/);
+  assert.match(composer, /composingRef/);
+  assert.match(composer, /micDictateNative/);
+  assert.match(composer, /onMouseDown=\{\(event\) => event\.preventDefault\(\)\}/);
   assert.match(composer, /!event\.nativeEvent\.isComposing/);
   assert.match(composer, /const stopMic = async \(\) => \{[\s\S]{0,220}micEpoch\.current \+= 1;/);
 });

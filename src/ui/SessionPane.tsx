@@ -27,7 +27,7 @@ import {
 import { clampPaneWidth, ACTIVITY_PANE, FILE_PANE, WORKSHOP_PANE } from "../lib/pane";
 import { useStoreSelector } from "../lib/store";
 import { sameSessionPaneDesk, selectSessionPaneDesk } from "../lib/store-select";
-import { ActivityHeaderButton, ActivityPanel, ChildNeedsPill } from "./ActivityPanel";
+import { ActivityHeaderButton, ActivityPanel, ChildNeedsPill, finishActivityHeaderClose, pressActivityHeader } from "./ActivityPanel";
 import { Composer } from "./Composer";
 import { GoalBar } from "./GoalBar";
 import { CrewTray } from "./CrewTray";
@@ -54,7 +54,7 @@ import { TerminalPane } from "./TerminalPane";
 const WorkshopPanel = lazy(() =>
   import("./WorkshopPanel").then((mod) => ({ default: mod.WorkshopPanel })),
 );
-import { closeBrowser, closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
+import { browserHeaderClass, closeBrowser, closeBrowserPage, closeBrowserPages, openBrowserPage, pressHeaderBrowser, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 import { ViewerPanel } from "./ViewerPanel";
 import { pinNoticesDock } from "../lib/session-dock";
 import { presetOn } from "../lib/environment-presets";
@@ -750,17 +750,18 @@ export function SessionPane() {
     setActivityOpen(true);
   };
   const toggleActivity = () => {
-    if (activityOpen && !activityOut) closeActivityPane();
-    else openActivity();
+    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const next = pressActivityHeader({ open: activityOpen, closing: activityOut }, reduced);
+    if (next.open && !next.closing) {
+      openActivity();
+      return;
+    }
+    setActivityOpen(next.open);
+    setActivityOut(next.closing);
   };
   const browserOpen = browser.pages.length > 0 || browser.workshop;
   const openBrowser = () => {
-    if (!browser.workshop && browser.pages.length === 0) {
-      openBrowserPage({ id: "start", title: "New tab" });
-      return;
-    }
-    const showing = browser.activeId === "workshop" ? browser.workshop : browser.pages.some((page) => page.id === browser.activeId);
-    selectBrowserPage(showing ? browser.activeId : "start");
+    pressHeaderBrowser();
   };
   const toggleBrowser = () => {
     if (browserOpen) closeBrowser();
@@ -839,7 +840,7 @@ export function SessionPane() {
         <div className="session-header-tools">
           <ActivityHeaderButton open={activityOpen && !activityOut} onToggle={toggleActivity} />
           <button
-            className={`tiny${browserOpen ? " active-kind" : ""}`}
+            className={browserHeaderClass(browserOpen)}
             type="button"
             aria-pressed={browserOpen}
             title={browserOpen ? "Close the browser" : "Open the browser"}
@@ -1069,8 +1070,9 @@ export function SessionPane() {
           onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closeActivityPane(); } }}
           onAnimationEnd={(event) => {
             if (event.target !== event.currentTarget || event.animationName !== "activity-pane-out" || !activityOut) return;
-            setActivityOpen(false);
-            setActivityOut(false);
+            const done = finishActivityHeaderClose({ open: activityOpen, closing: activityOut });
+            setActivityOpen(done.open);
+            setActivityOut(done.closing);
           }}
         >
           <SplitHandle

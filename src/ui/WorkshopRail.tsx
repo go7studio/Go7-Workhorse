@@ -7,7 +7,8 @@ import { WorkshopBlock } from "./WorkshopBlock";
 import { BROWSER_PANE, clampPaneWidth, evenPaneWidth } from "../lib/pane";
 import { SplitHandle } from "./SplitHandle";
 import { windowDragProps } from "./window-drag";
-import { closeBrowserPage, isBrowserStart, openNewBrowserTab, requestBrowserAdd, selectBrowserPage, setBrowserHost, setBrowserSlot, subscribeBrowserWidth, useBrowserSnap, type BrowserAdd } from "./pane-browser";
+import { PaneAddress, PaneWebPage } from "./PaneWebPage";
+import { closeBrowserPage, isBrowserStart, isBrowserWeb, openNewBrowserTab, requestBrowserAdd, selectBrowserPage, setBrowserHost, setBrowserSlot, subscribeBrowserWidth, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 
 /** Rail view state is local to this window. It is never journaled with the desk. */
 const VIEW_KEY = "workhorse.workshop-rail";
@@ -150,6 +151,7 @@ const START_OPTIONS: { kind: BrowserAdd; label: string; detail: string }[] = [
 function BrowserStart() {
   return (
     <div className="browser-start">
+      <PaneAddress />
       {START_OPTIONS.map((option) => (
         <button key={option.kind} className="browser-start-option" type="button" onClick={() => requestBrowserAdd(option.kind)}>
           <strong>{option.label}</strong>
@@ -366,7 +368,7 @@ export function WorkshopRail() {
             </button>
           </div>
           <div className="workshop-rail-body">
-            {active === "workshop" ? <WorkshopEmpty onManage={() => openManage()} /> : isBrowserStart(active) ? <BrowserStart /> : <BrowserSlot />}
+            {active === "workshop" ? <WorkshopEmpty onManage={() => openManage()} /> : isBrowserStart(active) ? <BrowserStart /> : isBrowserWeb(active) ? <PaneWebPage /> : <BrowserSlot />}
           </div>
         </aside>
         {sheet}
@@ -513,6 +515,8 @@ export function WorkshopRail() {
             ))
           ) : isBrowserStart(active) ? (
             <BrowserStart />
+          ) : isBrowserWeb(active) ? (
+            <PaneWebPage />
           ) : (
             <BrowserSlot />
           )}

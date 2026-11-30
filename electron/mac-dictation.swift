@@ -1,6 +1,6 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Foundation
-import Speech
+@preconcurrency import Speech
 
 func emit(_ payload: [String: Any]) {
   guard JSONSerialization.isValidJSONObject(payload),
@@ -10,12 +10,15 @@ func emit(_ payload: [String: Any]) {
   fflush(stdout)
 }
 
-final class DeskDictation {
+final class DeskDictation: @unchecked Sendable {
   private let recognizer: SFSpeechRecognizer
   private let engine = AVAudioEngine()
   private let queue = DispatchQueue(label: "workhorse.dictation")
   private let requestLock = NSLock()
   private var activeRequest: SFSpeechAudioBufferRecognitionRequest?
+  private var activeAnalyzerSink: ((AVAudioPCMBuffer) -> Void)?
+  private var cancelModernSession: (() -> Void)?
+  private var tapFormat: AVAudioFormat?
   private var request: SFSpeechAudioBufferRecognitionRequest?
   private var task: SFSpeechRecognitionTask?
   private var committed = ""
@@ -51,11 +54,22 @@ final class DeskDictation {
     requestLock.unlock()
   }
 
+  private func setActiveAnalyzerSink(_ next: ((AVAudioPCMBuffer) -> Void)?) {
+    requestLock.lock()
+    activeAnalyzerSink = next
+    requestLock.unlock()
+  }
+
   private func appendBuffer(_ buffer: AVAudioPCMBuffer) {
     requestLock.lock()
+    let sink = activeAnalyzerSink
     let target = activeRequest
     requestLock.unlock()
-    target?.append(buffer)
+    if let sink {
+      sink(buffer)
+    } else {
+      target?.append(buffer)
+    }
   }
 
   func start() throws {
@@ -65,16 +79,12 @@ final class DeskDictation {
       committed = ""
       paused = false
       listening = false
-      setActiveRequest(nil)
-      task?.cancel()
-      task = nil
-      request?.endAudio()
-      request = nil
+      tearDownRecognitionLocked()
 
       if !engine.isRunning {
         try installTapAndStartEngineLocked()
       }
-      listenLocked(generation: generation)
+      startTranscriptionLocked(generation: generation)
       emit(["type": "ready"])
     }
   }
@@ -85,18 +95,26 @@ final class DeskDictation {
       paused = true
       listening = false
       committed = ""
-      setActiveRequest(nil)
-      task?.cancel()
-      task = nil
-      request?.endAudio()
-      request = nil
+      tearDownRecognitionLocked()
       if engine.isRunning { engine.stop() }
       if tapped {
         engine.inputNode.removeTap(onBus: 0)
         tapped = false
       }
+      tapFormat = nil
       engine.reset()
     }
+  }
+
+  private func tearDownRecognitionLocked() {
+    setActiveRequest(nil)
+    setActiveAnalyzerSink(nil)
+    cancelModernSession?()
+    cancelModernSession = nil
+    task?.cancel()
+    task = nil
+    request?.endAudio()
+    request = nil
   }
 
   private func installTapAndStartEngineLocked() throws {
@@ -114,6 +132,7 @@ final class DeskDictation {
         userInfo: [NSLocalizedDescriptionKey: "The microphone has no audio format."]
       )
     }
+    tapFormat = format
     input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
       self?.appendBuffer(buffer)
       self?.emitLevel(buffer)
@@ -128,21 +147,212 @@ final class DeskDictation {
     sessionGeneration &+= 1
     let generation = sessionGeneration
     listening = false
-    setActiveRequest(nil)
-    task?.cancel()
-    task = nil
-    request?.endAudio()
-    request = nil
+    tearDownRecognitionLocked()
     if engine.isRunning { engine.stop() }
     do {
       try installTapAndStartEngineLocked()
-      listenLocked(generation: generation)
+      startTranscriptionLocked(generation: generation)
       emit(["type": "ready"])
     } catch {
       paused = true
       emit(["type": "error", "message": error.localizedDescription])
     }
   }
+
+  private func startTranscriptionLocked(generation: UInt64) {
+    #if compiler(>=6.2)
+    if #available(macOS 26.0, *), let inputFormat = tapFormat {
+      startModernLocked(generation: generation, inputFormat: inputFormat)
+      return
+    }
+    #endif
+    listenLocked(generation: generation)
+  }
+
+  #if compiler(>=6.2)
+  @available(macOS 26.0, *)
+  private func startModernLocked(generation: UInt64, inputFormat: AVAudioFormat) {
+    guard !paused, !listening, generation == sessionGeneration else { return }
+    listening = true
+    let locale = recognizer.locale
+    var stopped = false
+    var setupTask: Task<Void, Never>?
+    var resultsTask: Task<Void, Never>?
+    var activeAnalyzer: SpeechAnalyzer?
+    var activeContinuation: AsyncStream<AnalyzerInput>.Continuation?
+
+    let cancelBlock: () -> Void = {
+      stopped = true
+      activeContinuation?.finish()
+      activeContinuation = nil
+      resultsTask?.cancel()
+      resultsTask = nil
+      setupTask?.cancel()
+      setupTask = nil
+      if let analyzer = activeAnalyzer {
+        activeAnalyzer = nil
+        Task {
+          await analyzer.cancelAndFinishNow()
+        }
+      }
+    }
+    cancelModernSession = cancelBlock
+
+    setupTask = Task { [weak self] in
+      guard let self else { return }
+      do {
+        if Task.isCancelled || stopped { return }
+        let selected = try await self.resolveModernModule(for: locale)
+        guard let selected else {
+          self.queue.async {
+            guard generation == self.sessionGeneration, !self.paused, !stopped else { return }
+            self.listening = false
+            self.cancelModernSession = nil
+            self.listenLocked(generation: generation)
+          }
+          return
+        }
+        guard let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [selected.module]),
+              let converter = AVAudioConverter(from: inputFormat, to: analyzerFormat) else {
+          self.queue.async {
+            guard generation == self.sessionGeneration, !self.paused, !stopped else { return }
+            self.listening = false
+            self.cancelModernSession = nil
+            self.listenLocked(generation: generation)
+          }
+          return
+        }
+        let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        let analyzer = SpeechAnalyzer(modules: [selected.module])
+        activeAnalyzer = analyzer
+        activeContinuation = continuation
+
+        let installed: Bool = self.queue.sync {
+          guard generation == self.sessionGeneration, !self.paused, !stopped else { return false }
+          self.setActiveAnalyzerSink { buffer in
+            let ratio = analyzerFormat.sampleRate / buffer.format.sampleRate
+            let capacity = max(AVAudioFrameCount(16), AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)) + 16)
+            guard let converted = AVAudioPCMBuffer(pcmFormat: analyzerFormat, frameCapacity: capacity) else { return }
+            var err: NSError?
+            var fed = false
+            let status = converter.convert(to: converted, error: &err) { _, outStatus in
+              if fed {
+                outStatus.pointee = .noDataNow
+                return nil
+              }
+              fed = true
+              outStatus.pointee = .haveData
+              return buffer
+            }
+            if status != .error && err == nil && converted.frameLength > 0 {
+              continuation.yield(AnalyzerInput(buffer: converted))
+            }
+          }
+          return true
+        }
+        if !installed {
+          continuation.finish()
+          await analyzer.cancelAndFinishNow()
+          return
+        }
+
+        resultsTask = Task { [weak self] in
+          guard let self else { return }
+          do {
+            for try await update in selected.results {
+              if Task.isCancelled || stopped { break }
+              self.queue.async {
+                guard generation == self.sessionGeneration, !self.paused else { return }
+                let text = self.joined(update.text)
+                emit(["type": update.isFinal ? "final" : "partial", "text": text])
+                if update.isFinal {
+                  self.committed = text
+                }
+              }
+            }
+          } catch {
+            if Task.isCancelled || stopped { return }
+            self.queue.async {
+              guard generation == self.sessionGeneration, !self.paused else { return }
+              self.setActiveAnalyzerSink(nil)
+              self.cancelModernSession?()
+              self.cancelModernSession = nil
+              self.listening = false
+              self.listenLocked(generation: generation)
+            }
+          }
+        }
+
+        try await analyzer.start(inputSequence: stream)
+      } catch {
+        if Task.isCancelled || stopped { return }
+        self.queue.async {
+          guard generation == self.sessionGeneration, !self.paused else { return }
+          self.setActiveAnalyzerSink(nil)
+          self.cancelModernSession?()
+          self.cancelModernSession = nil
+          self.listening = false
+          self.listenLocked(generation: generation)
+        }
+      }
+    }
+  }
+
+  @available(macOS 26.0, *)
+  private struct ModernModuleSelection {
+    let module: any SpeechModule
+    let results: AsyncThrowingStream<(text: String, isFinal: Bool), Error>
+  }
+
+  @available(macOS 26.0, *)
+  private func resolveModernModule(for targetLocale: Locale) async throws -> ModernModuleSelection? {
+    if let dLocale = await DictationTranscriber.supportedLocale(equivalentTo: targetLocale) {
+      let installed = await DictationTranscriber.installedLocales
+      let targetBcp = dLocale.identifier(.bcp47)
+      if installed.contains(where: { $0.identifier(.bcp47) == targetBcp }) {
+        let module = DictationTranscriber(locale: dLocale, preset: .progressiveLongDictation)
+        let mapped = AsyncThrowingStream<(text: String, isFinal: Bool), Error> { cont in
+          let reader = Task {
+            do {
+              for try await result in module.results {
+                cont.yield((String(result.text.characters), result.isFinal))
+              }
+              cont.finish()
+            } catch {
+              cont.finish(throwing: error)
+            }
+          }
+          cont.onTermination = { _ in reader.cancel() }
+        }
+        return ModernModuleSelection(module: module, results: mapped)
+      }
+    }
+
+    if let sLocale = await SpeechTranscriber.supportedLocale(equivalentTo: targetLocale) {
+      let installed = await SpeechTranscriber.installedLocales
+      let targetBcp = sLocale.identifier(.bcp47)
+      if installed.contains(where: { $0.identifier(.bcp47) == targetBcp }) {
+        let module = SpeechTranscriber(locale: sLocale, preset: .progressiveTranscription)
+        let mapped = AsyncThrowingStream<(text: String, isFinal: Bool), Error> { cont in
+          let reader = Task {
+            do {
+              for try await result in module.results {
+                cont.yield((String(result.text.characters), result.isFinal))
+              }
+              cont.finish()
+            } catch {
+              cont.finish(throwing: error)
+            }
+          }
+          cont.onTermination = { _ in reader.cancel() }
+        }
+        return ModernModuleSelection(module: module, results: mapped)
+      }
+    }
+
+    return nil
+  }
+  #endif
 
   private func listenLocked(generation: UInt64) {
     guard !paused, !listening, generation == sessionGeneration else { return }
@@ -151,6 +361,9 @@ final class DeskDictation {
     let next = SFSpeechAudioBufferRecognitionRequest()
     next.shouldReportPartialResults = true
     next.taskHint = .dictation
+    if recognizer.supportsOnDeviceRecognition {
+      next.requiresOnDeviceRecognition = true
+    }
     if #available(macOS 13, *) {
       next.addsPunctuation = true
     }

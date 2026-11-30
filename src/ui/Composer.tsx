@@ -301,11 +301,7 @@ export const Composer = memo(function Composer({
   const recordingRef = useRef(false);
   const startingMicRef = useRef(false);
   const dictationRef = useRef(false);
-  const nativeDictationRef = useRef(false);
-  const composingRef = useRef(false);
-  const usedNativeCompositionRef = useRef(false);
   const micEpoch = useRef(0);
-  const isMacPlatform = () => /Mac/i.test(navigator.platform);
   const openPhoto = usePhotoEdit();
   const [videoEditorId, setVideoEditorId] = useState<string | null>(null);
   const filePicker = useRef<HTMLInputElement>(null);
@@ -494,12 +490,6 @@ export const Composer = memo(function Composer({
     setPreserveVoiceDraft(false);
     recordingRef.current = false;
     dictationRef.current = false;
-    if (isMacPlatform() && (nativeDictationRef.current || composingRef.current || usedNativeCompositionRef.current)) {
-      void window.workhorse?.micDictateNativeStop?.();
-    }
-    nativeDictationRef.current = false;
-    composingRef.current = false;
-    usedNativeCompositionRef.current = false;
     voiceLockRef.current = beginVoiceDraft("");
     voiceCaretMovedRef.current = false;
     setRecording(false);
@@ -670,34 +660,16 @@ export const Composer = memo(function Composer({
     place();
   };
 
-  const stopMic = async (forceNativeStop = false) => {
-    if (
-      !recordingRef.current &&
-      !nativeDictationRef.current &&
-      !forceNativeStop &&
-      !dictationRef.current &&
-      !startingMicRef.current &&
-      !recognitionRef.current &&
-      !recorderRef.current
-    ) {
+  const stopMic = async () => {
+    if (!recordingRef.current && !dictationRef.current && !startingMicRef.current && !recognitionRef.current && !recorderRef.current) {
       return;
     }
-    const wasNative = nativeDictationRef.current || forceNativeStop;
-    const hadHelper = dictationRef.current;
     micEpoch.current += 1;
-    nativeDictationRef.current = false;
-    composingRef.current = false;
-    usedNativeCompositionRef.current = false;
     recordingRef.current = false;
     dictationRef.current = false;
     setRecording(false);
     setListenLevel(0);
-    if (wasNative && isMacPlatform()) {
-      void window.workhorse?.micDictateNativeStop?.();
-    }
-    if (hadHelper || !wasNative) {
-      void window.workhorse?.micDictateStop?.();
-    }
+    void window.workhorse?.micDictateStop?.();
     const rec = recognitionRef.current;
     recognitionRef.current = null;
     if (rec) {
@@ -787,38 +759,10 @@ export const Composer = memo(function Composer({
     });
   }, []);
 
-  useEffect(() => {
-    if (!recording || !nativeDictationRef.current) return;
-    let phase = 0;
-    const timer = window.setInterval(() => {
-      if (!nativeDictationRef.current || !recordingRef.current) return;
-      phase = (phase + 1) % 4;
-      setListenLevel([0.36, 0.56, 0.44, 0.62][phase] ?? 0.42);
-    }, 180);
-    return () => window.clearInterval(timer);
-  }, [recording]);
-
   const startMic = async () => {
     if (recordingRef.current || startingMicRef.current) return;
     startingMicRef.current = true;
     try {
-      if (isMacPlatform() && typeof window.workhorse?.micDictateNative === "function") {
-        const node = field.current;
-        if (node && document.activeElement !== node) {
-          node.focus();
-          await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
-        }
-        const native = await window.workhorse.micDictateNative();
-        if (native?.ok) {
-          nativeDictationRef.current = true;
-          recordingRef.current = true;
-          setRecording(true);
-          setListenStatus("");
-          setListenLevel(0.42);
-          setPreserveVoiceDraft(true);
-          return;
-        }
-      }
       const access = await window.workhorse?.micRequestAccess?.();
       if (access && !access.granted) {
         setListenStatus(
@@ -953,13 +897,8 @@ export const Composer = memo(function Composer({
       pick(matches[active]);
       return;
     }
-    const hadNative = isMacPlatform() && (nativeDictationRef.current || composingRef.current || usedNativeCompositionRef.current);
-    const spoken = (recordingRef.current || hadNative)
-      ? (field.current?.value ?? valueRef.current)
-      : text;
-    const stopNative = isMacPlatform();
-    if (recordingRef.current || stopNative) void stopMic(stopNative);
-    usedNativeCompositionRef.current = false;
+    const spoken = recordingRef.current ? (field.current?.value ?? valueRef.current) : text;
+    if (recordingRef.current || dictationRef.current || startingMicRef.current) void stopMic();
     if (!spoken.trim() && images.length === 0) return;
     send(spoken, { images, steer: running && mode === "steer" });
     valueRef.current = "";
@@ -967,11 +906,6 @@ export const Composer = memo(function Composer({
     setImages([]);
     setPreserveVoiceDraft(false);
     if (sessionId) setComposerDraft(sessionId, "", [], true);
-    if (hadNative) {
-      window.requestAnimationFrame(() => {
-        if (field.current && valueRef.current === "") field.current.value = "";
-      });
-    }
   };
 
   const pick = (command: typeof matches[number]) => {
@@ -1203,22 +1137,9 @@ export const Composer = memo(function Composer({
           onMouseUp={noteVoiceCaret}
           onKeyUp={noteVoiceCaret}
           onCompositionStart={() => {
-            composingRef.current = true;
-            setPreserveVoiceDraft(true);
-            if (isMacPlatform()) usedNativeCompositionRef.current = true;
-            if (!nativeDictationRef.current && (dictationRef.current || recognitionRef.current || recorderRef.current || startingMicRef.current)) {
+            if (recordingRef.current || dictationRef.current || startingMicRef.current) {
               void stopMic();
             }
-          }}
-          onCompositionUpdate={() => {
-            if (nativeDictationRef.current) setListenLevel(0.82);
-          }}
-          onCompositionEnd={() => {
-            composingRef.current = false;
-            setPreserveVoiceDraft(true);
-          }}
-          onBlur={() => {
-            if (nativeDictationRef.current) void stopMic();
           }}
           onChange={(event) => {
             const next = event.target.value;
@@ -1639,15 +1560,9 @@ export const Composer = memo(function Composer({
           aria-label={recording ? "Stop listening" : "Listen"}
           aria-pressed={recording}
           title={recording ? "Stop listening" : "Listen"}
-          onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
-            if (recordingRef.current || nativeDictationRef.current || dictationRef.current || startingMicRef.current) {
-              void stopMic();
-            } else if (composingRef.current && isMacPlatform()) {
-              void stopMic(true);
-            } else {
-              void startMic();
-            }
+            if (recordingRef.current || dictationRef.current || startingMicRef.current) void stopMic();
+            else void startMic();
           }}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">

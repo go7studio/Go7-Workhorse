@@ -185,47 +185,35 @@ test("mac-dictation suppresses late speech lines when paused and tolerates destr
   stopMacDictation();
 });
 
-test("mac-dictation.swift and Composer harden inbound mic vs native dictation", () => {
+test("mac-dictation.swift and Composer upgrade macOS dictation with SpeechAnalyzer while hardening stop and Windows path", () => {
   const swift = fs.readFileSync(path.join(ROOT, "electron", "mac-dictation.swift"), "utf8");
   assert.match(swift, /sessionGeneration/);
   assert.match(swift, /committed = ""/);
   assert.match(swift, /engine\.reset\(\)/);
   assert.match(swift, /hasPrefix\("start "\)/);
   assert.match(swift, /AVAudioEngineConfigurationChange/);
+  assert.match(swift, /#if compiler\(>=6\.2\)/);
+  assert.match(swift, /@available\(macOS 26\.0, \*\)/);
+  assert.match(swift, /DictationTranscriber/);
+  assert.match(swift, /SpeechTranscriber/);
+  assert.match(swift, /SpeechAnalyzer/);
+  assert.match(swift, /progressiveLongDictation/);
+  assert.match(swift, /cancelAndFinishNow\(\)/);
+  assert.match(swift, /AVAudioConverter/);
   assert.match(swift, /taskHint = \.dictation/);
+  assert.match(swift, /supportsOnDeviceRecognition/);
 
   const main = fs.readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8");
-  assert.match(main, /\bMenu\b/);
-  assert.match(main, /ipcMain\.handle\("mic:dictate-native"/);
-  assert.match(main, /ipcMain\.handle\("mic:dictate-native-stop"/);
-  assert.match(main, /process\.platform !== "darwin"/);
-  assert.match(main, /Menu\.sendActionToFirstResponder\("startDictation:"\)/);
-  assert.match(main, /Menu\.sendActionToFirstResponder\("stopDictation:"\)/);
-  assert.match(main, /win\.focusOnWebView\(\)/);
+  assert.doesNotMatch(main, /mic:dictate-native/);
+  assert.doesNotMatch(main, /startDictation:/);
 
   const preload = fs.readFileSync(path.join(ROOT, "electron", "preload.ts"), "utf8");
-  assert.match(preload, /micDictateNative/);
-  assert.match(preload, /micDictateNativeStop/);
-
-  const envTypes = fs.readFileSync(path.join(ROOT, "src", "vite-env.d.ts"), "utf8");
-  assert.match(envTypes, /micDictateNative\?:/);
-  assert.match(envTypes, /micDictateNativeStop\?:/);
+  assert.doesNotMatch(preload, /micDictateNative/);
 
   const composer = fs.readFileSync(path.join(ROOT, "src", "ui", "Composer.tsx"), "utf8");
   assert.match(composer, /onCompositionStart=\{/);
-  assert.match(composer, /onCompositionUpdate=\{/);
-  assert.match(composer, /onCompositionEnd=\{/);
-  assert.match(composer, /onBlur=\{\(\) => \{\s*if \(nativeDictationRef\.current\) void stopMic\(\);\s*\}\}/);
-  assert.match(composer, /nativeDictationRef/);
-  assert.match(composer, /usedNativeCompositionRef/);
-  assert.match(composer, /composingRef/);
-  assert.match(composer, /const isMacPlatform = \(\) => \/Mac\/i\.test\(navigator\.platform\);/);
-  assert.match(composer, /nativeDictationRef\.current = true;[\s\S]{0,120}recordingRef\.current = true;[\s\S]{0,120}setRecording\(true\)/);
-  assert.match(composer, /micDictateNativeStop/);
-  assert.match(composer, /const stopNative = isMacPlatform\(\);[\s\S]{0,80}if \(recordingRef\.current \|\| stopNative\) void stopMic\(stopNative\);/);
-  assert.match(composer, /onMouseDown=\{\(event\) => event\.preventDefault\(\)\}/);
   assert.match(composer, /!event\.nativeEvent\.isComposing/);
-  assert.match(composer, /const stopMic = async \(forceNativeStop = false\) => \{[\s\S]{0,420}micEpoch\.current \+= 1;/);
+  assert.match(composer, /const stopMic = async \(\) => \{[\s\S]{0,220}micEpoch\.current \+= 1;/);
 });
 
 test("closeBrowser closes all browser tabs and workshop, and SessionPane header toggles it", () => {

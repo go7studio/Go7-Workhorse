@@ -1,4 +1,4 @@
-import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, protocol, safeStorage, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, crashReporter, dialog, ipcMain, nativeImage, nativeTheme, protocol, safeStorage, session, shell, systemPreferences } from "electron";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1924,27 +1924,6 @@ app.whenReady().then(async () => {
           : "granted",
     }),
   );
-  ipcMain.handle("mic:dictate-native", (event) => {
-    if (process.platform !== "darwin") {
-      return { ok: false as const, reason: "Native macOS dictation is only available on macOS." };
-    }
-    const win = BrowserWindow.fromWebContents(event.sender);
-    if (win && !win.isDestroyed()) {
-      if (!win.isFocused()) win.focus();
-      win.focusOnWebView();
-      event.sender.focus();
-    }
-    Menu.sendActionToFirstResponder("startDictation:");
-    return { ok: true as const };
-  });
-  ipcMain.handle("mic:dictate-native-stop", (event) => {
-    if (process.platform !== "darwin") return false;
-    const win = BrowserWindow.fromWebContents(event.sender);
-    if (win && !win.isDestroyed()) {
-      Menu.sendActionToFirstResponder("stopDictation:");
-    }
-    return true;
-  });
   ipcMain.handle("mic:dictate-start", (event, raw: unknown) => {
     const requested = typeof raw === "string" ? raw.trim() : "";
     const deviceId = requested || readMicrophoneId();

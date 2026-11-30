@@ -170,6 +170,9 @@ import {
   projectForSpawn,
 } from "./project";
 import { isParentTakeoverTool, isWriteToolTitle, projectEdits, workerChangedFiles, writePathFromToolEvent } from "./project-edits";
+import { isGrokBotModel, isGrokBotName } from "./custom-http-identity";
+import { workerCanReassign, workerCanRetry } from "./orchestration-ui";
+import { assessWorkerVerification, unverifiedResult, verificationFromExec } from "./worker-verify";
 import { GEMINI_LOGIN_REMOVED, isProviderId, providerById } from "./providers";
 import { requiredSkillNotInstalled, sameDeskSkills, settleSpawnSkillReads, skillsForAutoLoad } from "./skills-catalog";
 import { withSkillDiscoveryHint } from "./skill-suggestions";
@@ -286,7 +289,7 @@ import {
   restoredChromeAccessPrompt,
 } from "./background-browser";
 import { browserControlRefusal } from "./browser-access";
-import { applyVendorBackgroundTask } from "./vendor-tasks";
+import { applyVendorBackgroundTask, dismissVendorTaskInList, stopVendorTaskInList } from "./vendor-tasks";
 import {
   applyCompactUsage,
   formatCompactLine,
@@ -607,6 +610,13 @@ export type Store = AppState & {
   setSpawnAllowlist: (ids: string[] | undefined) => void;
   /** Pick an interrupted worker back up. Returns why not, when it cannot. */
   resumeAgentRun: (sessionId: string) => { ok: boolean; message: string };
+  /** Re-run a failed, timed-out, or cancelled worker slice cleanly from its brief. */
+  retryAgentRun: (sessionId: string) => { ok: boolean; message: string };
+  /** Reassign an idle/stopped worker slice onto another vendor/model slot. */
+  reassignAgentRun: (
+    sessionId: string,
+    target: { provider: ProviderId; model: string; effort?: EffortLevel | null; customBotId?: string },
+  ) => { ok: boolean; message: string };
   createCustomBot: () => string | null;
   installCustomBot: (draft: CustomLlm) => { ok: boolean; created: boolean; bot?: PublicBotCard; error?: string };
   deleteCustomBot: (id: string) => void;
@@ -641,6 +651,8 @@ export type Store = AppState & {
   requestEditLastPrompt: (sessionId?: string) => void;
   clearEditMessage: () => void;
   cancelRun: (sessionId?: string) => void;
+  stopVendorTask: (sessionId: string, taskId: string) => void;
+  dismissVendorTask: (sessionId: string, taskId: string) => void;
   setMode: (mode: PermissionMode) => void;
   setDeskAccess: (patch: Partial<DeskAccess>) => void;
   setSandbox: (sandbox: SandboxProfile) => void;
@@ -1465,6 +1477,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const grokUsagePending = useRef<Record<string, UsageDraft[]>>({});
   const grokContextSeen = useRef<Record<string, number>>({});
   const turnIdleTimer = useRef<Record<string, number>>({});
+  const verifyingRunRef = useRef<Set<string>>(new Set());
   const turnIdleStopReason = useRef<Record<string, string | undefined>>({});
   const pendingIdleClose = useRef<Record<string, () => void>>({});
   const redirectedAssistant = useRef<Record<string, string>>({});
@@ -4398,6 +4411,143 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     return { ok: true, message: "Resumed." };
   }, [send]);
+
+  const rerunWorkerWithTarget = useCallback(
+    (
+      sessionId: string,
+      target?: { provider: ProviderId; model: string; effort?: EffortLevel | null; customBotId?: string },
+    ): { ok: boolean; message: string } => {
+      const snapshot = stateRef.current;
+      const child = snapshot.sessions.find((item) => item.id === sessionId);
+      if (!child) return { ok: false, message: "That chat is gone." };
+      if (!child.agentRun) return { ok: false, message: "This chat is not a worker." };
+      if (child.agentRun.status === "running" || child.status === "running") {
+        return { ok: false, message: "It is already running." };
+      }
+      if (target) {
+        if (target.provider === "gemini") {
+          return { ok: false, message: GEMINI_LOGIN_REMOVED };
+        }
+        const matchedBot =
+          target.provider === "custom" && target.customBotId
+            ? snapshot.settings.customBots.find((bot) => bot.id === target.customBotId)
+            : undefined;
+        if (isGrokBotModel(target.model) || (matchedBot && isGrokBotName(matchedBot.name))) {
+          return { ok: false, message: "Grok Bot cannot be assigned as a worker." };
+        }
+        if (!workerCanReassign(child)) {
+          return { ok: false, message: "Only a failed, timed-out, cancelled, or interrupted worker can be reassigned." };
+        }
+      } else if (!workerCanRetry(child) && child.agentRun.status !== "interrupted") {
+        return { ok: false, message: "Only a failed, timed-out, cancelled, or interrupted worker can be retried." };
+      }
+
+      const brief = lastUserMessage(child)?.text?.trim();
+      if (!brief) return { ok: false, message: "This worker has no brief to retry from." };
+
+      const startedAt = Date.now();
+      setState((current) => ({
+        ...current,
+        sessions: current.sessions.map((item) => {
+          if (item.id === child.id) {
+            const switched = target
+              ? applySessionModelChange(item, {
+                  provider: target.provider,
+                  model: target.model,
+                  effort: target.effort !== undefined ? target.effort : item.effort,
+                  customBotId: target.customBotId,
+                })
+              : item;
+            return {
+              ...switched,
+              vendorSessionId: undefined,
+              vendorProvider: undefined,
+              agentRun: item.agentRun
+                ? {
+                    ...item.agentRun,
+                    status: "running" as const,
+                    startedAt,
+                    finishedAt: undefined,
+                    error: undefined,
+                    verification: undefined,
+                  }
+                : undefined,
+            };
+          }
+          if (item.id === child.parentId && item.lineup) {
+            return {
+              ...item,
+              lineup: {
+                ...item.lineup,
+                notifiedAt: undefined,
+                rows: item.lineup.rows.map((row) =>
+                  row.childId === child.id
+                    ? {
+                        ...row,
+                        status: "running" as const,
+                        startedAt,
+                        finishedAt: undefined,
+                        error: undefined,
+                        report: undefined,
+                        ...(target ? { vendor: target.provider, model: target.model } : {}),
+                      }
+                    : row,
+                ),
+              },
+            };
+          }
+          return item;
+        }),
+      }));
+
+      const launch = () => send(brief, { sessionId: child.id, hideUser: true });
+      const environment = child.environment;
+      if (environment?.kind === "worktree" && environment.gitRoot && window.workhorse?.ensureWorktree) {
+        const failEnsure = (error: string) => {
+          const finishedAt = Date.now();
+          setState((current) => ({
+            ...current,
+            sessions: current.sessions.map((item) => {
+              if (item.id === child.id && item.agentRun) {
+                return { ...item, agentRun: { ...item.agentRun, status: "failed" as const, finishedAt, error } };
+              }
+              if (item.id === child.parentId && item.lineup) {
+                return {
+                  ...item,
+                  lineup: {
+                    ...item.lineup,
+                    rows: item.lineup.rows.map((row) =>
+                      row.childId === child.id ? { ...row, status: "failed" as const, finishedAt, error } : row,
+                    ),
+                  },
+                };
+              }
+              return item;
+            }),
+          }));
+        };
+        void window.workhorse.ensureWorktree({ sessionId: child.id, root: environment.gitRoot }).then(
+          (result) => (result.ok ? launch() : failEnsure(result.message)),
+          (error: unknown) =>
+            failEnsure(`Could not prepare the worker folder: ${error instanceof Error ? error.message : String(error)}`),
+        );
+      } else {
+        launch();
+      }
+      return { ok: true, message: target ? "Reassigned." : "Retried." };
+    },
+    [send],
+  );
+
+  const retryAgentRun = useCallback((sessionId: string) => rerunWorkerWithTarget(sessionId), [rerunWorkerWithTarget]);
+
+  const reassignAgentRun = useCallback(
+    (
+      sessionId: string,
+      target: { provider: ProviderId; model: string; effort?: EffortLevel | null; customBotId?: string },
+    ) => rerunWorkerWithTarget(sessionId, target),
+    [rerunWorkerWithTarget],
+  );
 
   const resendFrom = useCallback(
     (messageId: string, text: string) => {
@@ -7680,8 +7830,41 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const ownershipError = unauthorizedFiles.length > 0
                 ? `Path ownership blocked completion: worker changed ${unauthorizedFiles.join(", ")}.`
                 : "";
-              const finalReport = ownershipError ? `${fallback}\n\n${ownershipError}`.trim() : fallback;
-              const reportedBlocked = workerReportedBlocked(fallback) || Boolean(ownershipError);
+              let verification: import("./types").AgentVerification | undefined;
+              let verifyError = "";
+              if (assignedVerifyCommand && !ownershipError && !workerReportedBlocked(fallback)) {
+                const observed = assessWorkerVerification(liveChild?.messages ?? [], assignedVerifyCommand);
+                if (observed) {
+                  verification = observed;
+                } else if (
+                  childCwd &&
+                  liveChild?.mode !== "plan" &&
+                  liveChild?.sandbox !== "read-only" &&
+                  window.workhorse?.runVerifyCommand
+                ) {
+                  verifyingRunRef.current.add(childId);
+                  try {
+                    const exec = await window.workhorse.runVerifyCommand({
+                      command: assignedVerifyCommand,
+                      cwd: childCwd,
+                      timeoutMs: 30_000,
+                    });
+                    verification = verificationFromExec(assignedVerifyCommand, exec);
+                  } finally {
+                    verifyingRunRef.current.delete(childId);
+                  }
+                } else {
+                  verification = unverifiedResult(assignedVerifyCommand);
+                }
+                if (verification.status === "failed") {
+                  const tail = verification.output?.replace(/\s+/g, " ").trim().slice(-200);
+                  verifyError = `Verification failed (exit ${verification.exitCode ?? "?"}): ${verification.command}${tail ? ` — ${tail}` : ""}`;
+                }
+              }
+              const extraError = [ownershipError, verifyError].filter(Boolean).join("\n");
+              const finalReport = extraError ? `${fallback}\n\n${extraError}`.trim() : fallback;
+              const reportedBlocked =
+                workerReportedBlocked(fallback) || Boolean(ownershipError) || verification?.status === "failed";
               setState((current) => {
                 const withReply = current.sessions.map((item) =>
                   item.id === childId
@@ -7692,6 +7875,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                               ...item.agentRun,
                               changedFiles,
                               conflictFiles: overlappingAgentFiles(current.sessions, childId, changedFiles),
+                              ...(verification ? { verification } : {}),
                             }
                           : undefined,
                         messages: item.messages.map((entry) =>
@@ -7713,7 +7897,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 const outcome = reportedBlocked ? "failed" as const : "completed" as const;
                 let sessions = applyChildIdleSync(withReply, childId, outcome, {
                   report: finalReport,
-                  ...(reportedBlocked ? { error: ownershipError || "Worker reported blocked." } : {}),
+                  ...(reportedBlocked ? { error: ownershipError || verifyError || "Worker reported blocked." } : {}),
                   correlationId: childCorrelationId,
                 });
                 sessions = settlePlanAssignment(sessions, parent.id, childId, outcome, finalReport);
@@ -9138,9 +9322,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           delete grokChunkTextModes.current[event.sessionId];
           const assistantId = grokAssistantId.current[event.sessionId];
           const liveRun = current.sessions.find((session) => session.id === event.sessionId)?.agentRun;
+          const holdForVerify = verifyingRunRef.current.has(event.sessionId);
           const holdForHandoff =
             liveRun?.status === "running" &&
-            (liveRun.budgetPhase === "verify" || liveRun.budgetPhase === "handoff");
+            (holdForVerify || liveRun.budgetPhase === "verify" || liveRun.budgetPhase === "handoff");
           let sessions = current.sessions.map((session) => {
             if (session.id !== event.sessionId) return session;
             const messages = finishOpenToolMessages(
@@ -9183,9 +9368,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const authFailed = session.provider === "cursor" && isCursorAuthRefusal(
               messages.find((message) => message.id === assistantId)?.text,
             );
-            const failed = safetyPaused || reportedBlocked || authFailed;
+            const turnVerification =
+              session.parentId &&
+              !holdForHandoff &&
+              !safetyPaused &&
+              !reportedBlocked &&
+              !authFailed &&
+              session.agentRun?.verifyCommand &&
+              !session.agentRun.verification
+                ? (assessWorkerVerification(messages, session.agentRun.verifyCommand) ??
+                    unverifiedResult(session.agentRun.verifyCommand))
+                : undefined;
+            const failed = safetyPaused || reportedBlocked || authFailed || turnVerification?.status === "failed";
             return applyVendorTurnIdle({
               ...session,
+              ...(turnVerification && session.agentRun
+                ? { agentRun: { ...session.agentRun, verification: turnVerification } }
+                : {}),
               scheduledRuns: (session.scheduledRuns ?? []).map((run) =>
                 run.status === "running"
                   ? { ...run, status: failed ? ("failed" as const) : ("completed" as const) }
@@ -9199,7 +9398,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const authFailed = finishedTurn?.provider === "cursor" && isCursorAuthRefusal(
             finishedTurn.messages.find((message) => message.id === assistantId)?.text,
           );
-          const failed = safetyPaused || reportedBlocked || authFailed;
+          const verifyFailed = finishedTurn?.agentRun?.verification?.status === "failed";
+          const failed = safetyPaused || reportedBlocked || authFailed || verifyFailed;
           sessions = withFinishedTurnSubagentStatus(
             sessions,
             event.sessionId,
@@ -9220,19 +9420,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 : failed || vendorQuit
                   ? ("failed" as const)
                   : ("completed" as const);
+            const verifyErr =
+              verifyFailed && finished.agentRun?.verification
+                ? `Verification failed (${finished.agentRun.verification.command}).`
+                : "";
             sessions = applyChildIdleSync(sessions, event.sessionId, childSettleStatus, {
               report: childReportText(finished),
               ...(turnCorrelationId ? { correlationId: turnCorrelationId } : {}),
               ...(turnRunStartedAt !== undefined ? { runStartedAt: turnRunStartedAt } : {}),
               ...(safetyPaused
                 ? { error: "Agent paused before completing its goal." }
-                : reportedBlocked
-                  ? { error: "Worker reported blocked." }
-                  : vendorQuit
-                    ? { error: denial || VENDOR_ENDED_UNFINISHED }
-                    : event.stopReason === "cancelled"
-                      ? { error: "Subagent was cancelled." }
-                      : {}),
+                : verifyErr
+                  ? { error: verifyErr }
+                  : reportedBlocked
+                    ? { error: "Worker reported blocked." }
+                    : vendorQuit
+                      ? { error: denial || VENDOR_ENDED_UNFINISHED }
+                      : event.stopReason === "cancelled"
+                        ? { error: "Subagent was cancelled." }
+                        : {}),
             });
             const admitted = shouldJoinAfterChildSettle(childSettleStatus)
               ? joinAdmit(sessions, finished.parentId, current, plansRef.current)
@@ -10567,6 +10773,36 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const stopVendorTask = useCallback((sessionId: string, taskId: string) => {
+    const snapshot = stateRef.current;
+    const owner = snapshot.sessions.find((item) => item.id === sessionId);
+    const target = owner?.vendorTasks?.find((task) => task.id === taskId);
+    if (!owner || !target) return;
+    if (target.status === "running") {
+      cancelVendorSession(owner);
+    }
+    const now = Date.now();
+    setState((current) => ({
+      ...current,
+      sessions: current.sessions.map((session) => {
+        if (session.id !== sessionId) return session;
+        const vendorTasks = stopVendorTaskInList(session.vendorTasks, taskId, now);
+        return vendorTasks === session.vendorTasks ? session : { ...session, vendorTasks };
+      }),
+    }));
+  }, []);
+
+  const dismissVendorTask = useCallback((sessionId: string, taskId: string) => {
+    setState((current) => ({
+      ...current,
+      sessions: current.sessions.map((session) => {
+        if (session.id !== sessionId) return session;
+        const vendorTasks = dismissVendorTaskInList(session.vendorTasks, taskId);
+        return vendorTasks === session.vendorTasks ? session : { ...session, vendorTasks };
+      }),
+    }));
+  }, []);
+
   const quit = useCallback(() => {
     void window.workhorse?.quit();
   }, []);
@@ -10660,6 +10896,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setMissionCaps,
       setSpawnAllowlist,
       resumeAgentRun,
+      retryAgentRun,
+      reassignAgentRun,
       createCustomBot,
       installCustomBot,
       deleteCustomBot,
@@ -10691,6 +10929,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       requestEditLastPrompt,
       clearEditMessage,
       cancelRun,
+      stopVendorTask,
+      dismissVendorTask,
       setMode,
       setDeskAccess,
       setSandbox,
@@ -10826,6 +11066,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setMissionCaps,
       setSpawnAllowlist,
       resumeAgentRun,
+      retryAgentRun,
+      reassignAgentRun,
       createCustomBot,
       installCustomBot,
       deleteCustomBot,
@@ -10857,6 +11099,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       requestEditLastPrompt,
       clearEditMessage,
       cancelRun,
+      stopVendorTask,
+      dismissVendorTask,
       setMode,
       setDeskAccess,
       setSandbox,

@@ -12,6 +12,7 @@ import { normalizeScheduledRuns } from "./schedule";
 import { normalizeLineup } from "./lineup";
 import { normalizePlanRun } from "./plan";
 import { normalizeAgentRun, workerNameFromTitle } from "./subagents";
+import { normalizeVendorTasks } from "./vendor-tasks";
 import { closeOpenTurn, normalizeLedger } from "./session-ledger";
 import { normalizePortableCheckpoint } from "./portable-compaction";
 import { normalizeRoutingDecision } from "./routing";
@@ -414,6 +415,11 @@ export function normalizeSession(raw: unknown, liveRunIds?: ReadonlySet<string>)
       : {}),
     lineup: normalizeLineup(record.lineup),
     planRun: normalizePlanRun(record.planRun),
+    ...(() => {
+      const stillLive = typeof record.id === "string" && liveRunIds ? liveRunIds.has(record.id) : false;
+      const vendorTasks = normalizeVendorTasks(record.vendorTasks, stillLive);
+      return vendorTasks ? { vendorTasks } : {};
+    })(),
     routingMode: record.routingMode === "auto" ? "auto" : "manual",
     routingDecision: normalizeRoutingDecision(record.routingDecision),
     crewModes: (() => {

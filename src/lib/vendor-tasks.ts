@@ -21,10 +21,13 @@ export type VendorBackgroundTask = {
   endedAt?: number;
   toolCallId?: string;
   command?: string;
+  outputTail?: string;
 };
 
 const NAME_LIMIT = 96;
 const KEEP_FINISHED = 8;
+const MAX_RUNNING = 16;
+const OUTPUT_TAIL_LIMIT = 600;
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -125,6 +128,12 @@ function toolCallIdOf(update: Record<string, unknown>, snapshot: Record<string, 
   );
 }
 
+function clipOutputTail(value: unknown): string | undefined {
+  const raw = trimmed(value);
+  if (!raw) return undefined;
+  return raw.length <= OUTPUT_TAIL_LIMIT ? raw : raw.slice(-OUTPUT_TAIL_LIMIT).trimStart();
+}
+
 export function parseVendorBackgroundTask(update: unknown, now = Date.now()): VendorBackgroundTask | null {
   if (!update || typeof update !== "object") return null;
   const record = update as Record<string, unknown>;
@@ -136,6 +145,7 @@ export function parseVendorBackgroundTask(update: unknown, now = Date.now()): Ve
   const label = nameOf(kind, record, snapshot);
   const toolCallId = toolCallIdOf(record, snapshot);
   const command = trimmed(record.command) ?? trimmed(snapshot.command);
+  const outputTail = clipOutputTail(snapshot.output ?? snapshot.tail ?? record.output ?? record.tail);
   if (name === "task_backgrounded" || name === "taskBackgrounded") {
     return {
       id,
@@ -145,6 +155,7 @@ export function parseVendorBackgroundTask(update: unknown, now = Date.now()): Ve
       startedAt: parseEpochMs(record.start_time ?? record.startTime ?? snapshot.start_time ?? snapshot.startTime, now),
       ...(toolCallId ? { toolCallId } : {}),
       ...(command ? { command } : {}),
+      ...(outputTail ? { outputTail } : {}),
     };
   }
   if (name === "task_completed" || name === "taskCompleted") {
@@ -159,6 +170,7 @@ export function parseVendorBackgroundTask(update: unknown, now = Date.now()): Ve
       endedAt: endedAt >= startedAt ? endedAt : now,
       ...(toolCallId ? { toolCallId } : {}),
       ...(command ? { command } : {}),
+      ...(outputTail ? { outputTail } : {}),
     };
   }
   return null;
@@ -188,6 +200,7 @@ export function applyVendorBackgroundTask(
             kind: item.kind === "watcher" || incoming.kind === "watcher" ? "watcher" : "task",
             command: incoming.command || item.command,
             toolCallId: incoming.toolCallId || item.toolCallId,
+            outputTail: incoming.outputTail || item.outputTail,
           };
           return merged;
         });
@@ -222,4 +235,84 @@ export function vendorTaskStatusLabel(status: VendorTaskStatus): string {
   if (status === "killed") return "killed";
   if (status === "failed") return "failed";
   return "done";
+}
+
+export function normalizeVendorTasks(
+  raw: unknown,
+  stillRunning: boolean,
+  now = Date.now(),
+): VendorBackgroundTask[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const valid: VendorBackgroundTask[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const row = item as Record<string, unknown>;
+    const id = trimmed(row.id);
+    if (!id) continue;
+    const kind: VendorTaskKind = row.kind === "watcher" ? "watcher" : "task";
+    const name = clipName(trimmed(row.name) ?? (kind === "watcher" ? "Monitor" : "Task"));
+    const rawStatus = row.status;
+    const validStatus: VendorTaskStatus =
+      rawStatus === "running" || rawStatus === "completed" || rawStatus === "killed" || rawStatus === "failed"
+        ? rawStatus
+        : "completed";
+    if (validStatus === "running" && !stillRunning) continue;
+    const status: VendorTaskStatus = validStatus;
+    const startedAt =
+      typeof row.startedAt === "number" && Number.isFinite(row.startedAt) && row.startedAt > 0
+        ? Math.round(row.startedAt)
+        : now;
+    const endedAtRaw =
+      typeof row.endedAt === "number" && Number.isFinite(row.endedAt) && row.endedAt > 0
+        ? Math.round(row.endedAt)
+        : undefined;
+    const endedAt = status === "running" ? undefined : (endedAtRaw ?? now);
+    const toolCallId = trimmed(row.toolCallId);
+    const command = trimmed(row.command);
+    const outputTail = clipOutputTail(row.outputTail);
+    valid.push({
+      id,
+      kind,
+      name,
+      status,
+      startedAt,
+      ...(endedAt !== undefined ? { endedAt: endedAt >= startedAt ? endedAt : now } : {}),
+      ...(toolCallId ? { toolCallId } : {}),
+      ...(command ? { command } : {}),
+      ...(outputTail ? { outputTail } : {}),
+    });
+  }
+  if (valid.length === 0) return undefined;
+  const running = valid.filter((item) => item.status === "running").slice(-MAX_RUNNING);
+  const finished = valid.filter((item) => item.status !== "running").slice(-KEEP_FINISHED);
+  const keepIds = new Set([...running, ...finished].map((item) => item.id));
+  return valid.filter((item) => keepIds.has(item.id));
+}
+
+export function stopVendorTaskInList(
+  list: VendorBackgroundTask[] | undefined,
+  taskId: string,
+  now = Date.now(),
+): VendorBackgroundTask[] | undefined {
+  if (!list?.length) return list;
+  let changed = false;
+  const next = list.map((item) => {
+    if (item.id !== taskId || item.status !== "running") return item;
+    changed = true;
+    return {
+      ...item,
+      status: "killed" as const,
+      endedAt: Math.max(item.startedAt, now),
+    };
+  });
+  return changed ? next : list;
+}
+
+export function dismissVendorTaskInList(
+  list: VendorBackgroundTask[] | undefined,
+  taskId: string,
+): VendorBackgroundTask[] | undefined {
+  if (!list?.length) return undefined;
+  const next = list.filter((item) => item.id !== taskId || item.status === "running");
+  return next.length > 0 ? next : undefined;
 }

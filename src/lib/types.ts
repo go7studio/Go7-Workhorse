@@ -431,6 +431,8 @@ export type AgentRun = {
   doneWhen?: string;
   /** Exact shell command the worker should run before reporting complete. */
   verifyCommand?: string;
+  /** Recorded verification outcome when a slice defines verifyCommand. */
+  verification?: AgentVerification;
   /**
    * The access the desk handed this worker. A path-owned worker still launches
    * the vendor at Ask so writes reach preflight; the chat itself keeps this
@@ -485,6 +487,17 @@ export type FileLease = {
   path: string;
   fingerprint: string;
   claimedAt: number;
+};
+
+export type AgentVerificationStatus = "passed" | "failed" | "unverified" | "skipped";
+
+export type AgentVerification = {
+  command: string;
+  status: AgentVerificationStatus;
+  exitCode?: number;
+  output?: string;
+  source: "harness" | "worker-tool" | "missing";
+  checkedAt: number;
 };
 
 export type WorkhorseWorkerRun = AgentRun & { kind?: "workhorse" };

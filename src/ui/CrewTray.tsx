@@ -2,23 +2,28 @@ import { useEffect, useId, useRef, useState } from "react";
 import { crewActivity, crewIsLive, crewWorkers } from "../lib/crew-tray";
 import { toolIsFinished } from "../lib/grok-events";
 import { effortLabel, modelName } from "../lib/models";
-import { crewTrayCounts, workerFailureReason } from "../lib/orchestration-ui";
+import { crewTrayCounts, workerCanReassign, workerCanRetry, workerFailureReason } from "../lib/orchestration-ui";
 import { deskInk } from "../lib/settings";
 import { useStoreSelector, type Store } from "../lib/store";
 import type { Session } from "../lib/types";
+import { formatVerificationBadge } from "../lib/worker-verify";
 import { crewDotKind } from "./ChatRow";
 import { HorseStatus } from "./HorseStatus";
 import { MessageBody } from "./MessageBody";
+import { ReassignMenu } from "./ReassignMenu";
 
 function selectCrew(store: Store) {
   const parentId = store.activeSessionId;
   return { parentId, workers: parentId ? crewWorkers(store.sessions, parentId) : [],
     settings: store.settings, send: store.send, cancelRun: store.cancelRun,
-    resumeAgentRun: store.resumeAgentRun, selectSession: store.selectSession };
+    resumeAgentRun: store.resumeAgentRun, retryAgentRun: store.retryAgentRun,
+    reassignAgentRun: store.reassignAgentRun, selectSession: store.selectSession };
 }
 function sameCrew(a: ReturnType<typeof selectCrew>, b: ReturnType<typeof selectCrew>) {
   return a.parentId === b.parentId && a.settings === b.settings && a.send === b.send &&
-    a.cancelRun === b.cancelRun && a.resumeAgentRun === b.resumeAgentRun && a.selectSession === b.selectSession &&
+    a.cancelRun === b.cancelRun && a.resumeAgentRun === b.resumeAgentRun &&
+    a.retryAgentRun === b.retryAgentRun && a.reassignAgentRun === b.reassignAgentRun &&
+    a.selectSession === b.selectSession &&
     a.workers.length === b.workers.length && a.workers.every((worker, i) => worker === b.workers[i]);
 }
 
@@ -76,14 +81,40 @@ export function CrewTray() {
     </div>
     <div id={listId} className="crew-tray-list" inert={!open} aria-hidden={!open}>
       {live.length > 0 ? <button type="button" className="tiny" onClick={() => live.forEach((item) => desk.cancelRun(item.id))}>Stop all workers</button> : null}
-      {desk.workers.map((item) => <div className="crew-tray-row" key={item.id}>
-        <button type="button" className="crew-tray-worker" onClick={() => setSelected(item.id)}>
-          {horse(item)}<span className="crew-tray-copy"><strong>{item.title}</strong><span>{brain(item)}</span><span className={`crew-tray-activity${item.agentRun?.status === "failed" ? " failed" : ""}`}>{crewActivity(item)}</span></span>
-        </button>
-        {item.status === "needs-input" ? <button type="button" className="tiny crew-tray-answer" aria-label={`Answer ${item.title}`} onClick={() => { setOpen(false); desk.selectSession(item.id); }}>Answer</button> : null}
-        {item.agentRun?.status === "interrupted" ? <button type="button" className="tiny" aria-label={`Resume ${item.title}`} onClick={() => desk.resumeAgentRun(item.id)}>Resume</button> : null}
-        {crewIsLive(item) ? <button type="button" className="tiny" aria-label={`Stop ${item.title}`} onClick={() => desk.cancelRun(item.id)}>Stop</button> : null}
-      </div>)}
+      {desk.workers.map((item) => {
+        const badge = formatVerificationBadge(item.agentRun?.verification);
+        return (
+          <div className="crew-tray-row" key={item.id}>
+            <button type="button" className="crew-tray-worker" onClick={() => setSelected(item.id)}>
+              {horse(item)}
+              <span className="crew-tray-copy">
+                <span className="crew-tray-title">
+                  <strong>{item.title}</strong>
+                  {badge ? <span className={`verify-badge ${badge.tone}`} title={badge.title}>{badge.label}</span> : null}
+                </span>
+                <span>{brain(item)}</span>
+                <span className={`crew-tray-activity${item.agentRun?.status === "failed" ? " failed" : ""}`}>{crewActivity(item)}</span>
+              </span>
+            </button>
+            {item.status === "needs-input" ? <button type="button" className="tiny crew-tray-answer" aria-label={`Answer ${item.title}`} onClick={() => { setOpen(false); desk.selectSession(item.id); }}>Answer</button> : null}
+            {item.agentRun?.status === "interrupted" ? <button type="button" className="tiny" aria-label={`Resume ${item.title}`} onClick={() => desk.resumeAgentRun(item.id)}>Resume</button> : null}
+            {workerCanRetry(item) ? <button type="button" className="tiny" aria-label={`Retry ${item.title}`} onClick={() => desk.retryAgentRun(item.id)}>Retry</button> : null}
+            {workerCanReassign(item) ? (
+              <ReassignMenu
+                worker={item}
+                onReassign={(candidate) =>
+                  desk.reassignAgentRun(item.id, {
+                    provider: candidate.provider,
+                    model: candidate.model,
+                    customBotId: candidate.customBotId,
+                  })
+                }
+              />
+            ) : null}
+            {crewIsLive(item) ? <button type="button" className="tiny" aria-label={`Stop ${item.title}`} onClick={() => desk.cancelRun(item.id)}>Stop</button> : null}
+          </div>
+        );
+      })}
     </div>
     {worker ? <dialog ref={dialog} className="crew-conversation" aria-label={worker.title} onCancel={() => setSelected(null)} onClick={(event) => { if (event.target === event.currentTarget) setSelected(null); }}>
       <div className="crew-conversation-inner">
@@ -92,12 +123,29 @@ export function CrewTray() {
           {worker.status === "needs-input" ? <button type="button" className="tiny crew-tray-answer" onClick={() => { setSelected(null); desk.selectSession(worker.id); }}>Answer</button> : null}
           {crewIsLive(worker) ? <button type="button" className="tiny" onClick={() => desk.cancelRun(worker.id)}>Stop</button> : null}
           {workerRun?.status === "interrupted" ? <button type="button" className="tiny" onClick={() => desk.resumeAgentRun(worker.id)}>Resume</button> : null}
+          {workerCanRetry(worker) ? <button type="button" className="tiny" onClick={() => desk.retryAgentRun(worker.id)}>Retry</button> : null}
+          {workerCanReassign(worker) ? (
+            <ReassignMenu
+              worker={worker}
+              onReassign={(candidate) =>
+                desk.reassignAgentRun(worker.id, {
+                  provider: candidate.provider,
+                  model: candidate.model,
+                  customBotId: candidate.customBotId,
+                })
+              }
+            />
+          ) : null}
           <button type="button" className="tiny" onClick={() => { setSelected(null); desk.selectSession(worker.id); }}>Open chat ↗</button>
           <button type="button" className="tiny" aria-label="Close worker preview" onClick={() => setSelected(null)}>×</button>
         </header>
-        {workerRun && (workerRoleTag(worker) || workerRun.paths?.length || workerRun.constraints?.length || workerRun.status === "failed") ? (
+        {workerRun && (workerRoleTag(worker) || workerRun.paths?.length || workerRun.constraints?.length || workerRun.verification || workerRun.status === "failed") ? (
           <div className="crew-modal-meta">
             {workerRoleTag(worker) ? <span className="crew-modal-pill">{workerRoleTag(worker)}</span> : null}
+            {(() => {
+              const badge = formatVerificationBadge(workerRun.verification);
+              return badge ? <span className={`verify-badge ${badge.tone}`} title={badge.title}>{badge.label}</span> : null;
+            })()}
             {workerRun.paths?.length ? <span className="crew-modal-field">Paths: {workerRun.paths.join(" · ")}</span> : null}
             {workerRun.constraints?.length ? <span className="crew-modal-field">{workerRun.constraints.join(" · ")}</span> : null}
             {workerRun.status === "failed" ? <span className="crew-modal-error">{workerFailureReason(worker)}</span> : null}

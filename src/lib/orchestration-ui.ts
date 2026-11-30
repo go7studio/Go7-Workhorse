@@ -1,6 +1,11 @@
 import { crewTurnInFlight } from "./crew-live";
+import { customBotEnabled } from "./custom-bots";
+import { isGrokBotModel, isGrokBotName, isGrokBotUrl } from "./custom-http-identity";
 import { collapseToolText, splitToolLine } from "./grok-events";
-import type { ChatMessage, CustomBot, Session } from "./types";
+import { defaultModel } from "./models";
+import { providerById } from "./providers";
+import { vendorLabel } from "./settings";
+import type { ChatMessage, CustomBot, ProviderId, Session, Settings } from "./types";
 import { leftoverPercentForKey, type WatchPlans } from "./watch";
 
 function titleCaseWord(word: string): string {
@@ -177,4 +182,78 @@ export function sortActivityWorkers(workers: Session[]): Session[] {
     if (diff !== 0) return diff;
     return sessionLastAt(b) - sessionLastAt(a);
   });
+}
+
+const RETRYABLE_RUN_STATUSES = new Set(["failed", "timed-out", "cancelled", "budget-exceeded"]);
+
+export function workerCanRetry(
+  session: Pick<Session, "status" | "agentRun" | "messages"> | null | undefined,
+): boolean {
+  if (!session?.agentRun) return false;
+  if (crewTurnInFlight(session)) return false;
+  if (RETRYABLE_RUN_STATUSES.has(session.agentRun.status)) return true;
+  return session.agentRun.verification?.status === "failed";
+}
+
+export function workerCanReassign(
+  session: Pick<Session, "status" | "agentRun" | "messages"> | null | undefined,
+): boolean {
+  if (!session?.agentRun) return false;
+  if (crewTurnInFlight(session)) return false;
+  if (workerCanRetry(session)) return true;
+  return session.agentRun.status === "interrupted";
+}
+
+export type ReassignCandidate = {
+  key: string;
+  provider: ProviderId;
+  model: string;
+  customBotId?: string;
+  label: string;
+  badge: string;
+};
+
+const REASSIGN_STOCK_VENDORS: ReadonlyArray<Exclude<ProviderId, "custom" | "gemini">> = [
+  "grok",
+  "codex",
+  "claude",
+  "cursor",
+];
+
+export function reassignCandidates(
+  worker: Pick<Session, "provider" | "model" | "customBotId">,
+  settings: Pick<Settings, "llms" | "customBots">,
+  plans: WatchPlans,
+): ReassignCandidate[] {
+  const out: ReassignCandidate[] = [];
+  for (const vendor of REASSIGN_STOCK_VENDORS) {
+    const link = settings.llms[vendor];
+    if (!link?.connected || link?.enabled === false) continue;
+    const model = defaultModel(vendor).id;
+    if (worker.provider === vendor && !worker.customBotId) continue;
+    const label = vendorLabel(vendor, link) || providerById(vendor).name;
+    out.push({
+      key: `${vendor}:${model}`,
+      provider: vendor,
+      model,
+      label,
+      badge: vendorLeftoverBadge(vendor, plans, settings),
+    });
+  }
+  for (const bot of settings.customBots) {
+    if (!customBotEnabled(bot)) continue;
+    const model = bot.model?.trim();
+    if (!model) continue;
+    if (isGrokBotUrl(bot.baseUrl) || isGrokBotModel(model) || isGrokBotName(bot.name)) continue;
+    if (worker.provider === "custom" && worker.customBotId === bot.id) continue;
+    out.push({
+      key: `custom:${bot.id}`,
+      provider: "custom",
+      model,
+      customBotId: bot.id,
+      label: bot.name.trim() || model,
+      badge: vendorLeftoverBadge(`bot:${bot.id}`, plans, settings),
+    });
+  }
+  return out;
 }

@@ -924,7 +924,11 @@ export function SessionPane() {
         </div>
       ) : null}
       <div className="session-notices">
-        <VendorTasksStrip tasks={session.vendorTasks} />
+        <VendorTasksStrip
+          tasks={session.vendorTasks}
+          onStop={(taskId) => desk.stopVendorTask(session.id, taskId)}
+          onDismiss={(taskId) => desk.dismissVendorTask(session.id, taskId)}
+        />
         <BackgroundBrowserStrip
           sessions={session.backgroundBrowsers}
           onStop={(id) => {

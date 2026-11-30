@@ -3,7 +3,7 @@ import { crewWorkerLive } from "../lib/crew-live";
 import { crewActivity } from "../lib/crew-tray";
 import { collapseToolText, splitToolLine, toolIsFinished } from "../lib/grok-events";
 import { unsquashSentences } from "../lib/markdown";
-import { toolDetailPreview } from "../lib/orchestration-ui";
+import { toolDetailPreview, workerCanReassign, workerCanRetry } from "../lib/orchestration-ui";
 import { deskInk } from "../lib/settings";
 import { brainCaption, brainStamp } from "../lib/session";
 import { useStore, useStoreSelector, type Store } from "../lib/store";
@@ -28,7 +28,9 @@ import {
   type TranscriptBlock,
 } from "../lib/turns";
 import type { ChatMessage } from "../lib/types";
+import { formatVerificationBadge } from "../lib/worker-verify";
 import { MessageBody } from "./MessageBody";
+import { ReassignMenu } from "./ReassignMenu";
 import { TimeStamp } from "./TimeStamp";
 
 function toolStatusFailed(status: string | undefined): boolean {
@@ -220,7 +222,8 @@ function SubagentRow({
   const roleBadge = role === "auditor" ? "Auditor" : role === "helper" ? "Helper" : "";
   const paths = child?.agentRun?.paths;
   const constraints = child?.agentRun?.constraints;
-  const hasMeta = Boolean(roleBadge || planStep || paths?.length || constraints?.length);
+  const verifyBadge = formatVerificationBadge(child?.agentRun?.verification);
+  const hasMeta = Boolean(roleBadge || verifyBadge || planStep || paths?.length || constraints?.length);
   const liveLine = child && childLive ? crewActivity(child) : "";
   const showLiveLine = Boolean(liveLine && liveLine !== "No activity yet");
   return (
@@ -255,6 +258,7 @@ function SubagentRow({
           {hasMeta ? (
             <span className="subagent-meta">
               {roleBadge ? <span className="subagent-role">{roleBadge}</span> : null}
+              {verifyBadge ? <span className={`verify-badge ${verifyBadge.tone}`} title={verifyBadge.title}>{verifyBadge.label}</span> : null}
               {planStep ? <span className="subagent-task">{planStep.title}</span> : null}
               {paths?.length ? <span className="subagent-scope">Paths: {paths.join(" · ")}</span> : null}
               {constraints?.length ? <span className="subagent-scope">{constraints.join(" · ")}</span> : null}
@@ -270,6 +274,28 @@ function SubagentRow({
           >
             Resume
           </button>
+        ) : null}
+        {child && workerCanRetry(child) ? (
+          <button
+            type="button"
+            className="tiny subagent-resume"
+            title="Retry this worker slice cleanly from its brief"
+            onClick={() => store.retryAgentRun(child.id)}
+          >
+            Retry
+          </button>
+        ) : null}
+        {child && workerCanReassign(child) ? (
+          <ReassignMenu
+            worker={child}
+            onReassign={(candidate) =>
+              store.reassignAgentRun(child.id, {
+                provider: candidate.provider,
+                model: candidate.model,
+                customBotId: candidate.customBotId,
+              })
+            }
+          />
         ) : null}
       </div>
       <div className="subagent-thread-slot" aria-hidden={!open}>

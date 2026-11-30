@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { crewActivity, crewIsLive, crewWorkers } from "../lib/crew-tray";
 import { effortLabel, modelName } from "../lib/models";
-import { permissionCardSubject, sortActivityWorkers } from "../lib/orchestration-ui";
+import { permissionCardSubject, sortActivityWorkers, workerCanReassign, workerCanRetry } from "../lib/orchestration-ui";
 import { statForPath, type ProjectEdit } from "../lib/project-edits";
 import { providerById } from "../lib/providers";
 import { deskInk, vendorLabel } from "../lib/settings";
@@ -10,8 +10,10 @@ import { formatPermissionDetail, permissionActionLabel } from "../lib/tool-label
 import { formatWorked } from "../lib/turns";
 import type { PlanStepStatus, Session } from "../lib/types";
 import { groupVendorTasks, vendorTaskElapsedMs, vendorTaskStatusLabel } from "../lib/vendor-tasks";
+import { formatVerificationBadge } from "../lib/worker-verify";
 import { crewDotKind } from "./ChatRow";
 import { HorseStatus } from "./HorseStatus";
+import { ReassignMenu } from "./ReassignMenu";
 
 function stepGlyph(status: PlanStepStatus): string {
   if (status === "completed") return "✓";
@@ -251,6 +253,7 @@ export function ActivityPanel({
               const live = crewIsLive(item);
               const failed = !live && item.agentRun?.status === "failed";
               const role = workerRoleTag(item);
+              const badge = formatVerificationBadge(item.agentRun?.verification);
               const brain = [modelName(item.provider, item.model), effortLabel(item.effort)].filter(Boolean).join(" · ");
               const ink = deskInk(item, store.settings) || `var(--${item.provider})`;
               return (
@@ -259,6 +262,7 @@ export function ActivityPanel({
                     <HorseStatus kind={crewDotKind(item)} ink={ink} />
                     <strong>{item.title}</strong>
                     {role ? <span className="subagent-role">{role}</span> : null}
+                    {badge ? <span className={`verify-badge ${badge.tone}`} title={badge.title}>{badge.label}</span> : null}
                   </div>
                   <p className="activity-meta">{brain}</p>
                   <p className={`activity-detail${failed ? " failed" : ""}`}>{crewActivity(item)}</p>
@@ -279,6 +283,24 @@ export function ActivityPanel({
                       <button type="button" className="tiny" onClick={() => store.resumeAgentRun(item.id)}>
                         Resume
                       </button>
+                    ) : null}
+                    {workerCanRetry(item) ? (
+                      <button type="button" className="tiny" onClick={() => store.retryAgentRun(item.id)}>
+                        Retry
+                      </button>
+                    ) : null}
+                    {workerCanReassign(item) ? (
+                      <ReassignMenu
+                        worker={item}
+                        align="left"
+                        onReassign={(candidate) =>
+                          store.reassignAgentRun(item.id, {
+                            provider: candidate.provider,
+                            model: candidate.model,
+                            customBotId: candidate.customBotId,
+                          })
+                        }
+                      />
                     ) : null}
                     {live ? (
                       <button type="button" className="tiny" onClick={() => store.cancelRun(item.id)}>
@@ -316,6 +338,28 @@ export function ActivityPanel({
                   {task.command && task.command !== task.name ? (
                     <p className="activity-paths">{task.command}</p>
                   ) : null}
+                  {task.outputTail ? (
+                    <p className="activity-paths">{task.outputTail}</p>
+                  ) : null}
+                  <div className="activity-actions">
+                    {task.status === "running" ? (
+                      <button
+                        type="button"
+                        className="tiny"
+                        onClick={() => store.stopVendorTask(session.id, task.id)}
+                      >
+                        Stop
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="tiny"
+                        onClick={() => store.dismissVendorTask(session.id, task.id)}
+                      >
+                        Dismiss
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}

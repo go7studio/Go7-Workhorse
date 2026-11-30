@@ -82,10 +82,10 @@ test("toolDetailPreview returns stored toolDetail, long/uncollapsed detail, or b
   );
   assert.equal(
     toolDetailPreview({
-      text: "Read · completed — /Users/venomspike/workspace/Go7-Workhorse-github/src/ui/ActivityPanel.tsx",
+      text: "Read · completed — /workspace/project/repo/src/ui/ActivityPanel.tsx",
       toolStatus: "completed",
     }),
-    "/Users/venomspike/workspace/Go7-Workhorse-github/src/ui/ActivityPanel.tsx",
+    "/workspace/project/repo/src/ui/ActivityPanel.tsx",
   );
   assert.equal(toolDetailPreview({ text: "Read · completed — main.ts", toolStatus: "completed" }), "");
 });

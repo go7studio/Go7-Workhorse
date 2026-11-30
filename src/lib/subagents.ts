@@ -12,6 +12,8 @@ import { sessionExecutionCwd } from "./session-environment";
 import type {
   AgentRun,
   AgentRunEvent,
+  AgentVerification,
+  AgentVerificationStatus,
   BudgetPhase,
   CampaignPhase,
   ChatMessage,
@@ -3349,6 +3351,28 @@ export function interruptedWorkerError(environment?: SessionEnvironment, process
   return `${opening} The brief and the work are in ${where}. Resume from this chat. ${processes}`;
 }
 
+function normalizeAgentVerification(raw: unknown): AgentVerification | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const row = raw as Record<string, unknown>;
+  const command = typeof row.command === "string" ? row.command.trim() : "";
+  const status = row.status as AgentVerificationStatus | undefined;
+  const source = row.source as AgentVerification["source"] | undefined;
+  if (!command) return undefined;
+  if (status !== "passed" && status !== "failed" && status !== "unverified" && status !== "skipped") return undefined;
+  if (source !== "harness" && source !== "worker-tool" && source !== "missing") return undefined;
+  const checkedAt = typeof row.checkedAt === "number" && Number.isFinite(row.checkedAt) ? row.checkedAt : Date.now();
+  const exitCode = typeof row.exitCode === "number" && Number.isFinite(row.exitCode) ? Math.trunc(row.exitCode) : undefined;
+  const output = typeof row.output === "string" && row.output.trim() ? row.output.trim().slice(-600) : undefined;
+  return {
+    command,
+    status,
+    source,
+    checkedAt,
+    ...(exitCode !== undefined ? { exitCode } : {}),
+    ...(output ? { output } : {}),
+  };
+}
+
 export function normalizeAgentRun(
   raw: unknown,
   environment?: SessionEnvironment,
@@ -3377,6 +3401,7 @@ export function normalizeAgentRun(
   const verdict = normalizeJudgeVerdict(row.verdict);
   const judgeFailed = normalizeJudgeFailure(row.judgeFailed);
   const findings = normalizeWorkerFindings(row.findings);
+  const verification = normalizeAgentVerification(row.verification);
   return {
     status: interrupted ? "interrupted" : row.status as AgentRun["status"],
     startedAt: row.startedAt,
@@ -3421,6 +3446,7 @@ export function normalizeAgentRun(
     ...(Array.isArray(row.paths) ? { paths: normalizePathAllowlist(row.paths) } : {}),
     ...(typeof row.doneWhen === "string" && row.doneWhen.trim() ? { doneWhen: row.doneWhen.trim() } : {}),
     ...(typeof row.verifyCommand === "string" && row.verifyCommand.trim() ? { verifyCommand: row.verifyCommand.trim() } : {}),
+    ...(verification ? { verification } : {}),
     ...(Array.isArray(row.exclusions) ? { exclusions: row.exclusions.filter((item): item is string => typeof item === "string" && Boolean(item.trim())) } : {}),
     ...(findings ? { findings } : {}),
     ...(typeof row.correlationId === "string" && row.correlationId.trim() ? { correlationId: row.correlationId.trim() } : {}),

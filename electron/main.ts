@@ -91,7 +91,7 @@ import {
   protectStateCredentialsForSave,
 } from "./credential-store";
 import { DurableJobEngine } from "./job-engine";
-import { spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { detectRuntimesOnHost, startRuntimeTask } from "./agent-runtime-host";
 import { installLinkCommand, installReportMessage, installWorkhorseLink, workhorseExternalMcpLaunch, workhorseLinkGenericConfig, workhorseLinkGrokBotOneshot } from "./mcp-install";
 import { ensureGrokBotShim } from "./grok-bot-shim-host";
@@ -2588,6 +2588,105 @@ app.whenReady().then(async () => {
     const err = await shell.openPath(target);
     return !err;
   });
+  ipcMain.handle(
+    "desk:run-verify",
+    async (
+      event,
+      input: unknown,
+    ): Promise<{ ok: boolean; exitCode: number | null; output: string; timedOut: boolean }> => {
+      if (!fromDesk(event)) {
+        return { ok: false, exitCode: 1, output: "Unauthorized verify call.", timedOut: false };
+      }
+      const row = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+      const command = typeof row.command === "string" ? row.command.trim() : "";
+      const cwd = typeof row.cwd === "string" ? row.cwd.trim() : "";
+      if (!command) return { ok: false, exitCode: 1, output: "Missing verify command.", timedOut: false };
+      let validDir = false;
+      try {
+        validDir = Boolean(cwd && fs.existsSync(cwd) && fs.statSync(cwd).isDirectory());
+      } catch {
+        validDir = false;
+      }
+      if (!validDir) {
+        return { ok: false, exitCode: 1, output: "Invalid working directory for verify.", timedOut: false };
+      }
+      const rawTimeout = typeof row.timeoutMs === "number" && Number.isFinite(row.timeoutMs) ? row.timeoutMs : 30_000;
+      const timeoutMs = Math.max(2_000, Math.min(60_000, Math.round(rawTimeout)));
+      const shellBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
+      const shellArgs = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-lc", command];
+      return await new Promise((resolve) => {
+        let settled = false;
+        let timedOut = false;
+        let tail = "";
+        let killEscalation: NodeJS.Timeout | null = null;
+        const appendTail = (chunk: Buffer | string) => {
+          tail = (tail + chunk.toString()).slice(-4000);
+        };
+        let child: ChildProcess;
+        try {
+          child = spawn(shellBin, shellArgs, {
+            cwd,
+            env: deskToolEnv(),
+            stdio: ["ignore", "pipe", "pipe"],
+            detached: process.platform !== "win32",
+          });
+        } catch (err) {
+          resolve({
+            ok: false,
+            exitCode: 1,
+            output: err instanceof Error ? err.message : String(err),
+            timedOut: false,
+          });
+          return;
+        }
+        const finish = (exitCode: number | null) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (killEscalation) clearTimeout(killEscalation);
+          resolve({
+            ok: !timedOut && exitCode === 0,
+            exitCode,
+            output: tail.trim().slice(-600),
+            timedOut,
+          });
+        };
+        const timer = setTimeout(() => {
+          timedOut = true;
+          try {
+            if (process.platform !== "win32" && typeof child.pid === "number") {
+              process.kill(-child.pid, "SIGTERM");
+            } else {
+              child.kill();
+            }
+          } catch {
+            // ignore kill failure if already exited
+          }
+          killEscalation = setTimeout(() => {
+            try {
+              if (process.platform !== "win32" && typeof child.pid === "number") {
+                process.kill(-child.pid, "SIGKILL");
+              } else {
+                child.kill("SIGKILL");
+              }
+            } catch {
+              // ignore
+            }
+            finish(124);
+          }, 1000);
+        }, timeoutMs);
+        child.stdout?.on("data", appendTail);
+        child.stderr?.on("data", appendTail);
+        child.once("error", (err) => {
+          appendTail(err instanceof Error ? err.message : String(err));
+          finish(1);
+        });
+        child.once("close", (code) => {
+          finish(code);
+        });
+      });
+    },
+  );
   ipcMain.handle("localMedia:create", async (_event, input: unknown) => {
     const stateDir = path.join(app.getPath("userData"), "local-media-create");
     fs.mkdirSync(stateDir, { recursive: true });

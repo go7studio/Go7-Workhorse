@@ -106,6 +106,13 @@ contextBridge.exposeInMainWorld("workhorse", {
   missingFolders: (folders: string[]) => ipcRenderer.invoke("project:missing-folders", folders),
   openExternal: (href: string) => ipcRenderer.invoke("shell:open", href) as Promise<boolean>,
   openLocalHtml: (filePath: string) => ipcRenderer.invoke("desk:open-local-html", filePath) as Promise<boolean>,
+  runVerifyCommand: (input: { command: string; cwd: string; timeoutMs?: number }) =>
+    ipcRenderer.invoke("desk:run-verify", input) as Promise<{
+      ok: boolean;
+      exitCode: number | null;
+      output: string;
+      timedOut: boolean;
+    }>,
   fileDiff: (filePath: string, roots: string[] = [], created = false) =>
     ipcRenderer.invoke("project:file-diff", filePath, roots, created),
   armRewindCheckpoint: (input: { sessionId: string; userMessageId: string }) =>

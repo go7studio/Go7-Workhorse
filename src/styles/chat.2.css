@@ -4123,3 +4123,112 @@
 .activity-file-row:hover {
   background: var(--bg-hover);
 }
+
+.verify-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  margin-left: 4px;
+  border-radius: 999px;
+  font-size: var(--text-11);
+  font-weight: 560;
+  line-height: 1.4;
+  border: 1px solid var(--line);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.crew-tray-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.crew-tray-title > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.verify-badge.pass {
+  border-color: color-mix(in srgb, var(--ok, #22c55e) 40%, var(--line));
+  background: color-mix(in srgb, var(--ok, #22c55e) 12%, transparent);
+  color: var(--ok, #16a34a);
+}
+
+.verify-badge.fail {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+.verify-badge.warn {
+  border-color: color-mix(in srgb, var(--warn, #eab308) 45%, var(--line));
+  background: color-mix(in srgb, var(--warn, #eab308) 12%, transparent);
+  color: var(--warn, #ca8a04);
+}
+
+.reassign-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.reassign-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: var(--z-popover);
+  min-width: 190px;
+  max-width: 260px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-10);
+  background: var(--bg-solid);
+  box-shadow: var(--shadow);
+}
+
+.reassign-menu.left {
+  left: 0;
+  right: auto;
+}
+
+.reassign-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: var(--text-12);
+  text-align: left;
+  color: var(--text);
+}
+
+.reassign-item:hover {
+  background: var(--bg-hover);
+}
+
+.reassign-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reassign-badge {
+  flex: none;
+  font-size: var(--text-11);
+  color: var(--text-tertiary);
+}
+
+.vendor-task-btn {
+  margin-left: 2px;
+  padding: 1px 6px;
+}

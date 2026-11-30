@@ -3,9 +3,10 @@ import { enqueuePrompt } from "./chats";
 import { uid } from "./id";
 import { redactText } from "./learning-redact";
 import { boundWorkerReport, crewHasParentTakeover, missionCapError, normalizeMissionIteration, normalizePathAllowlist, normalizeWorkerFindings, parseWorkerFindings, withSubagentStatus, workerNameFromTitle, workerTaskTitle } from "./subagents";
-import type { AgentRun, ChatMessage, DeskLineup, DeskLineupRow, DeskLineupRowStatus, MissionIteration, Session, UsageEvent, WorkerFinding } from "./types";
+import type { AgentRun, AgentVerification, ChatMessage, DeskLineup, DeskLineupRow, DeskLineupRowStatus, MissionIteration, Session, UsageEvent, WorkerFinding } from "./types";
 import { formatSpendLine, sessionSpend } from "./usage";
 import { isVendorEmptyReply, isVendorRateLimitError, vendorEmptyReply } from "./vendor-bridge";
+import { formatVerificationJoinLine } from "./worker-verify";
 
 export const LINEUP_FINISHED_NOTICE = "All workers finished.";
 
@@ -390,6 +391,8 @@ export function lineupJoinPrompt(
     changed?: Record<string, string[]>;
     /** Files modified by more than one worker in this wave. */
     conflicts?: Record<string, string[]>;
+    /** Recorded verifyCommand results keyed by child session id. */
+    verifications?: Record<string, AgentVerification>;
   },
 ): string {
   const user = lineup?.userText?.trim() || "(unknown)";
@@ -429,6 +432,10 @@ export function lineupJoinPrompt(
     const conflicts = options?.conflicts?.[row.childId] ?? [];
     if (conflicts.length > 0) {
       lines.push(`conflicts: ${conflicts.join(", ")}`);
+    }
+    const verifyLine = formatVerificationJoinLine(options?.verifications?.[row.childId]);
+    if (verifyLine) {
+      lines.push(verifyLine);
     }
     // A slice that stopped short says why here, so the join is written from
     // the reason rather than from a report that trails off mid-sentence.
@@ -1074,11 +1081,13 @@ export function maybeEnqueueLineupJoin(
     : undefined;
   const changed: Record<string, string[]> = {};
   const conflicts: Record<string, string[]> = {};
+  const verifications: Record<string, AgentVerification> = {};
   for (const row of parent.lineup.rows) {
     const run = sessions.find((session) => session.id === row.childId)?.agentRun;
     const files = run?.changedFiles ?? [];
     if (files.length > 0) changed[row.childId] = files;
     if (run?.conflictFiles?.length) conflicts[row.childId] = run.conflictFiles;
+    if (run?.verification) verifications[row.childId] = run.verification;
   }
   const queued = enqueuePrompt(broken, parentId, {
     text: lineupJoinPrompt(parent.lineup, {
@@ -1088,6 +1097,7 @@ export function maybeEnqueueLineupJoin(
       ...(missionCap ? { missionCap } : {}),
       ...(Object.keys(changed).length > 0 ? { changed } : {}),
       ...(Object.keys(conflicts).length > 0 ? { conflicts } : {}),
+      ...(Object.keys(verifications).length > 0 ? { verifications } : {}),
     }),
     hideUser: true,
     joinAttempt: 1,

@@ -661,7 +661,10 @@ export const Composer = memo(function Composer({
   };
 
   const stopMic = async () => {
-    if (!recordingRef.current && !dictationRef.current && !recognitionRef.current && !recorderRef.current) return;
+    if (!recordingRef.current && !dictationRef.current && !startingMicRef.current && !recognitionRef.current && !recorderRef.current) {
+      return;
+    }
+    micEpoch.current += 1;
     recordingRef.current = false;
     dictationRef.current = false;
     setRecording(false);
@@ -781,7 +784,10 @@ export const Composer = memo(function Composer({
         setListenLevel(0.08);
         dictationRef.current = true;
         const started = await dictate();
-        if (epoch !== micEpoch.current) return;
+        if (epoch !== micEpoch.current) {
+          if (started.ok) void window.workhorse?.micDictateStop?.();
+          return;
+        }
         if (started.ok) {
           recordingRef.current = true;
           setRecording(true);
@@ -1129,6 +1135,11 @@ export const Composer = memo(function Composer({
           }}
           onMouseUp={noteVoiceCaret}
           onKeyUp={noteVoiceCaret}
+          onCompositionStart={() => {
+            if (recordingRef.current || dictationRef.current || startingMicRef.current) {
+              void stopMic();
+            }
+          }}
           onChange={(event) => {
             const next = event.target.value;
             valueRef.current = next;
@@ -1162,7 +1173,7 @@ export const Composer = memo(function Composer({
               pick(matches[active]);
               return;
             }
-            if (event.key === "Enter" && !event.shiftKey) {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
               submit(value, running && (event.altKey || event.metaKey) ? "steer" : "queue");
             }
@@ -1549,7 +1560,7 @@ export const Composer = memo(function Composer({
           aria-pressed={recording}
           title={recording ? "Stop listening" : "Listen"}
           onClick={() => {
-            if (recordingRef.current) void stopMic();
+            if (recordingRef.current || dictationRef.current || startingMicRef.current) void stopMic();
             else void startMic();
           }}
         >

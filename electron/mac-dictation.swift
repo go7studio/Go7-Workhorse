@@ -14,21 +14,97 @@ final class DeskDictation {
   private let recognizer: SFSpeechRecognizer
   private let engine = AVAudioEngine()
   private let queue = DispatchQueue(label: "workhorse.dictation")
+  private let requestLock = NSLock()
+  private var activeRequest: SFSpeechAudioBufferRecognitionRequest?
   private var request: SFSpeechAudioBufferRecognitionRequest?
   private var task: SFSpeechRecognitionTask?
   private var committed = ""
   private var listening = false
   private var paused = false
   private var tapped = false
+  private var sessionGeneration: UInt64 = 0
+  private var configObserver: NSObjectProtocol?
   private var lastLevel = Date.distantPast
 
   init(recognizer: SFSpeechRecognizer) {
     self.recognizer = recognizer
+    self.configObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange,
+      object: engine,
+      queue: nil
+    ) { [weak self] _ in
+      self?.queue.async {
+        self?.handleConfigurationChangeLocked()
+      }
+    }
+  }
+
+  deinit {
+    if let configObserver {
+      NotificationCenter.default.removeObserver(configObserver)
+    }
+  }
+
+  private func setActiveRequest(_ next: SFSpeechAudioBufferRecognitionRequest?) {
+    requestLock.lock()
+    activeRequest = next
+    requestLock.unlock()
+  }
+
+  private func appendBuffer(_ buffer: AVAudioPCMBuffer) {
+    requestLock.lock()
+    let target = activeRequest
+    requestLock.unlock()
+    target?.append(buffer)
   }
 
   func start() throws {
-    paused = false
-    if engine.isRunning { return }
+    try queue.sync {
+      sessionGeneration &+= 1
+      let generation = sessionGeneration
+      committed = ""
+      paused = false
+      listening = false
+      setActiveRequest(nil)
+      task?.cancel()
+      task = nil
+      request?.endAudio()
+      request = nil
+
+      if !engine.isRunning {
+        try installTapAndStartEngineLocked()
+      }
+      listenLocked(generation: generation)
+      emit(["type": "ready"])
+    }
+  }
+
+  func pause() {
+    queue.sync {
+      sessionGeneration &+= 1
+      paused = true
+      listening = false
+      committed = ""
+      setActiveRequest(nil)
+      task?.cancel()
+      task = nil
+      request?.endAudio()
+      request = nil
+      if engine.isRunning { engine.stop() }
+      if tapped {
+        engine.inputNode.removeTap(onBus: 0)
+        tapped = false
+      }
+      engine.reset()
+    }
+  }
+
+  private func installTapAndStartEngineLocked() throws {
+    if tapped {
+      engine.inputNode.removeTap(onBus: 0)
+      tapped = false
+    }
+    engine.reset()
     let input = engine.inputNode
     let format = input.outputFormat(forBus: 0)
     guard format.sampleRate > 0, format.channelCount > 0 else {
@@ -38,59 +114,62 @@ final class DeskDictation {
         userInfo: [NSLocalizedDescriptionKey: "The microphone has no audio format."]
       )
     }
-    if tapped {
-      input.removeTap(onBus: 0)
-      tapped = false
-    }
     input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-      self?.request?.append(buffer)
+      self?.appendBuffer(buffer)
       self?.emitLevel(buffer)
     }
     tapped = true
     engine.prepare()
     try engine.start()
-    listen()
-    emit(["type": "ready"])
   }
 
-  func pause() {
-    paused = true
+  private func handleConfigurationChangeLocked() {
+    guard !paused else { return }
+    sessionGeneration &+= 1
+    let generation = sessionGeneration
     listening = false
+    setActiveRequest(nil)
     task?.cancel()
     task = nil
     request?.endAudio()
     request = nil
     if engine.isRunning { engine.stop() }
-    if tapped {
-      engine.inputNode.removeTap(onBus: 0)
-      tapped = false
+    do {
+      try installTapAndStartEngineLocked()
+      listenLocked(generation: generation)
+      emit(["type": "ready"])
+    } catch {
+      paused = true
+      emit(["type": "error", "message": error.localizedDescription])
     }
   }
 
-  private func listen() {
-    queue.async {
-      guard !self.listening else { return }
-      self.listening = true
-      self.task?.cancel()
-      let next = SFSpeechAudioBufferRecognitionRequest()
-      next.shouldReportPartialResults = true
-      if #available(macOS 13, *) {
-        next.addsPunctuation = true
-      }
-      self.request = next
-      self.task = self.recognizer.recognitionTask(with: next) { [weak self] result, error in
-        self?.handle(result: result, error: error)
+  private func listenLocked(generation: UInt64) {
+    guard !paused, !listening, generation == sessionGeneration else { return }
+    listening = true
+    task?.cancel()
+    let next = SFSpeechAudioBufferRecognitionRequest()
+    next.shouldReportPartialResults = true
+    if #available(macOS 13, *) {
+      next.addsPunctuation = true
+    }
+    request = next
+    setActiveRequest(next)
+    task = recognizer.recognitionTask(with: next) { [weak self] result, error in
+      self?.queue.async {
+        self?.handleLocked(generation: generation, result: result, error: error)
       }
     }
   }
 
-  private func handle(result: SFSpeechRecognitionResult?, error: Error?) {
+  private func handleLocked(generation: UInt64, result: SFSpeechRecognitionResult?, error: Error?) {
+    guard generation == sessionGeneration, !paused else { return }
     if let result {
       let text = joined(result.bestTranscription.formattedString)
       emit(["type": result.isFinal ? "final" : "partial", "text": text])
       if result.isFinal {
         committed = text
-        scheduleRestart()
+        scheduleRestartLocked(generation: generation)
         return
       }
     }
@@ -98,19 +177,20 @@ final class DeskDictation {
     let ns = error as NSError
     if ns.code == 216 || ns.code == 301 { return }
     if ns.domain == "kAFAssistantErrorDomain" && (ns.code == 1110 || ns.code == 203 || ns.code == 209) {
-      scheduleRestart()
+      scheduleRestartLocked(generation: generation)
       return
     }
     emit(["type": "error", "message": ns.localizedDescription])
   }
 
-  private func scheduleRestart() {
+  private func scheduleRestartLocked(generation: UInt64) {
     queue.asyncAfter(deadline: .now() + 0.2) {
-      if self.paused { return }
+      guard generation == self.sessionGeneration, !self.paused else { return }
       self.listening = false
+      self.setActiveRequest(nil)
       self.task = nil
       self.request = nil
-      self.listen()
+      self.listenLocked(generation: generation)
     }
   }
 
@@ -204,7 +284,7 @@ let desk = DeskDictation(recognizer: recognizer)
 DispatchQueue.global(qos: .userInitiated).async {
   while let line = readLine() {
     let command = line.trimmingCharacters(in: .whitespacesAndNewlines)
-    if command == "start" {
+    if command == "start" || command.hasPrefix("start ") {
       DispatchQueue.main.async {
         do {
           try desk.start()

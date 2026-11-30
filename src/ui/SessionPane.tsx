@@ -54,7 +54,7 @@ import { TerminalPane } from "./TerminalPane";
 const WorkshopPanel = lazy(() =>
   import("./WorkshopPanel").then((mod) => ({ default: mod.WorkshopPanel })),
 );
-import { closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
+import { closeBrowser, closeBrowserPage, closeBrowserPages, openBrowserPage, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
 import { ViewerPanel } from "./ViewerPanel";
 import { pinNoticesDock } from "../lib/session-dock";
 import { presetOn } from "../lib/environment-presets";
@@ -746,6 +746,7 @@ export function SessionPane() {
     if (activityOpen && !activityOut) closeActivityPane();
     else openActivity();
   };
+  const browserOpen = browser.pages.length > 0 || browser.workshop;
   const openBrowser = () => {
     if (!browser.workshop && browser.pages.length === 0) {
       openBrowserPage({ id: "start", title: "New tab" });
@@ -753,6 +754,10 @@ export function SessionPane() {
     }
     const showing = browser.activeId === "workshop" ? browser.workshop : browser.pages.some((page) => page.id === browser.activeId);
     selectBrowserPage(showing ? browser.activeId : "start");
+  };
+  const toggleBrowser = () => {
+    if (browserOpen) closeBrowser();
+    else openBrowser();
   };
   const dismissFile = (file: ProjectEdit) => {
     setHiddenByChat((current) => {
@@ -827,11 +832,11 @@ export function SessionPane() {
         <div className="session-header-tools">
           <ActivityHeaderButton open={activityOpen && !activityOut} onToggle={toggleActivity} />
           <button
-            className={`tiny${browser.host ? " active-kind" : ""}`}
+            className={`tiny${browserOpen ? " active-kind" : ""}`}
             type="button"
-            aria-pressed={browser.host}
-            title="Open the browser"
-            onClick={openBrowser}
+            aria-pressed={browserOpen}
+            title={browserOpen ? "Close the browser" : "Open the browser"}
+            onClick={toggleBrowser}
           >
             Browser
           </button>

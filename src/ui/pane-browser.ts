@@ -78,6 +78,15 @@ export function closeBrowserPage(id: string) {
   for (const listener of closeListeners) listener(id);
 }
 
+export function closeBrowser() {
+  const ids = snap.pages.map((page) => page.id);
+  if (ids.length === 0 && !snap.workshop) return;
+  replace({ ...snap, pages: [], workshop: false, activeId: "start" });
+  for (const id of ids) {
+    for (const listener of closeListeners) listener(id);
+  }
+}
+
 export function selectBrowserPage(id: string) {
   if (id === "workshop") {
     replace({ ...snap, workshop: true, activeId: "workshop", expandTick: snap.expandTick + 1 });

@@ -35,7 +35,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macos-15, not macos-latest. The latest label is the macos-26 image,
+        # and jobs waiting on it are cancelled after 15 minutes in the queue.
+        # Caching never runs until a runner accepts the job, and the step
+        # timeout does not cover the wait. Release already pins this image.
+        os: [ubuntu-latest, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -77,7 +81,8 @@ jobs:
           - os: windows-latest
             pack: pack:win
             platform: win
-          - os: macos-latest
+          # Same image as the check job and as release.yml.
+          - os: macos-15
             pack: pack:mac
             platform: mac
     runs-on: ${{ matrix.os }}

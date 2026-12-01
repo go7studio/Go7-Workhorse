@@ -704,7 +704,10 @@ test("eval contract and packaged smoke script exist for both OS gates", () => {
   assert.ok(pkg.scripts[contract.packagedSmokeCommand]);
   assert.ok(pkg.scripts[contract.sqliteProbeCommand]);
   assert.match(ci, /windows-latest/);
-  assert.match(ci, /macos-latest/);
+  // Both Mac jobs name macos-15. macos-latest is the image whose queue
+  // cancels the job, so a comment that merely mentions it does not count.
+  assert.match(ci, /os: \[ubuntu-latest, windows-latest, macos-15\]/);
+  assert.match(ci, /- os: macos-15/);
   assert.match(ci, /pack:win/);
   assert.match(ci, /pack:mac/);
   assert.match(fs.readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8"), /workhorse-learning-smoke/);

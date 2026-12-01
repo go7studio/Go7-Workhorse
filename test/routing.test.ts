@@ -19,6 +19,7 @@ import {
   routingDecisionEvidence,
   routingIdentityExcluded,
   routingProfileForModel,
+  routingSkipReason,
   shouldRouteSessionTurn,
   shouldShadowRouteSessionTurn,
   spawnEffortFor,
@@ -134,8 +135,18 @@ test("a second orchestrate of the same bot keeps thinking unless effort was aske
       routed: "medium",
       inherited: "high",
     }),
+    "medium",
+    "Auto's routed effort overrides inherited parent effort so light slices can downshift",
+  );
+  assert.equal(
+    spawnEffortFor({
+      provider: "grok",
+      model: "grok-4.6",
+      tier: "quick",
+      inherited: "high",
+    }),
     "high",
-    "parent high is an assignment Auto must not overwrite with a balanced slice",
+    "without a routed or explicit effort override, inherited parent effort is preserved",
   );
   assert.equal(
     spawnEffortFor({
@@ -1317,4 +1328,22 @@ test("a coordinator-named model on the spawn still goes through orchestration ra
     settings,
   );
   assert.equal(ranked?.model, "grok-4.6");
+});
+
+test("routingSkipReason holds when active 5h burst window is saturated and clears once reset", () => {
+  const now = Date.parse("2026-08-13T00:00:00Z");
+  const req = { prompt: "fix bug", now };
+  const activeBurst = candidate("gpt-5.6-sol", 20, {
+    shortWindow: { usedPercent: 99.6, resetsAt: new Date(now + 45 * 60_000).toISOString() },
+  });
+  const unscheduledBurst = candidate("gpt-5.6-sol", 20, {
+    shortWindow: { usedPercent: 100 },
+  });
+  const expiredBurst = candidate("gpt-5.6-sol", 20, {
+    shortWindow: { usedPercent: 100, resetsAt: new Date(now - 1_000).toISOString() },
+  });
+
+  assert.equal(routingSkipReason(activeBurst, req, settings, {}), "holding");
+  assert.equal(routingSkipReason(unscheduledBurst, req, settings, {}), "holding");
+  assert.equal(routingSkipReason(expiredBurst, req, settings, {}), undefined);
 });

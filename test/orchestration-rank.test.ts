@@ -642,3 +642,78 @@ test("a coordinator names a row by id, by the desk's name for it, or by a family
   assert.deepEqual(candidatesNamedBy(rows, { provider: "custom", model: "MiniMax-M3" }).map((row) => row.customBotId), ["mm"]);
   assert.deepEqual(candidatesNamedBy(rows, { model: "" }), []);
 });
+
+test("quick tier breaks quality-cap ties with considerate cost and speed instead of raw fit score", () => {
+  listPrices([
+    ["openai/gpt-5.6-luna", 0.25, 1.0],
+    ["anthropic/claude-opus-5-5", 15, 75],
+  ]);
+  const knowledge = {
+    byModel: {
+      "codex:gpt-5.6-luna": { domainScores: { coding: 65 } },
+      "claude:claude-opus-5-5": { domainScores: { coding: 92 } },
+    },
+  };
+
+  const ranked = rankRoutingCandidates(
+    [candidate("claude", "claude-opus-5-5", 10), candidate("codex", "gpt-5.6-luna", 10)],
+    ask("rename helper across module", { tier: "quick", taskDomain: "coding" }),
+    settings,
+    knowledge,
+  );
+  assert.equal(ranked[0]?.orchestration?.points.quality, 40);
+  assert.equal(ranked[1]?.orchestration?.points.quality, 40);
+  assert.equal(ranked[0]?.model, "gpt-5.6-luna");
+});
+
+test("balanced tier uses a 3-point peer band to spread busy load while keeping >3pt quality leads strict", () => {
+  const withinBandKnowledge = {
+    byModel: {
+      "claude:claude-opus-5-5": { domainScores: { coding: 88 } },
+      "codex:gpt-5.6-sol": { domainScores: { coding: 86 } },
+    },
+  };
+  const baseRows = [candidate("claude", "claude-opus-5-5", 20), candidate("codex", "gpt-5.6-sol", 20)];
+  const idleWithinBand = rankRoutingCandidates(
+    baseRows,
+    ask("implement parser", { tier: "balanced", taskDomain: "coding" }),
+    settings,
+    withinBandKnowledge,
+  );
+  assert.equal(idleWithinBand[0]?.model, "claude-opus-5-5");
+
+  const busyWithinBand = rankRoutingCandidates(
+    baseRows,
+    ask("implement parser", { tier: "balanced", taskDomain: "coding", activeLoad: { claude: 2 } }),
+    settings,
+    withinBandKnowledge,
+  );
+  assert.equal(busyWithinBand[0]?.model, "gpt-5.6-sol");
+
+  const burstWithinBand = rankRoutingCandidates(
+    [
+      candidate("claude", "claude-opus-5-5", 20, {
+        shortWindow: { usedPercent: 98, resetsAt: new Date(now + 3 * 3_600_000).toISOString(), observedAt },
+      }),
+      candidate("codex", "gpt-5.6-sol", 20),
+    ],
+    ask("implement parser", { tier: "balanced", taskDomain: "coding" }),
+    settings,
+    withinBandKnowledge,
+  );
+  assert.equal(burstWithinBand[0]?.model, "gpt-5.6-sol");
+
+  const strictGapKnowledge = {
+    byModel: {
+      "claude:claude-opus-5-5": { domainScores: { coding: 88 } },
+      "codex:gpt-5.6-sol": { domainScores: { coding: 84 } },
+    },
+  };
+  const busyStrictGap = rankRoutingCandidates(
+    baseRows,
+    ask("implement parser", { tier: "balanced", taskDomain: "coding", activeLoad: { claude: 2 } }),
+    settings,
+    strictGapKnowledge,
+  );
+  assert.equal(busyStrictGap[0]?.model, "claude-opus-5-5");
+});

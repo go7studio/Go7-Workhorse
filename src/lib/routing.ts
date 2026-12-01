@@ -14,7 +14,7 @@ import type {
   StoredRoutingProfile,
   TaskDomain,
 } from "./types";
-import { isLocalEndpoint, runDrawKey, type RunDraws } from "./usage";
+import { burstWindowBlocksCall, isLocalEndpoint, runDrawKey, type RunDraws } from "./usage";
 import {
   customBotAttached,
   customBotEnabled,
@@ -27,7 +27,7 @@ import { cursorFamilyId, isCursorAutoModel } from "./cursor-catalog";
 import { agyWatchKey } from "./agy-usage";
 import { cursorWatchLane } from "./cursor-lane";
 import { outcomeVerification } from "./learning-policy";
-import { isAssignedEffort, modelsFor, normalizeModelId, withEffort, contextWindowFor } from "./models";
+import { modelsFor, normalizeModelId, withEffort, contextWindowFor } from "./models";
 import type { WatchPlans, WatchVendorStatus } from "./watch";
 import { compareVersions, deskModelKey, nameGeneration } from "./bot-scores";
 import {
@@ -878,11 +878,10 @@ export function effortForRoutingTier(
  *
  * Explicit effort wins. A reused worker keeps the level it already has unless
  * the caller asked to change it — otherwise a second orchestrate of the same
- * bot would re-infer "review" as deep and bump medium to high. Parent high
- * (or extra) is an assignment and is not overwritten by Auto's inferred
- * tier. Auto still picks from task depth when nobody assigned a level. A
- * named bot with no effort inherits the parent instead of re-deriving from
- * the slice prose.
+ * bot would re-infer "review" as deep and bump medium to high. When Auto or
+ * the coordinator inferred a routed effort for this slice, it overrides the
+ * parent's default/assigned effort so lightweight slices do not inherit high
+ * thinking unasked; a named bot with no routed effort falls back to parent.
  */
 export function spawnEffortFor(input: {
   provider: ProviderId;
@@ -893,12 +892,12 @@ export function spawnEffortFor(input: {
   reused?: EffortLevel | null;
   inherited?: EffortLevel | null;
 }): EffortLevel | null {
-  const assigned = input.requested ?? input.reused ?? (isAssignedEffort(input.inherited) ? input.inherited : undefined);
+  const assigned = input.requested ?? input.reused ?? input.routed ?? input.inherited;
   return effortForRoutingTier(
     input.provider,
     input.model,
     input.tier,
-    assigned ?? input.routed ?? input.inherited,
+    assigned,
   );
 }
 
@@ -1323,12 +1322,38 @@ export function routingSkipReason(
   if (isGrokBotCandidate(candidate) && !grokBotAllowedOnRoute(request)) return "grok-bot";
   if (isRetiredAutoModel(candidate)) return "retired";
   if (candidate.profile.autoRoute === false) return "test-only";
+  if (candidate.shortWindow?.usedPercent !== undefined) {
+    const now = request.now ?? Date.now();
+    const resetMs = routingResetMs(candidate.shortWindow, now);
+    const stillActive = !Number.isFinite(resetMs) || resetMs > 0;
+    if (
+      stillActive &&
+      burstWindowBlocksCall({
+        usedPercent: candidate.capacity?.usedPercent ?? 0,
+        leftPercent: Math.max(0, 100 - (candidate.capacity?.usedPercent ?? 0)),
+        period: candidate.capacity?.period ?? "weekly",
+        prepaidBalance: 0,
+        products: [
+          {
+            product: "five_hour",
+            label: "5h",
+            usagePercent: candidate.shortWindow.usedPercent,
+            ...(candidate.shortWindow.resetsAt ? { resetsAt: candidate.shortWindow.resetsAt } : {}),
+          },
+        ],
+      }).blocked
+    ) {
+      return "holding";
+    }
+  }
   // A model that cannot hold the conversation is not a worse pick, it is a
   // failed send. Routing never knew the window before, so a 300k thread
   // could rank onto a 128k bot and die on arrival.
   if (request.contextNeed && candidate.contextWindow && candidate.contextWindow < request.contextNeed) return "context";
   return undefined;
 }
+
+const ORCHESTRATION_PEER_BAND = 3;
 
 /**
  * The most quality counts for on each tier, out of 100. Quick work stops
@@ -1820,6 +1845,9 @@ function rankOrchestrationCandidates(
   const picked = (row: RankedRoutingCandidate) => row.orchestration?.coordinatorPick === true && routingRowLive(row, now);
   const incumbent = (row: RankedRoutingCandidate) =>
     Boolean(request.current && sameRoutingIdentity(request.current, row) && routingRowLive(row, now));
+  const matchScore = (row: RankedRoutingCandidate) => row.orchestration?.fit?.score ?? 0;
+  const liveMatchScores = ranked.filter((row) => routingRowLive(row, now)).map(matchScore);
+  const topLiveQuality = liveMatchScores.length > 0 ? Math.max(...liveMatchScores) : 0;
   return ranked.sort((a, b) => {
     const aPick = picked(a);
     const bPick = picked(b);
@@ -1830,12 +1858,27 @@ function rankOrchestrationCandidates(
     const aLive = routingRowLive(a, now);
     const bLive = routingRowLive(b, now);
     if (aLive !== bLive) return aLive ? -1 : 1;
-    const matchScore = (row: RankedRoutingCandidate) => row.orchestration?.fit?.score ?? 0;
-    const aMatch = matchScore(a);
-    const bMatch = matchScore(b);
-    if (aMatch !== bMatch) return bMatch - aMatch;
-    // Cost, speed, and plan terms live in considerate; they break ties only.
-    if (a.score !== b.score) return b.score - a.score;
+    if (context.tier === "quick") {
+      // Quick caps quality at ORCHESTRATION_QUALITY_CAP.quick (40); once two
+      // models clear that ceiling, cost, speed, and plan terms decide.
+      const aQuality = a.orchestration?.points.quality ?? 0;
+      const bQuality = b.orchestration?.points.quality ?? 0;
+      if (aQuality !== bQuality) return bQuality - aQuality;
+      if (a.score !== b.score) return b.score - a.score;
+    } else {
+      const aMatch = matchScore(a);
+      const bMatch = matchScore(b);
+      const aTop = aLive && topLiveQuality - aMatch <= ORCHESTRATION_PEER_BAND;
+      const bTop = bLive && topLiveQuality - bMatch <= ORCHESTRATION_PEER_BAND;
+      if (aTop !== bTop) return aTop ? -1 : 1;
+      if (aTop && bTop) {
+        if (a.score !== b.score) return b.score - a.score;
+        if (aMatch !== bMatch) return bMatch - aMatch;
+      } else {
+        if (aMatch !== bMatch) return bMatch - aMatch;
+        if (a.score !== b.score) return b.score - a.score;
+      }
+    }
     return (
       (a.orchestration?.cost.perRun ?? 0) - (b.orchestration?.cost.perRun ?? 0) ||
       a.label.localeCompare(b.label)

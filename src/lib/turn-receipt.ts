@@ -26,6 +26,9 @@ export type TurnReceiptWorker = {
   name: string;
   model?: string;
   status: string;
+  changedFiles?: string[];
+  conflictFiles?: string[];
+  leftInFolder?: number;
   verification?: { label: string; tone: "pass" | "fail" | "warn"; title: string } | null;
 };
 
@@ -36,6 +39,8 @@ export type TurnReceipt = {
   commands: TurnReceiptCommand[];
   checks: TurnReceiptCommand[];
   workers: TurnReceiptWorker[];
+  conflicts: string[];
+  uncommittedCount: number;
   verifyState: TurnReceiptVerifyState;
   verifyLabel: string;
   verifyTone: "pass" | "fail" | "warn" | "neutral";
@@ -191,7 +196,41 @@ export function buildTurnReceipt(
     status: msg.toolStatus || "completed",
   }));
 
+  const conflictSet = new Set<string>();
+  let uncommittedCount = 0;
+  const cwd = options?.cwd?.trim();
+  for (const worker of workers) {
+    if (typeof worker.leftInFolder === "number" && worker.leftInFolder > 0) {
+      uncommittedCount += worker.leftInFolder;
+    }
+    for (const conflict of worker.conflictFiles ?? []) {
+      const cleaned = conflict.trim();
+      if (cleaned) conflictSet.add(displayRelativePath(cleaned, cwd) || cleaned);
+    }
+    for (const changed of worker.changedFiles ?? []) {
+      const cleaned = stripPathSizeSuffix(changed).trim();
+      if (!cleaned) continue;
+      const isAbsolute = cleaned.startsWith("/") || /^[A-Za-z]:[\\/]/.test(cleaned);
+      const resolved =
+        isAbsolute || !cwd
+          ? cleaned
+          : `${cwd.replace(/[\\/]+$/, "")}${cwd.includes("\\") ? "\\" : "/"}${cleaned.replace(/^[\\/]+/, "")}`;
+      const key = editPathKey(resolved);
+      if (!key || fileMap.has(key)) continue;
+      const displayPath = displayRelativePath(resolved, cwd);
+      fileMap.set(key, {
+        path: resolved,
+        displayPath: displayPath || cleaned,
+        name: fileNameFromPath(resolved) || cleaned,
+        kind: "edited",
+        edits: 1,
+        failed: false,
+      });
+    }
+  }
+
   const files = [...fileMap.values()];
+  const conflicts = [...conflictSet];
   if (files.length === 0 && commands.length === 0 && workers.length === 0) return null;
 
   const checks = commands.filter((cmd) => cmd.isCheck);
@@ -200,7 +239,6 @@ export function buildTurnReceipt(
   const failedWorkers = workers.filter(
     (worker) =>
       worker.status === "failed" ||
-      worker.status === "timed-out" ||
       worker.verification?.tone === "fail",
   );
   const verifiedWorkers = workers.filter((worker) => worker.verification?.tone === "pass");
@@ -254,6 +292,8 @@ export function buildTurnReceipt(
     commands,
     checks,
     workers,
+    conflicts,
+    uncommittedCount,
     verifyState,
     verifyLabel,
     verifyTone,

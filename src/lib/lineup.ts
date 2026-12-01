@@ -962,7 +962,7 @@ export function lineupJoinFallback(lineup: DeskLineup | undefined): string {
     lines.push(
       `${failed} of ${rows.length} slices did not finish.` +
         (limited > 0
-          ? " MiniMax rate-limited some workers (request volume, not weekly leftover). The completed slices are above."
+          ? " Rate limits hit some workers (request volume, not weekly leftover). The completed slices are above."
           : " Say what is missing from the labeled slices."),
     );
   }

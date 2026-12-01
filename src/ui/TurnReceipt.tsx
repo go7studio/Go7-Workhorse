@@ -6,6 +6,12 @@ import type { TranscriptBlock } from "../lib/turns";
 import { formatVerificationBadge } from "../lib/worker-verify";
 import { crewWorkerName } from "./WorkPopout";
 
+function sameStringList(left: string[] | undefined, right: string[] | undefined): boolean {
+  if (left === right) return true;
+  if ((left?.length ?? 0) !== (right?.length ?? 0)) return false;
+  return (left ?? []).every((item, index) => item === right?.[index]);
+}
+
 function sameReceiptWorkers(left: TurnReceiptWorker[], right: TurnReceiptWorker[]): boolean {
   if (left === right) return true;
   if (left.length !== right.length) return false;
@@ -16,6 +22,9 @@ function sameReceiptWorkers(left: TurnReceiptWorker[], right: TurnReceiptWorker[
       item.name === other?.name &&
       item.model === other?.model &&
       item.status === other?.status &&
+      item.leftInFolder === other?.leftInFolder &&
+      sameStringList(item.changedFiles, other?.changedFiles) &&
+      sameStringList(item.conflictFiles, other?.conflictFiles) &&
       item.verification?.label === other?.verification?.label &&
       item.verification?.tone === other?.verification?.tone
     );
@@ -43,11 +52,17 @@ function receiptWorkersFromStore(
         ).name
       : undefined;
     const status = child?.agentRun?.status || child?.status || marker.toolStatus || "completed";
+    const changedFiles = child?.agentRun?.changedFiles;
+    const conflictFiles = child?.agentRun?.conflictFiles;
+    const leftInFolder = child?.agentRun?.leftInFolder?.files;
     return {
       childId: marker.subagentSessionId ?? marker.id,
       name: crewWorkerName(marker, child),
       ...(model ? { model } : {}),
       status,
+      ...(changedFiles?.length ? { changedFiles } : {}),
+      ...(conflictFiles?.length ? { conflictFiles } : {}),
+      ...(typeof leftInFolder === "number" && leftInFolder > 0 ? { leftInFolder } : {}),
       ...(verification ? { verification } : {}),
     };
   });
@@ -55,10 +70,16 @@ function receiptWorkersFromStore(
 
 function workerCountSummary(workers: TurnReceiptWorker[]): string {
   const done = workers.filter((w) => w.status === "completed" || w.status === "done" || w.status === "idle").length;
-  const failed = workers.filter((w) => w.status === "failed" || w.status === "timed-out").length;
+  const failed = workers.filter((w) => w.status === "failed" || w.verification?.tone === "fail").length;
   if (failed > 0) return `${workers.length} ${workers.length === 1 ? "worker" : "workers"} · ${failed} failed`;
   if (done === workers.length) return `${workers.length} ${workers.length === 1 ? "worker" : "workers"}`;
   return `${done}/${workers.length} workers`;
+}
+
+function formatWorkerStatusTag(status: string): string {
+  if (status === "timed-out") return "timed out";
+  if (status === "budget-exceeded") return "stopped";
+  return status;
 }
 
 export const TurnReceipt = memo(function TurnReceipt({
@@ -101,6 +122,16 @@ export const TurnReceipt = memo(function TurnReceipt({
           ) : null}
           {receipt.workers.length > 0 ? (
             <span className="turn-receipt-chip">{workerCountSummary(receipt.workers)}</span>
+          ) : null}
+          {receipt.conflicts.length > 0 ? (
+            <span className="turn-receipt-badge warn">
+              {receipt.conflicts.length} {receipt.conflicts.length === 1 ? "overlap" : "overlaps"}
+            </span>
+          ) : null}
+          {receipt.uncommittedCount > 0 ? (
+            <span className="turn-receipt-chip">
+              {receipt.uncommittedCount} uncommitted in {receipt.uncommittedCount === 1 ? "worktree" : "worktrees"}
+            </span>
           ) : null}
         </span>
         <span className="turn-receipt-toggle" aria-hidden="true">
@@ -169,8 +200,8 @@ export const TurnReceipt = memo(function TurnReceipt({
                   >
                     <span className="turn-receipt-worker-name">{worker.name}</span>
                     {worker.model ? <span className="turn-receipt-tag">{worker.model}</span> : null}
-                    <span className={`turn-receipt-tag${worker.status === "failed" || worker.status === "timed-out" ? " fail" : ""}`}>
-                      {worker.status}
+                    <span className={`turn-receipt-tag${worker.status === "failed" || worker.verification?.tone === "fail" ? " fail" : ""}`}>
+                      {formatWorkerStatusTag(worker.status)}
                     </span>
                     {worker.verification ? (
                       <span className={`verify-badge ${worker.verification.tone}`} title={worker.verification.title}>

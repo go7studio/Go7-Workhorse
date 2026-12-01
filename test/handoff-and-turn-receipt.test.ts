@@ -5,7 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { buildVendorPreface } from "../src/lib/context-preface";
-import { addLineupRow, emptyLineup, formatAwaitAgentsSnapshot, lineupJoinPrompt } from "../src/lib/lineup";
+import { addLineupRow, emptyLineup, formatAwaitAgentsSnapshot, lineupJoinFallback, lineupJoinPrompt } from "../src/lib/lineup";
 import { formatWorkerPrompt } from "../src/lib/subagents";
 import { buildTurnReceipt, displayRelativePath, isCheckCommand, isExecuteToolTitle } from "../src/lib/turn-receipt";
 import type { TranscriptBlock } from "../src/lib/turns";
@@ -212,4 +212,75 @@ test("TurnReceipt is wired into SessionPane and SessionSetup preserves InfoTip a
   assert.match(setup, /setup-model-well/);
   assert.match(setup, /setup-model-filter/);
   assert.match(setup, /setup-model-count/);
+});
+
+test("TurnReceipt rolls up worker changedFiles, overlaps, uncommitted worktrees, and non-red interruption states", () => {
+  const editedFile = path.join(ROOT, "src", "lib", "routing.ts");
+  const receipt = buildTurnReceipt(
+    makeReplyBlock([]),
+    {
+      cwd: ROOT,
+      workers: [
+        {
+          childId: "kid_1",
+          name: "Wren",
+          status: "timed-out",
+          changedFiles: [editedFile],
+          conflictFiles: ["src/lib/store.tsx"],
+          leftInFolder: 2,
+        },
+        {
+          childId: "kid_2",
+          name: "Finch",
+          status: "cancelled",
+          leftInFolder: 1,
+        },
+        {
+          childId: "kid_3",
+          name: "Lark",
+          status: "budget-exceeded",
+        },
+      ],
+    },
+  );
+  assert.ok(receipt);
+  assert.deepEqual(receipt.files.map((file) => file.displayPath), ["src/lib/routing.ts"]);
+  assert.equal(receipt.verifyState, "unverified");
+  assert.equal(receipt.verifyLabel, "No checks run");
+  assert.deepEqual(receipt.conflicts, ["src/lib/store.tsx"]);
+  assert.equal(receipt.uncommittedCount, 3);
+});
+
+test("Phase 1 UI/wiring keeps empty-body TurnReceipt, live WorkPopout states, vendor-neutral join fallback, and correlated settlement", () => {
+  const pane = readFileSync(path.join(ROOT, "src", "ui", "SessionPane.tsx"), "utf8");
+  assert.match(pane, /:\s*!live\s*\?\s*\(\s*<TurnReceipt\b/);
+
+  const popout = readFileSync(path.join(ROOT, "src", "ui", "WorkPopout.tsx"), "utf8");
+  assert.match(popout, /namedWorkSummary/);
+  assert.match(popout, /toolStatusFailed/);
+  assert.match(popout, /"cancelled"/);
+  assert.match(popout, /"timed out"/);
+  assert.match(popout, /"stopped"/);
+
+  const fallbackLineup = addLineupRow(
+    emptyLineup(ROOT, 1_700_000_000_000, "Audit UI"),
+    {
+      childId: "c1",
+      title: "Worker 1",
+      slice: "Slice 1",
+      folder: ROOT,
+      vendor: "codex:gpt-5.6-sol",
+      status: "failed",
+      report: "429 Too Many Requests: rate limit exceeded",
+      startedAt: 1_700_000_000_000,
+    },
+  );
+  const fallbackText = lineupJoinFallback(fallbackLineup);
+  assert.doesNotMatch(fallbackText, /MiniMax/);
+  assert.match(fallbackText, /Rate limits hit some workers/);
+
+  const store = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
+  assert.match(store, /\bchildSettlingRef\b/);
+  assert.match(store, /\bdoneCorrelationId\b/);
+  assert.match(store, /item\.joinAttempt != null\s*\?\s*\(buildLineupJoinPrompt\(/);
 });

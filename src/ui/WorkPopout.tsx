@@ -17,6 +17,7 @@ import {
   groupWorkRows,
   isActiveWorkRow,
   namedCrewSummary,
+  namedWorkSummary,
   keepSubagentChip,
   resolveWorkedMs,
   workPopState,
@@ -389,9 +390,15 @@ function SubagentRow({
                 ? "parent took over"
                 : child?.agentRun?.status === "interrupted"
                   ? "interrupted"
-                  : failed
-                    ? "failed"
-                    : "done"}
+                  : child?.agentRun?.status === "cancelled" || marker.toolStatus === "cancelled"
+                    ? "cancelled"
+                    : child?.agentRun?.status === "timed-out"
+                      ? "timed out"
+                      : child?.agentRun?.status === "budget-exceeded"
+                        ? "stopped"
+                        : failed
+                          ? "failed"
+                          : "done"}
           </span>
           {hasMeta ? (
             <span className="subagent-meta">
@@ -678,8 +685,12 @@ export const WorkPopout = memo(function WorkPopout({
   const peerTools = workTools.filter((tool) => isPeerTool(tool));
   const talking = talkingToSummary(peerTools);
   const crew = namedCrewSummary(crewWorkers, { live: live || anyChildLive });
-  const summary = closedWorkSummary({ label, talking, crew });
-  const state = workPopState({ live: live || anyChildLive, failed: crewWorkers.some((worker) => worker.failed) });
+  const toolsSummary = crewWorkers.length === 0 ? namedWorkSummary(workTools, { live }) : undefined;
+  const summary = closedWorkSummary({ label, talking, crew, tools: toolsSummary });
+  const state = workPopState({
+    live: live || anyChildLive,
+    failed: crewWorkers.some((worker) => worker.failed) || workTools.some((tool) => toolStatusFailed(tool.toolStatus)),
+  });
 
   const rows = groupWorkRows(visible);
 

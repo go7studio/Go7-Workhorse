@@ -6,6 +6,7 @@ import { useStore } from "../lib/store";
 import type { LlmLink } from "../lib/types";
 import { BotForm } from "./BotForm";
 import { GrokBotWakeSetup } from "./GrokBotWakeSetup";
+import { InfoTip } from "./InfoTip";
 
 const CATALOG: {
   id: "grok" | "codex" | "claude" | "cursor" | "grok-bot" | "dgx-spark" | "own";
@@ -16,8 +17,8 @@ const CATALOG: {
   { id: "codex", name: "Codex", hint: "Local Codex." },
   { id: "claude", name: "Claude", hint: "Local Claude Code." },
   { id: "cursor", name: "Cursor", hint: "Local Cursor Agent." },
-  { id: "grok-bot", name: "Grok Bot", hint: "Private local bridge. Instant replies are optional." },
-  { id: "dgx-spark", name: "DGX Spark", hint: "Qwen on the Spark. NVIDIA Sync local-forwards 8788." },
+  { id: "grok-bot", name: "Grok Bot", hint: "Private local bridge." },
+  { id: "dgx-spark", name: "DGX Spark", hint: "Qwen on the Spark." },
   { id: "own", name: "Your own", hint: "API URL and key." },
 ];
 
@@ -159,15 +160,21 @@ export function AddBot() {
                 Back
               </button>
             </div>
-            <h2>{stage === "grok-bot" ? "Connect Grok Bot" : stage === "dgx-spark" ? "Connect DGX Spark" : "New bot"}</h2>
-            {stage === "grok-bot" ? (
-              <p className="lede">Add the private local bot now. You can finish its optional instant-reply connection later.</p>
-            ) : stage === "dgx-spark" ? (
-              <p className="lede">
-                NVIDIA Sync is SSH. Local-forward 8788 to the Spark gateway, paste the owner bearer, then Test API — that
-                call collects /v1/models so Qwen and anything else the box serves can be ticked.
-              </p>
-            ) : draft.source === "openclaw" ? (
+            <h2 className="setup-label-row">
+              {stage === "grok-bot" ? "Connect Grok Bot" : stage === "dgx-spark" ? "Connect DGX Spark" : "New bot"}
+              {stage === "grok-bot" ? (
+                <InfoTip
+                  label="What is Grok Bot?"
+                  text="Add the private local bot now. You can finish its optional instant-reply connection later. Instant replies are optional."
+                />
+              ) : stage === "dgx-spark" ? (
+                <InfoTip
+                  label="What is DGX Spark?"
+                  text="NVIDIA Sync local-forwards 8788. NVIDIA Sync is SSH. Local-forward 8788 to the Spark gateway, paste the owner bearer, then Test API — that call collects /v1/models so Qwen and anything else the box serves can be ticked. That GET is how the desk collects the models this box is delivering."
+                />
+              ) : null}
+            </h2>
+            {(stage === "grok-bot" || stage === "dgx-spark") ? null : draft.source === "openclaw" ? (
               <p className="row-meta">Imported MiniMax key from OpenClaw config. This is not harness integration.</p>
             ) : draft.source === "env" ? (
               <p className="row-meta">Imported MiniMax from the environment.</p>
@@ -208,9 +215,7 @@ export function AddBot() {
                 : probeNote ||
                   (draft.tested
                     ? `Tested. ${formatWindow(draft.contextWindow)} context.`
-                    : stage === "dgx-spark"
-                      ? "Test the API before Create. That GET is how the desk collects the models this box is delivering."
-                      : "Test the API before Create.")}
+                    : "Test the API before Create.")}
             </p>
           ) : null}
           <div className="actions add-bot-actions">

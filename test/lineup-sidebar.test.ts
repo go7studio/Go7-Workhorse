@@ -231,7 +231,7 @@ test("Auto is a pick a person makes on the chat, not in Settings", () => {
   assert.doesNotMatch(setup, /settings\.routing\.enabled \? setSessionRoutingMode/, "Auto no longer bounces to Settings");
   // In Auto the effort is picked per message, so the reasoning control
   // steps aside and says so.
-  assert.match(setup, /session\.routingMode === "auto" \? \(\s*<p className="row-meta">Picked with the model for each message/);
+  assert.match(setup, /session\.routingMode === "auto" \? \(\s*<InfoTip[\s\S]*?Picked with the model for each message\. Choose a provider above to set it yourself\./);
   assert.match(setup, /: thinking\.length > 0 \? \(/);
 });
 

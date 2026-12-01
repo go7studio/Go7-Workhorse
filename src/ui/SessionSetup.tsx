@@ -493,7 +493,10 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
             <div className="setup-subgroup">
               <div className="section-label">Reasoning level</div>
               {session.routingMode === "auto" ? (
-                <p className="row-meta">Picked with the model for each message. Choose a provider above to set it yourself.</p>
+                <InfoTip
+                  label="What is Reasoning level?"
+                  text="Picked with the model for each message. Choose a provider above to set it yourself."
+                />
               ) : thinking.length > 0 ? (
                 <div className="setup-effort setup-segment" role="listbox" aria-label="Thinking">
                   {thinking.map((item) => (

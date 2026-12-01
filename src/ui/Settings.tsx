@@ -1084,7 +1084,7 @@ function OfferedModels({ bot }: { bot: import("../lib/types").CustomBot }) {
         <p className="row-meta">Asking the host what it serves…</p>
       ) : catalog === null ? (
         <p className="row-meta">
-          This host does not publish a model list.
+          This host does not publish a model list.{" "}
           <InfoTip
             label="What is Offered models?"
             text="Add the ids you want by hand under “Models on this key” above."
@@ -1092,7 +1092,7 @@ function OfferedModels({ bot }: { bot: import("../lib/types").CustomBot }) {
         </p>
       ) : (
         <p className="row-meta">
-          {listed.length} model{listed.length === 1 ? "" : "s"} on this host.
+          {listed.length} model{listed.length === 1 ? "" : "s"} on this host.{" "}
           <InfoTip label="What is Offered models?" text="Tick the ones this bot may offer." />{" "}
           <LearnMore page="FEATURES.md#bots-and-logins" />
         </p>

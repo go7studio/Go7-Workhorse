@@ -8,6 +8,13 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.8](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.7...v0.8.8) (2026-12-01)
+
+
+### Features
+
+* harden worker settlement, turn receipts, and logical task-specific routing ([0d9271e](https://github.com/go7studio/Go7-Workhorse/commit/0d9271ee05a8611b88b4222b2cb504b6bbbd4dfb))
+
 ## [0.8.7](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.6...v0.8.7) (2026-12-01)
 
 

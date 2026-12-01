@@ -1502,8 +1502,13 @@ function AgentSystemsBlock() {
       </div>
       <div className="settings-row">
         <div className="settings-row-copy">
-          <strong>Workhorse Link</strong>
-          <span>Each button writes the same launch into that app’s own MCP config, through its own tool.</span>
+          <div className="setup-label-row">
+            <strong>Workhorse Link</strong>
+            <InfoTip
+              label="What is Workhorse Link?"
+              text="Each button writes the same launch into that app’s own MCP config, through its own tool."
+            />
+          </div>
         </div>
         <div className="settings-control link-connect">
           {LINK_HOSTS.map((host) => (

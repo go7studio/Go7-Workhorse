@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../lib/store";
+import { InfoTip } from "./InfoTip";
 
 export function GrokBotWakeSetup() {
   const store = useStore();
@@ -31,13 +32,16 @@ export function GrokBotWakeSetup() {
   return (
     <section className={`grok-bot-wake${status?.ready ? " ready" : ""}`}>
       <div className="grok-bot-wake-head">
-        <div>
+        <div className="setup-label-row">
           <strong>{status?.ready ? "Instant replies ready" : "Instant replies (optional)"}</strong>
-          <span>
-            {status?.ready
-              ? "Workhorse can wake Grok Bot when you send a message."
-              : "Grok Bot works without this. Add its wake connection later for quick replies."}
-          </span>
+          <InfoTip
+            label="What are instant replies?"
+            text={
+              status?.ready
+                ? "Workhorse can wake Grok Bot when you send a message."
+                : "Grok Bot works without this. Add its wake connection later for quick replies."
+            }
+          />
         </div>
         {editing ? (
           <button className="tiny" type="button" onClick={() => setEditing(false)}>

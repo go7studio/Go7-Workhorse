@@ -491,13 +491,16 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                 at low, deep at high — so a fixed control here would promise a
                 level the next message may not keep. */}
             <div className="setup-subgroup">
-              <div className="section-label">Reasoning level</div>
-              {session.routingMode === "auto" ? (
-                <InfoTip
-                  label="What is Reasoning level?"
-                  text="Picked with the model for each message. Choose a provider above to set it yourself."
-                />
-              ) : thinking.length > 0 ? (
+              <div className="section-label setup-label-row">
+                <span>Reasoning level</span>
+                {session.routingMode === "auto" ? (
+                  <InfoTip
+                    label="What is Reasoning level?"
+                    text="Picked with the model for each message. Choose a provider above to set it yourself."
+                  />
+                ) : null}
+              </div>
+              {session.routingMode === "auto" ? null : thinking.length > 0 ? (
                 <div className="setup-effort setup-segment" role="listbox" aria-label="Thinking">
                   {thinking.map((item) => (
                     <button

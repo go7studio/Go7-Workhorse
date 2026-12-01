@@ -67,13 +67,19 @@ test("Chat settings and Routing move verbose walls of text behind What-is-this I
   assert.match(settings, /<InfoTip\s+label="What are Harnesses\?"/);
   assert.match(settings, /<InfoTip\s+label="What is Inbound parent\?"/);
   assert.match(settings, /<InfoTip\s+label="What is Offered models\?"/);
+  assert.match(settings, /<InfoTip\s+label="What is Workhorse Link\?"/);
   assert.doesNotMatch(settings, /<span>Share projects through a folder you choose/);
   assert.doesNotMatch(settings, /<span>New chats start here/);
+  assert.doesNotMatch(settings, /<span>Each button writes the same launch/);
 
   const addBot = read("src/ui/AddBot.tsx");
   assert.match(addBot, /<InfoTip\s+label="What is Grok Bot\?"/);
   assert.match(addBot, /<InfoTip\s+label="What is DGX Spark\?"/);
   assert.doesNotMatch(addBot, /className="lede"/);
+  assert.doesNotMatch(addBot, /<h2 className="setup-label-row">/);
+  const wake = read("src/ui/GrokBotWakeSetup.tsx");
+  assert.match(wake, /<InfoTip\s+label="What are instant replies\?"/);
+  assert.doesNotMatch(wake, /<span>\s*\{status\?\.ready/);
   assert.match(setup, /<InfoTip\s+label="What is Reasoning level\?"/);
   assert.doesNotMatch(setup, /<p className="row-meta">Picked with the model for each message/);
 });

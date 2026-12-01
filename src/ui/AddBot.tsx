@@ -160,20 +160,20 @@ export function AddBot() {
                 Back
               </button>
             </div>
-            <h2 className="setup-label-row">
-              {stage === "grok-bot" ? "Connect Grok Bot" : stage === "dgx-spark" ? "Connect DGX Spark" : "New bot"}
+            <div className="setup-label-row">
+              <h2>{stage === "grok-bot" ? "Connect Grok Bot" : stage === "dgx-spark" ? "Connect DGX Spark" : "New bot"}</h2>
               {stage === "grok-bot" ? (
                 <InfoTip
                   label="What is Grok Bot?"
-                  text="Add the private local bot now. You can finish its optional instant-reply connection later. Instant replies are optional."
+                  text="Add the private local bot now. You can finish its optional instant-reply connection later."
                 />
               ) : stage === "dgx-spark" ? (
                 <InfoTip
                   label="What is DGX Spark?"
-                  text="NVIDIA Sync local-forwards 8788. NVIDIA Sync is SSH. Local-forward 8788 to the Spark gateway, paste the owner bearer, then Test API — that call collects /v1/models so Qwen and anything else the box serves can be ticked. That GET is how the desk collects the models this box is delivering."
+                  text="NVIDIA Sync is SSH. Local-forward 8788 to the Spark gateway, paste the owner bearer, then Test API — that call collects /v1/models so Qwen and anything else the box serves can be ticked."
                 />
               ) : null}
-            </h2>
+            </div>
             {(stage === "grok-bot" || stage === "dgx-spark") ? null : draft.source === "openclaw" ? (
               <p className="row-meta">Imported MiniMax key from OpenClaw config. This is not harness integration.</p>
             ) : draft.source === "env" ? (

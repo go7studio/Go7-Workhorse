@@ -34,10 +34,11 @@ import {
   EXPIRY_FLOOR,
   EXPIRY_PEAK,
   EXPIRY_WINDOW_MS,
+  inferTaskDomain,
 } from "../src/lib/routing";
 import { DEFAULT_SETTINGS } from "../src/lib/settings";
-import type { CustomBot } from "../src/lib/types";
-import { planObservedNow } from "../src/lib/usage";
+import type { CustomBot, TaskDomain } from "../src/lib/types";
+import { burstWindowBlocksCall, planObservedNow, SHORT_WINDOW_STALE_MS } from "../src/lib/usage";
 import { applyVendorCatalog, modelsFor, parseEffortFromText, resetVendorCatalog } from "../src/lib/models";
 import { normalizeSettings } from "../src/lib/settings";
 import type { RoutingSettings } from "../src/lib/types";
@@ -1346,4 +1347,77 @@ test("routingSkipReason holds when active 5h burst window is saturated and clear
   assert.equal(routingSkipReason(activeBurst, req, settings, {}), "holding");
   assert.equal(routingSkipReason(unscheduledBurst, req, settings, {}), "holding");
   assert.equal(routingSkipReason(expiredBurst, req, settings, {}), undefined);
+});
+
+test("logical generation ordering: Opus 5.5 strictly beats Opus 5 offline and Terra profiles for non-coding domains", () => {
+  const opus55 = routingProfileForModel("claude", "claude-opus-5-5");
+  const opus5 = routingProfileForModel("claude", "claude-opus-5");
+  assert.ok(opus55.intelligence >= opus5.intelligence);
+  assert.ok(opus55.speed > opus5.speed);
+  assert.ok(opus55.cost <= opus5.cost);
+
+  const domains: TaskDomain[] = ["coding", "computer-use", "research", "general", "writing", "data", "visual"];
+  for (const domain of domains) {
+    const score55 = domainBenchmarkScoreFromCatalog("claude", "claude-opus-5-5", domain, opus55.intelligence).score;
+    const score5 = domainBenchmarkScoreFromCatalog("claude", "claude-opus-5", domain, opus5.intelligence).score;
+    assert.ok(score55 > score5, `expected Opus 5.5 (${score55}) > Opus 5 (${score5}) on ${domain}`);
+  }
+
+  const terra = routingProfileForModel("codex", "gpt-6.1-terra");
+  assert.equal(terra.cost, 3);
+  assert.equal(terra.speed, 4);
+  assert.deepEqual(terra.strengths, ["computer-use", "research", "visual", "writing"]);
+});
+
+test("inferTaskDomain routes browser automation to computer-use and synthesis/comparisons to research", () => {
+  assert.equal(inferTaskDomain("Open the web browser, click the submit button, and fill the signup form via playwright"), "computer-use");
+  assert.equal(inferTaskDomain("Research competitor pricing, read the docs, and cite tradeoffs in a comparison matrix"), "research");
+});
+
+test("burstWindowBlocksCall and routingSkipReason agree on 5h reset, staleness boundary, malformed timestamps, and weekly primary", () => {
+  const now = Date.parse("2026-12-01T15:00:00.000Z");
+  const exact5h = new Date(now - SHORT_WINDOW_STALE_MS).toISOString();
+  const stale5h = new Date(now - SHORT_WINDOW_STALE_MS - 1).toISOString();
+
+  const burstPlan = (observedAt?: string) => ({
+    usedPercent: 20,
+    leftPercent: 80,
+    period: "weekly" as const,
+    prepaidBalance: 0,
+    ...(observedAt ? { observedAt } : {}),
+    products: [{ product: "five_hour", label: "5h", usagePercent: 100 }],
+  });
+
+  // Exact 5h observedAt with no resetsAt stays blocking; >5h unscheduled clears.
+  const atExact5h = candidate("gpt-5.6-sol", 20, {
+    shortWindow: { usedPercent: 100, observedAt: exact5h },
+  });
+  const past5h = candidate("gpt-5.6-sol", 20, {
+    shortWindow: { usedPercent: 100, observedAt: stale5h },
+  });
+  assert.equal(burstWindowBlocksCall(burstPlan(exact5h), 0.5, now).blocked, true);
+  assert.equal(routingSkipReason(atExact5h, { prompt: "fix bug", now }, settings, {}), "holding");
+  assert.equal(burstWindowBlocksCall(burstPlan(stale5h), 0.5, now).blocked, false);
+  assert.equal(routingSkipReason(past5h, { prompt: "fix bug", now }, settings, {}), undefined);
+
+  // Missing, malformed, or future observedAt fails closed when burst is saturated and unscheduled.
+  for (const badObserved of [undefined, "not-a-date", new Date(now + 60_000).toISOString()]) {
+    const c = candidate("gpt-5.6-sol", 20, {
+      shortWindow: { usedPercent: 100, ...(badObserved ? { observedAt: badObserved } : {}) },
+    });
+    assert.equal(burstWindowBlocksCall(burstPlan(badObserved), 0.5, now).blocked, true);
+    assert.equal(routingSkipReason(c, { prompt: "fix bug", now }, settings, {}), "holding");
+  }
+
+  // Weekly `primary` without a 5h label does not trigger short-window block when overall capacity is available.
+  const weeklyPrimary = {
+    source: "codex-cli" as const,
+    usedPercent: 20,
+    leftPercent: 80,
+    period: "weekly" as const,
+    prepaidBalance: 0,
+    observedAt: exact5h,
+    products: [{ product: "primary", label: "Weekly", usagePercent: 100, unlimited: false }],
+  };
+  assert.equal(burstWindowBlocksCall(weeklyPrimary, 0.5, now).blocked, false);
 });

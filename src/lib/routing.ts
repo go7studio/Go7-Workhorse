@@ -530,18 +530,24 @@ export function routingProfileForModel(
   let base: ModelRoutingProfile;
   const CODE = ["coding"] as const;
   const CODE_PROSE = ["coding", "writing"] as const;
+  const TERRA_DOMAINS = ["computer-use", "research", "visual", "writing"] as const;
+  const OPUS_55_DOMAINS = ["coding", "research", "computer-use"] as const;
   const FABLE = ["coding", "writing", "visual"] as const;
   if (lightMini) {
     base = profile(5, 5, 1);
   } else if (/(?:^|[^a-z0-9])gpt-6(?:$|[-.])/.test(slug)) {
-    // GPT-6 Astra: Codex's newest flagship, rated with Sol until someone rates it.
-    // A host path such as "openai/gpt-6-astra" counts; "mygpt-6" does not.
-    // GPT-6 Luna is the light one of the family, fast and cheap like 5.6 Luna.
-    base = slug.includes("luna") ? profile(5, 5, 1) : profile(10, 2, 5, { strengths: CODE });
+    // GPT-6 Astra/Sol are Carbon coders; GPT-6.1 Terra trades coding peak for
+    // speed & half cost on computer use, research, visuals, and writing; Luna
+    // stays the light Hydrogen tier.
+    base = slug.includes("luna")
+      ? profile(5, 5, 1)
+      : slug.includes("terra")
+        ? profile(8, 4, 3, { strengths: TERRA_DOMAINS })
+        : profile(10, 2, 5, { strengths: CODE });
   } else if (slug.includes("5.6-sol")) {
     base = profile(10, 2, 5, { strengths: CODE });
   } else if (slug.includes("5.6-terra")) {
-    base = profile(8, 4, 3, { strengths: CODE });
+    base = profile(8, 4, 3, { strengths: TERRA_DOMAINS });
   } else if (slug.includes("5.6-luna")) {
     base = profile(5, 5, 1);
   } else if (slug.includes("grok-4.7")) {
@@ -558,8 +564,12 @@ export function routingProfileForModel(
     // separate extra pool. Keep it for visual, creative, or complex work
     // that named that specialist. Cost and leftover assign the rest.
     base = profile(10, 2, 5, { strengths: FABLE });
+  } else if (slug.includes("opus-5-5") || slug.includes("opus-5.5")) {
+    // Faster and cheaper per token than Opus 5 while leading every board;
+    // keep cost tier 4 so routing-intelligence parity with Opus 4.8 holds.
+    base = profile(10, 4, 4, { strengths: OPUS_55_DOMAINS });
   } else if (slug.includes("opus-5")) {
-    // Near-Fable intelligence at half the price. Default for agentic coding.
+    // Earlier Opus generation, strictly behind Opus 5.5 on speed & fit.
     base = profile(10, 3, 4, { strengths: CODE });
   } else if (slug.includes("opus")) {
     // Opus 4.8: the previous generation at the same price. The understudy
@@ -1128,7 +1138,7 @@ function extraPoolAssignment(
     profile.cost >= 5 &&
     (profile.strengths?.includes("visual") === true || profile.strengths?.includes("writing") === true);
   if (!extraPool) return 0;
-  if (domain === "visual" || domain === "writing" || domain === "image-generation") return 4;
+  if (domain === "visual" || domain === "writing" || domain === "image-generation") return 6;
   return tier === "deep" ? -2 : -6;
 }
 
@@ -1324,24 +1334,26 @@ export function routingSkipReason(
   if (candidate.profile.autoRoute === false) return "test-only";
   if (candidate.shortWindow?.usedPercent !== undefined) {
     const now = request.now ?? Date.now();
-    const resetMs = routingResetMs(candidate.shortWindow, now);
-    const stillActive = !Number.isFinite(resetMs) || resetMs > 0;
     if (
-      stillActive &&
-      burstWindowBlocksCall({
-        usedPercent: candidate.capacity?.usedPercent ?? 0,
-        leftPercent: Math.max(0, 100 - (candidate.capacity?.usedPercent ?? 0)),
-        period: candidate.capacity?.period ?? "weekly",
-        prepaidBalance: 0,
-        products: [
-          {
-            product: "five_hour",
-            label: "5h",
-            usagePercent: candidate.shortWindow.usedPercent,
-            ...(candidate.shortWindow.resetsAt ? { resetsAt: candidate.shortWindow.resetsAt } : {}),
-          },
-        ],
-      }).blocked
+      burstWindowBlocksCall(
+        {
+          usedPercent: candidate.capacity?.usedPercent ?? 0,
+          leftPercent: Math.max(0, 100 - (candidate.capacity?.usedPercent ?? 0)),
+          period: candidate.capacity?.period ?? "weekly",
+          prepaidBalance: 0,
+          ...(candidate.shortWindow.observedAt ? { observedAt: candidate.shortWindow.observedAt } : {}),
+          products: [
+            {
+              product: "five_hour",
+              label: "5h",
+              usagePercent: candidate.shortWindow.usedPercent,
+              ...(candidate.shortWindow.resetsAt ? { resetsAt: candidate.shortWindow.resetsAt } : {}),
+            },
+          ],
+        },
+        0.5,
+        now,
+      ).blocked
     ) {
       return "holding";
     }
@@ -1789,8 +1801,21 @@ function rankOrchestrationCandidates(
   const takingWork = passing.filter((row) =>
     routingRowLive({ usedPercent: row.terms.plan.usedPercent, capacity: row.candidate.capacity }, now),
   );
+  const bestLiveFit = takingWork.length > 0 ? Math.max(...takingWork.map((row) => row.terms.fit.score)) : best;
+  const quickFloor = context.tier === "quick" && context.domain !== "general" ? Math.min(20, bestLiveFit) : 1;
   const runCost = (row: Fit) => Math.max(MIN_RUN_COST_USD, row.terms.cost.perRun);
-  const cheapest = Math.min(...(takingWork.length ? takingWork : passing).map(runCost));
+  const baselinePool =
+    quickFloor > 1
+      ? (() => {
+          const capableLive = takingWork.filter((row) => row.terms.fit.score >= quickFloor);
+          if (capableLive.length) return capableLive;
+          const capableAny = passing.filter((row) => row.terms.fit.score >= quickFloor);
+          return capableAny.length ? capableAny : takingWork.length ? takingWork : passing;
+        })()
+      : takingWork.length
+        ? takingWork
+        : passing;
+  const cheapest = Math.min(...baselinePool.map(runCost));
   const doublings = (row: Fit) => Math.max(0, Math.log2(runCost(row) / cheapest));
   const ceiling = ORCHESTRATION_QUALITY_CAP[context.tier];
   const preferred = request.preferred ?? [];
@@ -1846,8 +1871,19 @@ function rankOrchestrationCandidates(
   const incumbent = (row: RankedRoutingCandidate) =>
     Boolean(request.current && sameRoutingIdentity(request.current, row) && routingRowLive(row, now));
   const matchScore = (row: RankedRoutingCandidate) => row.orchestration?.fit?.score ?? 0;
-  const liveMatchScores = ranked.filter((row) => routingRowLive(row, now)).map(matchScore);
-  const topLiveQuality = liveMatchScores.length > 0 ? Math.max(...liveMatchScores) : 0;
+  const isTightBurst = (row: RankedRoutingCandidate) => {
+    const used = row.orchestration?.plan.shortWindowUsedPercent;
+    const resetMs = row.orchestration?.plan.shortWindowResetsInMs;
+    return (
+      used !== undefined &&
+      used >= SHORT_WINDOW_TIGHT_PERCENT &&
+      !(typeof resetMs === "number" && Number.isFinite(resetMs) && resetMs <= SHORT_WINDOW_GRACE_MS)
+    );
+  };
+  const healthyLive = ranked.filter((row) => routingRowLive(row, now) && !isTightBurst(row));
+  const allLiveTight = healthyLive.length === 0;
+  const peerPool = allLiveTight ? ranked.filter((row) => routingRowLive(row, now)) : healthyLive;
+  const topLiveQuality = peerPool.length > 0 ? Math.max(...peerPool.map(matchScore)) : 0;
   return ranked.sort((a, b) => {
     const aPick = picked(a);
     const bPick = picked(b);
@@ -1858,26 +1894,29 @@ function rankOrchestrationCandidates(
     const aLive = routingRowLive(a, now);
     const bLive = routingRowLive(b, now);
     if (aLive !== bLive) return aLive ? -1 : 1;
+    const aTight = aLive && isTightBurst(a);
+    const bTight = bLive && isTightBurst(b);
+    if (!allLiveTight && aTight !== bTight) return aTight ? 1 : -1;
     if (context.tier === "quick") {
-      // Quick caps quality at ORCHESTRATION_QUALITY_CAP.quick (40); once two
-      // models clear that ceiling, cost, speed, and plan terms decide.
+      // Quick sets a capability floor on specific domains first, then optimizes
+      // cost/speed/plan via `score` (where quality stops paying past 40).
+      if (quickFloor > 1) {
+        const aCapable = matchScore(a) >= quickFloor;
+        const bCapable = matchScore(b) >= quickFloor;
+        if (aCapable !== bCapable) return aCapable ? -1 : 1;
+      }
+      if (a.score !== b.score) return b.score - a.score;
       const aQuality = a.orchestration?.points.quality ?? 0;
       const bQuality = b.orchestration?.points.quality ?? 0;
       if (aQuality !== bQuality) return bQuality - aQuality;
-      if (a.score !== b.score) return b.score - a.score;
     } else {
       const aMatch = matchScore(a);
       const bMatch = matchScore(b);
-      const aTop = aLive && topLiveQuality - aMatch <= ORCHESTRATION_PEER_BAND;
-      const bTop = bLive && topLiveQuality - bMatch <= ORCHESTRATION_PEER_BAND;
+      const aTop = aLive && (allLiveTight || !aTight) && topLiveQuality - aMatch <= ORCHESTRATION_PEER_BAND;
+      const bTop = bLive && (allLiveTight || !bTight) && topLiveQuality - bMatch <= ORCHESTRATION_PEER_BAND;
       if (aTop !== bTop) return aTop ? -1 : 1;
-      if (aTop && bTop) {
-        if (a.score !== b.score) return b.score - a.score;
-        if (aMatch !== bMatch) return bMatch - aMatch;
-      } else {
-        if (aMatch !== bMatch) return bMatch - aMatch;
-        if (a.score !== b.score) return b.score - a.score;
-      }
+      if (a.score !== b.score) return b.score - a.score;
+      if (aMatch !== bMatch) return bMatch - aMatch;
     }
     return (
       (a.orchestration?.cost.perRun ?? 0) - (b.orchestration?.cost.perRun ?? 0) ||
@@ -2236,6 +2275,8 @@ export function normalizeRoutingDecision(raw: unknown): RoutingDecision | undefi
       ? { expectedUsedPercent: record.expectedUsedPercent }
       : {}),
     ...(record.taskDomain === "coding" ||
+    record.taskDomain === "computer-use" ||
+    record.taskDomain === "research" ||
     record.taskDomain === "image-generation" ||
     record.taskDomain === "writing" ||
     record.taskDomain === "visual" ||

@@ -1,3 +1,5 @@
+import { splitToolLine } from "./grok-events";
+import { extractRawExecuteCommand, isEchoOnlyCommand, isExecuteToolTitle } from "./turn-receipt";
 import type { AgentVerification, ChatMessage } from "./types";
 
 const MAX_OUTPUT_CHARS = 600;
@@ -39,18 +41,25 @@ export function assessWorkerVerification(
   const target = collapseSpace(command);
   if (!target) return null;
   const turn = turnMessages(messages);
-  let matchedStatus: "completed" | "failed" | null = null;
+  let matchedStatus: "completed" | "failed" | "running" | null = null;
   let matchedOutput: string | undefined;
   for (const msg of turn) {
     if (msg.kind !== "tool") continue;
-    const hay = collapseSpace(`${msg.toolDetail ?? ""} ${msg.text ?? ""}`);
+    const line = splitToolLine(msg.text);
+    if (!isExecuteToolTitle(line.title)) continue;
+    const rawCommand = extractRawExecuteCommand(line.title, line.status, line.detail, msg.toolDetail);
+    if (isEchoOnlyCommand(rawCommand)) continue;
+    const hay = collapseSpace(`${rawCommand} ${msg.toolDetail ?? ""} ${line.detail}`);
     if (!hay.includes(target)) continue;
     if (msg.toolStatus === "completed" || msg.toolStatus === "failed") {
       matchedStatus = msg.toolStatus;
       matchedOutput = clipOutputTail(msg.toolDetail ?? msg.text);
+    } else {
+      matchedStatus = "running";
+      matchedOutput = undefined;
     }
   }
-  if (!matchedStatus) return null;
+  if (!matchedStatus || matchedStatus === "running") return null;
   if (matchedStatus === "completed") {
     return {
       command,

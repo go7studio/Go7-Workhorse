@@ -1,7 +1,7 @@
 import { memo, useState } from "react";
 import { brainCaption } from "../lib/session";
 import { useStoreSelector, type Store } from "../lib/store";
-import { buildTurnReceipt, type TurnReceiptWorker } from "../lib/turn-receipt";
+import { buildTurnReceipt, workerMatchesMarker, type TurnReceiptWorker } from "../lib/turn-receipt";
 import type { TranscriptBlock } from "../lib/turns";
 import { formatVerificationBadge } from "../lib/worker-verify";
 import { crewWorkerName } from "./WorkPopout";
@@ -22,11 +22,13 @@ function sameReceiptWorkers(left: TurnReceiptWorker[], right: TurnReceiptWorker[
       item.name === other?.name &&
       item.model === other?.model &&
       item.status === other?.status &&
+      item.folder === other?.folder &&
       item.leftInFolder === other?.leftInFolder &&
       sameStringList(item.changedFiles, other?.changedFiles) &&
       sameStringList(item.conflictFiles, other?.conflictFiles) &&
       item.verification?.label === other?.verification?.label &&
-      item.verification?.tone === other?.verification?.tone
+      item.verification?.tone === other?.verification?.tone &&
+      item.verification?.title === other?.verification?.title
     );
   });
 }
@@ -39,7 +41,8 @@ function receiptWorkersFromStore(
     const child = marker.subagentSessionId
       ? store.sessions.find((item) => item.id === marker.subagentSessionId)
       : undefined;
-    const verification = formatVerificationBadge(child?.agentRun?.verification);
+    const sameRun = workerMatchesMarker(marker, child);
+    const verification = sameRun ? formatVerificationBadge(child?.agentRun?.verification) : null;
     const model = child
       ? brainCaption(
           {
@@ -51,15 +54,21 @@ function receiptWorkersFromStore(
           store.settings.llms,
         ).name
       : undefined;
-    const status = child?.agentRun?.status || child?.status || marker.toolStatus || "completed";
-    const changedFiles = child?.agentRun?.changedFiles;
-    const conflictFiles = child?.agentRun?.conflictFiles;
-    const leftInFolder = child?.agentRun?.leftInFolder?.files;
+    const status = sameRun
+      ? child?.agentRun?.status || child?.status || marker.toolStatus || "completed"
+      : marker.toolStatus || "completed";
+    const folder = sameRun
+      ? (child?.environment?.kind === "worktree" ? child.environment.path : child?.boundFolder)
+      : undefined;
+    const changedFiles = sameRun ? child?.agentRun?.changedFiles : undefined;
+    const conflictFiles = sameRun ? child?.agentRun?.conflictFiles : undefined;
+    const leftInFolder = sameRun ? child?.agentRun?.leftInFolder?.files : undefined;
     return {
       childId: marker.subagentSessionId ?? marker.id,
       name: crewWorkerName(marker, child),
       ...(model ? { model } : {}),
       status,
+      ...(folder ? { folder } : {}),
       ...(changedFiles?.length ? { changedFiles } : {}),
       ...(conflictFiles?.length ? { conflictFiles } : {}),
       ...(typeof leftInFolder === "number" && leftInFolder > 0 ? { leftInFolder } : {}),
@@ -130,7 +139,8 @@ export const TurnReceipt = memo(function TurnReceipt({
           ) : null}
           {receipt.uncommittedCount > 0 ? (
             <span className="turn-receipt-chip">
-              {receipt.uncommittedCount} uncommitted in {receipt.uncommittedCount === 1 ? "worktree" : "worktrees"}
+              {receipt.uncommittedCount} uncommitted {receipt.uncommittedCount === 1 ? "file" : "files"}{" "}
+              {receipt.uncommittedWorktrees === 1 ? "in 1 worktree" : `across ${receipt.uncommittedWorktrees} worktrees`}
             </span>
           ) : null}
         </span>
@@ -203,12 +213,29 @@ export const TurnReceipt = memo(function TurnReceipt({
                     <span className={`turn-receipt-tag${worker.status === "failed" || worker.verification?.tone === "fail" ? " fail" : ""}`}>
                       {formatWorkerStatusTag(worker.status)}
                     </span>
+                    {worker.leftInFolder && worker.leftInFolder > 0 ? (
+                      <span className="turn-receipt-tag">{worker.leftInFolder} uncommitted</span>
+                    ) : null}
                     {worker.verification ? (
                       <span className={`verify-badge ${worker.verification.tone}`} title={worker.verification.title}>
                         {worker.verification.label}
                       </span>
                     ) : null}
                   </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {receipt.conflicts.length > 0 ? (
+            <div className="turn-receipt-group">
+              <div className="turn-receipt-heading">Overlaps ({receipt.conflicts.length})</div>
+              <div className="turn-receipt-list">
+                {receipt.conflicts.map((conflictPath) => (
+                  <div key={conflictPath} className="turn-receipt-item turn-receipt-file">
+                    <span className="turn-receipt-path">{conflictPath}</span>
+                    <span className="turn-receipt-tag">overlap</span>
+                  </div>
                 ))}
               </div>
             </div>

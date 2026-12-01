@@ -516,12 +516,19 @@ export function publishedDomainScore(
       ? "text:creative_writing"
       : domain === "data"
         ? "text:math"
-        : domain === "visual"
+        : domain === "visual" || domain === "computer-use"
           ? "vision:overall"
           : "text:overall";
   const hit = lookup(table, provider, model, effort);
   if (!hit) return null;
-  const note = domain === "data" ? " — closest public signal for data work" : "";
+  const note =
+    domain === "data"
+      ? " — closest public signal for data work"
+      : domain === "computer-use"
+        ? " — closest public signal for computer use"
+        : domain === "research"
+          ? " — closest public signal for research"
+          : "";
   return { score: hit.score, source: `${describe(hit)}${note}` };
 }
 

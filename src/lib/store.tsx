@@ -36,7 +36,7 @@ import {
   withPreset,
 } from "./environment-presets";
 import { browserDebugSnap, openNewBrowserTab, requestBrowserAdd, type BrowserAdd } from "../ui/pane-browser";
-import { isWorkhorseGoalControl, isWorkhorseGoalIntent, parseGoalInput, parseGrokGoalLine } from "./goal";
+import { applyGoalIdleAndQueue, isWorkhorseGoalControl, isWorkhorseGoalIntent, parseGoalInput, parseGrokGoalLine } from "./goal";
 import { nextGoalForSend, planHaltForward, prepareVendorSend, shouldIgnoreRedirectedCancel, vendorTerminalAction } from "./vendor-send";
 import { customReplaySlice } from "./custom-history";
 import { uid } from "./id";
@@ -323,6 +323,7 @@ import {
   deniedToolReason,
   emptyLineup,
   formatAwaitAgentsSnapshot,
+  lineupIsTerminal,
   lineupSnapshot,
   VENDOR_ENDED_UNFINISHED,
   applyJoinRateLimitRetry,
@@ -428,6 +429,7 @@ import {
   applySessionPolicyChange,
   applyVendorTurnIdle,
   brainStamp,
+  closeTurnLedgerOnly,
   formatChatSidebar,
   normalizeMissionCaps,
   normalizeSession,
@@ -1237,6 +1239,11 @@ function runKeyOf(session: Pick<Session, "agentRun"> | undefined): string {
   return run.correlationId?.trim() || String(run.startedAt ?? "");
 }
 
+function peekCancelAsked(sessionId: string, runKey: string): boolean {
+  const mark = cancelAsked.get(sessionId);
+  return Boolean(mark) && mark === runKey;
+}
+
 function takeCancelAsked(sessionId: string, runKey: string): boolean {
   const mark = cancelAsked.get(sessionId);
   cancelAsked.delete(sessionId);
@@ -1484,6 +1491,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const turnIdleTimer = useRef<Record<string, number>>({});
   const verifyingRunRef = useRef<Set<string>>(new Set());
   const childSettlingRef = useRef<Map<string, string>>(new Map());
+  const childTerminalRef = useRef<
+    Map<
+      string,
+      {
+        correlationId?: string;
+        status: "failed" | "cancelled" | "timed-out" | "budget-exceeded" | "interrupted";
+        error?: string;
+      }
+    >
+  >(new Map());
+  const recordChildTerminal = (
+    sessionId: string,
+    correlationId: string | undefined,
+    status: "failed" | "cancelled" | "timed-out" | "budget-exceeded" | "interrupted",
+    error?: string,
+  ) => {
+    childTerminalRef.current.set(sessionId, {
+      correlationId,
+      status,
+      ...(error ? { error } : {}),
+    });
+  };
   const turnIdleStopReason = useRef<Record<string, string | undefined>>({});
   const pendingIdleClose = useRef<Record<string, () => void>>({});
   const redirectedAssistant = useRef<Record<string, string>>({});
@@ -3650,26 +3679,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }));
         let selectedDecision = decision;
         let routedSession = materializeRouted(selectedDecision);
-        if (chatCandidateBlocked(routedSession)) {
+        let remainingCandidates = routeCandidates;
+        let candidateSession = routedSession;
+        while (chatCandidateBlocked(candidateSession)) {
+          const blockedKey = watchKeyForSession(candidateSession);
+          remainingCandidates = remainingCandidates.filter((item) => watchKeyForSession(item) !== blockedKey);
+          if (remainingCandidates.length === 0) break;
           const fallback = chooseRoutingDecision(
-            routeCandidates.filter(
-              (item) =>
-                !(
-                  item.provider === decision.provider &&
-                  item.model === decision.model &&
-                  (item.customBotId ?? "") === (decision.customBotId ?? "")
-                ),
-            ),
+            remainingCandidates,
             routeRequest,
             current.settings.routing,
             current.settings.botKnowledge,
           );
-          if (fallback) {
-            const fallbackSession = materializeRouted(fallback);
-            if (!chatCandidateBlocked(fallbackSession)) {
-              selectedDecision = fallback;
-              routedSession = fallbackSession;
-            }
+          if (!fallback) break;
+          candidateSession = materializeRouted(fallback);
+          if (!chatCandidateBlocked(candidateSession)) {
+            selectedDecision = fallback;
+            routedSession = candidateSession;
+            break;
           }
         }
         recordRoutingDecision({
@@ -4732,10 +4759,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }));
         }
         try {
-          const promptText =
-            item.joinAttempt != null
-              ? (buildLineupJoinPrompt(stateRef.current.sessions, session.id, stateRef.current.usage) ?? item.text)
-              : item.text;
+          let promptText = item.text;
+          if (item.joinAttempt != null) {
+            const latestSessions = stateRef.current.sessions;
+            const latestParent = latestSessions.find((row) => row.id === session.id);
+            const matchesWave =
+              !item.joinLineupId || !latestParent?.lineup?.id || item.joinLineupId === latestParent.lineup.id;
+            const rebuiltJoin = matchesWave
+              ? buildLineupJoinPrompt(latestSessions, session.id, stateRef.current.usage)
+              : null;
+            if (!rebuiltJoin) {
+              flushing.current.delete(session.id);
+              if (matchesWave && latestParent?.lineup && !lineupIsTerminal(latestParent.lineup) && latestParent.lineup.notifiedAt) {
+                const waveId = latestParent.lineup.id;
+                setState((current) => ({
+                  ...current,
+                  sessions: current.sessions.map((row) =>
+                    row.id === session.id && row.lineup?.id === waveId
+                      ? { ...row, lineup: { ...row.lineup, notifiedAt: undefined } }
+                      : row,
+                  ),
+                }));
+              }
+              setQueueWake((n) => n + 1);
+              return;
+            }
+            promptText = rebuiltJoin;
+          }
           const started = sendRef.current(promptText, {
             images: item.images,
             sessionId: session.id,
@@ -7151,7 +7201,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   spec,
                   routedWorkerIsRouted,
                   spawnModelLabel,
-                  blocked: { error: GEMINI_LOGIN_REMOVED, recordPeerAsk: false },
+                  blocked: { error: GEMINI_LOGIN_REMOVED, recordPeerAsk: false, scope: "model" as const },
                 };
               }
               if (routingIdentityExcluded({
@@ -7168,6 +7218,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   blocked: {
                     error: `no capable route: ${describeRoutingMiss(routeCandidates, routeRequest, latest.settings.routing)}`,
                     recordPeerAsk: false,
+                    scope: "model" as const,
                   },
                 };
               }
@@ -7181,6 +7232,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   blocked: {
                     error: spawnAllowlistBlockedError(spawnSpecDisplayName(spec, latest.settings)),
                     recordPeerAsk: false,
+                    scope: "model" as const,
                   },
                 };
               }
@@ -7194,6 +7246,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   blocked: {
                     error: `${providerById(spec.provider).name} is not connected yet`,
                     recordPeerAsk: false,
+                    scope: "pool" as const,
                   },
                 };
               }
@@ -7214,7 +7267,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   spec,
                   routedWorkerIsRouted,
                   spawnModelLabel,
-                  blocked: { error: noGo, recordPeerAsk: false },
+                  blocked: { error: noGo, recordPeerAsk: false, scope: "pool" as const },
                 };
               }
               const spawnHold = vendorCallBlocked({
@@ -7232,7 +7285,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   spec,
                   routedWorkerIsRouted,
                   spawnModelLabel,
-                  blocked: { error: spawnHold, recordPeerAsk: true },
+                  blocked: { error: spawnHold, recordPeerAsk: true, scope: "pool" as const },
                 };
               }
               if (spec.provider === "custom") {
@@ -7247,7 +7300,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                     spec,
                     routedWorkerIsRouted,
                     spawnModelLabel,
-                    blocked: { error: "That model is not approved on this key", recordPeerAsk: false },
+                    blocked: { error: "That model is not approved on this key", recordPeerAsk: false, scope: "model" as const },
                   };
                 }
                 const config = custom ?? latest.settings.llms.custom;
@@ -7258,7 +7311,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                     spec,
                     routedWorkerIsRouted,
                     spawnModelLabel,
-                    blocked: { error: "Custom model is not connected yet", recordPeerAsk: false },
+                    blocked: { error: "Custom model is not connected yet", recordPeerAsk: false, scope: "pool" as const },
                   };
                 }
               }
@@ -7272,32 +7325,43 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               };
             };
             let chosenSpawn = evaluateSpawnCandidate(routeDecision);
-            if (
-              chosenSpawn.blocked &&
+            let remainingCandidates = routeCandidates;
+            let currentCandidate = chosenSpawn;
+            while (
+              currentCandidate.blocked &&
               routeSpawn &&
-              routeDecision &&
+              currentCandidate.decision &&
               !cursorGrokLock &&
-              !chosenSpawn.reusedWorker &&
+              !currentCandidate.reusedWorker &&
               !askedWorkerName
             ) {
-              const fallbackDecision = chooseRoutingDecision(
-                routeCandidates.filter(
-                  (item) =>
-                    !(
-                      item.provider === routeDecision.provider &&
-                      item.model === routeDecision.model &&
-                      (item.customBotId ?? "") === (routeDecision.customBotId ?? "")
+              const failedDecision = currentCandidate.decision;
+              const blockedKey = watchKeyForSession(currentCandidate.spec);
+              const blockScope = currentCandidate.blocked.scope;
+              remainingCandidates = remainingCandidates.filter((item) =>
+                blockScope === "pool"
+                  ? watchKeyForSession({
+                      provider: item.provider,
+                      customBotId: item.customBotId,
+                    }) !== blockedKey
+                  : !(
+                      item.provider === failedDecision.provider &&
+                      item.model === failedDecision.model &&
+                      (item.customBotId ?? "") === (failedDecision.customBotId ?? "")
                     ),
-                ),
+              );
+              if (remainingCandidates.length === 0) break;
+              const fallbackDecision = chooseRoutingDecision(
+                remainingCandidates,
                 routeRequest,
                 latest.settings.routing,
                 latest.settings.botKnowledge,
               );
-              if (fallbackDecision) {
-                const fallbackSpawn = evaluateSpawnCandidate(fallbackDecision);
-                if (!fallbackSpawn.blocked) {
-                  chosenSpawn = fallbackSpawn;
-                }
+              if (!fallbackDecision) break;
+              currentCandidate = evaluateSpawnCandidate(fallbackDecision);
+              if (!currentCandidate.blocked) {
+                chosenSpawn = currentCandidate;
+                break;
               }
             }
             const selectedRouteDecision = chosenSpawn.decision;
@@ -7899,7 +7963,63 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               parent.id,
               Number.MAX_SAFE_INTEGER,
             );
-            let terminalFailure: "timed-out" | "cancelled" | "budget-exceeded" | undefined;
+            let terminalFailure: "failed" | "timed-out" | "cancelled" | "budget-exceeded" | "interrupted" | undefined;
+            const readChildTerminal = ():
+              | { status: "failed" | "timed-out" | "cancelled" | "budget-exceeded" | "interrupted"; error?: string }
+              | undefined => {
+              const recorded = childTerminalRef.current.get(childId);
+              if (recorded && (!recorded.correlationId || recorded.correlationId === childCorrelationId)) {
+                return { status: recorded.status, ...(recorded.error ? { error: recorded.error } : {}) };
+              }
+              const liveRun = stateRef.current.sessions.find((item) => item.id === childId)?.agentRun;
+              if (
+                liveRun &&
+                (!liveRun.correlationId || liveRun.correlationId === childCorrelationId) &&
+                (liveRun.status === "failed" ||
+                  liveRun.status === "timed-out" ||
+                  liveRun.status === "cancelled" ||
+                  liveRun.status === "budget-exceeded" ||
+                  liveRun.status === "interrupted")
+              ) {
+                return { status: liveRun.status, ...(liveRun.error ? { error: liveRun.error } : {}) };
+              }
+              return undefined;
+            };
+            const settleAbortedChild = (aborted: {
+              status: "failed" | "timed-out" | "cancelled" | "budget-exceeded" | "interrupted";
+              error?: string;
+            }) => {
+              terminalFailure = aborted.status;
+              setState((current) => {
+                const currentChild = current.sessions.find((item) => item.id === childId);
+                if (!currentChild?.agentRun || (currentChild.agentRun.correlationId && currentChild.agentRun.correlationId !== childCorrelationId)) {
+                  return current;
+                }
+                const rowStatus = lineupStatusForTerminalRun(aborted.status);
+                let sessions = applyChildIdleSync(current.sessions, childId, rowStatus, {
+                  report: childReportText(currentChild),
+                  error: aborted.error ?? aborted.status,
+                  correlationId: childCorrelationId,
+                });
+                const settledChild = sessions.find((item) => item.id === childId);
+                const planOutcome = settledChild?.agentRun?.status === "completed" ? "completed" : "failed";
+                sessions = settlePlanAssignment(sessions, parent.id, childId, planOutcome, aborted.error ?? aborted.status);
+                sessions = sessions.map((item) =>
+                  item.id === childId
+                    ? applyGoalIdleAndQueue(item, { assistantId, failed: planOutcome === "failed" })
+                    : item,
+                );
+                const admitted = shouldJoinAfterChildSettle(rowStatus)
+                  ? joinAdmit(sessions, parent.id, current, plansRef.current)
+                  : { sessions };
+                queueMicrotask(() => {
+                  if (admitted.auditor) sendRef.current(admitted.auditor.brief, { sessionId: admitted.auditor.id, hideUser: true });
+                });
+                const leases = releaseSessionLeases(current.leases ?? [], childId);
+                pathLeasesRef.current = leases;
+                return { ...current, sessions: admitted.sessions, leases };
+              });
+            };
             const markChildFailure = (error: unknown) => {
               const message = error instanceof Error ? error.message : String(error);
               setState((current) => {
@@ -7923,6 +8043,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             let notStarted: string | undefined;
             const runChild = async () => {
               childSettlingRef.current.set(childId, childCorrelationId);
+              childTerminalRef.current.delete(childId);
               try {
               const spawnHead = window.workhorse?.gitHead && childCwd
                 ? await window.workhorse.gitHead(childCwd)
@@ -7988,30 +8109,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 const liveRun = stateRef.current.sessions.find((item) => item.id === childId)?.agentRun;
                 if (liveRun?.status === "budget-exceeded") {
                   terminalFailure = "budget-exceeded";
+                  recordChildTerminal(childId, childCorrelationId, "budget-exceeded", liveRun.error);
                 }
                 throw error;
               }
-              const terminalStatus = stateRef.current.sessions.find((item) => item.id === childId)?.agentRun?.status;
-              if (terminalStatus === "timed-out" || terminalStatus === "cancelled" || terminalStatus === "budget-exceeded") {
-                terminalFailure = terminalStatus;
-                setState((current) => {
-                  const rowStatus = lineupStatusForTerminalRun(terminalStatus);
-                  let sessions = applyChildIdleSync(current.sessions, childId, rowStatus, {
-                    report: childReportText(current.sessions.find((item) => item.id === childId)),
-                    error: terminalStatus,
-                    correlationId: childCorrelationId,
-                  });
-                  sessions = settlePlanAssignment(sessions, parent.id, childId, "failed", terminalStatus);
-                  const admitted = shouldJoinAfterChildSettle(rowStatus)
-                    ? joinAdmit(sessions, parent.id, current, plansRef.current)
-                    : { sessions };
-                  queueMicrotask(() => {
-                    if (admitted.auditor) sendRef.current(admitted.auditor.brief, { sessionId: admitted.auditor.id, hideUser: true });
-                  });
-                  const leases = releaseSessionLeases(current.leases ?? [], childId);
-                  pathLeasesRef.current = leases;
-                  return { ...current, sessions: admitted.sessions, leases };
-                });
+              const abortedAfterPrompt = readChildTerminal();
+              if (abortedAfterPrompt) {
+                settleAbortedChild(abortedAfterPrompt);
                 return "";
               }
               const liveChild = stateRef.current.sessions.find((item) => item.id === childId);
@@ -8075,7 +8179,52 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const finalReport = extraError ? `${fallback}\n\n${extraError}`.trim() : fallback;
               const reportedBlocked =
                 workerReportedBlocked(fallback) || Boolean(ownershipError) || verification?.status === "failed";
+              const abortedBeforeSave = readChildTerminal();
+              if (abortedBeforeSave) {
+                settleAbortedChild(abortedBeforeSave);
+                return "";
+              }
               setState((current) => {
+                const currentChild = current.sessions.find((item) => item.id === childId);
+                if (!currentChild?.agentRun || (currentChild.agentRun.correlationId && currentChild.agentRun.correlationId !== childCorrelationId)) {
+                  return current;
+                }
+                const alreadyTerminal =
+                  currentChild.agentRun.status !== "running" && currentChild.agentRun.status !== "completed"
+                    ? { status: currentChild.agentRun.status, error: currentChild.agentRun.error }
+                    : readChildTerminal();
+                if (
+                  alreadyTerminal &&
+                  (alreadyTerminal.status === "failed" ||
+                    alreadyTerminal.status === "timed-out" ||
+                    alreadyTerminal.status === "cancelled" ||
+                    alreadyTerminal.status === "budget-exceeded" ||
+                    alreadyTerminal.status === "interrupted")
+                ) {
+                  const terminalStatus = alreadyTerminal.status;
+                  terminalFailure = terminalStatus;
+                  const rowStatus = lineupStatusForTerminalRun(terminalStatus);
+                  let sessions = applyChildIdleSync(current.sessions, childId, rowStatus, {
+                    report: childReportText(currentChild),
+                    error: alreadyTerminal.error ?? alreadyTerminal.status,
+                    correlationId: childCorrelationId,
+                  });
+                  sessions = settlePlanAssignment(sessions, parent.id, childId, "failed", alreadyTerminal.error ?? alreadyTerminal.status);
+                  sessions = sessions.map((item) =>
+                    item.id === childId
+                      ? applyGoalIdleAndQueue(item, { assistantId, failed: true })
+                      : item,
+                  );
+                  const admitted = shouldJoinAfterChildSettle(rowStatus)
+                    ? joinAdmit(sessions, parent.id, current, plansRef.current)
+                    : { sessions };
+                  queueMicrotask(() => {
+                    if (admitted.auditor) sendRef.current(admitted.auditor.brief, { sessionId: admitted.auditor.id, hideUser: true });
+                  });
+                  const leases = releaseSessionLeases(current.leases ?? [], childId);
+                  pathLeasesRef.current = leases;
+                  return { ...current, sessions: admitted.sessions, leases };
+                }
                 const withReply = current.sessions.map((item) =>
                   item.id === childId
                     ? {
@@ -8110,7 +8259,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   ...(reportedBlocked ? { error: ownershipError || verifyError || "Worker reported blocked." } : {}),
                   correlationId: childCorrelationId,
                 });
-                sessions = settlePlanAssignment(sessions, parent.id, childId, outcome, finalReport);
+                const settledChild = sessions.find((item) => item.id === childId);
+                const actualOutcome = settledChild?.agentRun?.status === "completed" ? ("completed" as const) : ("failed" as const);
+                sessions = settlePlanAssignment(sessions, parent.id, childId, actualOutcome, finalReport);
+                sessions = sessions.map((item) =>
+                  item.id === childId
+                    ? applyGoalIdleAndQueue(item, { assistantId, failed: actualOutcome === "failed" })
+                    : item,
+                );
                 const admitted = joinAdmit(sessions, parent.id, current, plansRef.current);
                 queueMicrotask(() => {
                   if (admitted.auditor) sendRef.current(admitted.auditor.brief, { sessionId: admitted.auditor.id, hideUser: true });
@@ -8612,6 +8768,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // it was marked cancelled while its vendor sat on the request and its card
     // stayed in the inbox for a worker nobody could resume.
     if (child && vendorTurnIsLive(child)) cancelVendorSession(child);
+    if (child) {
+      recordChildTerminal(
+        childSessionId,
+        child.agentRun?.correlationId,
+        reason,
+        reason === "timed-out" ? "Subagent exceeded its runtime limit." : "Subagent was cancelled.",
+      );
+    }
     setState((current) => {
       const rowStatus = reason === "timed-out" ? "timed-out" as const : "cancelled" as const;
       // The stop names the run it was aimed at. If the worker has been reused
@@ -9520,6 +9684,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const doneTurnOwner = stateRef.current.sessions.find((item) => item.id === event.sessionId);
         const doneCorrelationId = doneTurnOwner?.agentRun?.correlationId;
         const doneRunStartedAt = doneTurnOwner?.agentRun?.startedAt;
+        const doneDeskAskedToStop = peekCancelAsked(event.sessionId, runKeyOf(doneTurnOwner));
+        if (event.stopReason === "cancelled") {
+          recordChildTerminal(
+            event.sessionId,
+            doneCorrelationId,
+            doneDeskAskedToStop ? "cancelled" : "failed",
+            doneDeskAskedToStop ? "Subagent was cancelled." : undefined,
+          );
+        } else if (event.stopReason === "safety_pause") {
+          recordChildTerminal(
+            event.sessionId,
+            doneCorrelationId,
+            "failed",
+            "Agent paused before completing its goal.",
+          );
+        }
         const closeTurn = () => {
         const idleHandle = turnIdleTimer.current[event.sessionId];
         if (idleHandle) window.clearTimeout(idleHandle);
@@ -9612,7 +9792,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                     unverifiedResult(session.agentRun.verifyCommand))
                 : undefined;
             const failed = safetyPaused || reportedBlocked || authFailed || turnVerification?.status === "failed";
-            return applyVendorTurnIdle({
+            const updatedSession = {
               ...session,
               ...(turnVerification && session.agentRun
                 ? { agentRun: { ...session.agentRun, verification: turnVerification } }
@@ -9623,7 +9803,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   : run,
               ),
               messages,
-            }, { assistantId, safetyPaused, failed, compacted: event.stopReason === "compacted" });
+            };
+            return holdForHandoff
+              ? closeTurnLedgerOnly(updatedSession, {
+                  assistantId,
+                  failed: failed || safetyPaused,
+                  compacted: event.stopReason === "compacted",
+                })
+              : applyVendorTurnIdle(updatedSession, {
+                  assistantId,
+                  safetyPaused,
+                  failed,
+                  compacted: event.stopReason === "compacted",
+                });
           });
           const finishedTurn = sessions.find((session) => session.id === event.sessionId);
           const reportedBlocked = Boolean(finishedTurn?.parentId) && workerReportedBlocked(childReportText(finishedTurn));
@@ -9722,6 +9914,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const errorCorrelationId = errorTurnOwner?.agentRun?.correlationId;
         const errorRunStartedAt = errorTurnOwner?.agentRun?.startedAt;
         const deskAskedToStop = takeCancelAsked(event.sessionId, runKeyOf(errorTurnOwner));
+        recordChildTerminal(
+          event.sessionId,
+          errorCorrelationId,
+          deskAskedToStop ? "cancelled" : "failed",
+          deskAskedToStop ? "Subagent was cancelled." : event.message,
+        );
         const idleHandle = turnIdleTimer.current[event.sessionId];
         if (idleHandle) window.clearTimeout(idleHandle);
         delete turnIdleTimer.current[event.sessionId];

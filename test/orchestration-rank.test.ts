@@ -717,3 +717,49 @@ test("balanced tier uses a 3-point peer band to spread busy load while keeping >
   );
   assert.equal(busyStrictGap[0]?.model, "claude-opus-5-5");
 });
+
+test("quick work domains keep tiny floor models behind capable rows and let Terra/Sonnet beat pricey heavyweights", () => {
+  listPrices([
+    ["openai/gpt-6-luna", 0.1, 0.5],
+    ["openai/gpt-6.1-terra", 1, 5],
+    ["anthropic/claude-opus-5-5", 4, 20],
+    ["openai/gpt-6.2-astra", 8, 40],
+  ]);
+  const rows = [
+    candidate("codex", "gpt-6-luna", 20),
+    candidate("codex", "gpt-6.1-terra", 20),
+    candidate("claude", "claude-opus-5-5", 20),
+    candidate("codex", "gpt-6.2-astra", 20),
+  ];
+  const quickCoding = rankRoutingCandidates(rows, ask("add unit test for parser", { tier: "quick", taskDomain: "coding" }), settings);
+  assert.equal(quickCoding[0]?.model, "gpt-6.1-terra");
+  assert.equal(quickCoding[quickCoding.length - 1]?.model, "gpt-6-luna");
+
+  const quickComputerUse = rankRoutingCandidates(rows, ask("click through login form in browser", { tier: "quick", taskDomain: "computer-use" }), settings);
+  assert.equal(quickComputerUse[0]?.model, "gpt-6.1-terra");
+  assert.equal(quickComputerUse[quickComputerUse.length - 1]?.model, "gpt-6-luna");
+
+  const quickResearch = rankRoutingCandidates(rows, ask("research competitor pricing", { tier: "quick", taskDomain: "research" }), settings);
+  assert.equal(quickResearch[0]?.model, "gpt-6.1-terra");
+  assert.equal(quickResearch[quickResearch.length - 1]?.model, "gpt-6-luna");
+});
+
+test("balanced and deep exclude a 5h tight-burst candidate from healthy top peers even with a 20-pt fit lead", () => {
+  const knowledge = {
+    byModel: {
+      "claude:claude-opus-5-5": { domainScores: { coding: 100 } },
+      "codex:gpt-5.6-sol": { domainScores: { coding: 80 } },
+    },
+  };
+  const rows = [
+    candidate("claude", "claude-opus-5-5", 20, {
+      shortWindow: { usedPercent: 95, resetsAt: new Date(now + 3 * 3_600_000).toISOString(), observedAt },
+    }),
+    candidate("codex", "gpt-5.6-sol", 20),
+  ];
+  const balanced = rankRoutingCandidates(rows, ask("refactor router", { tier: "balanced", taskDomain: "coding" }), settings, knowledge);
+  assert.equal(balanced[0]?.model, "gpt-5.6-sol");
+
+  const deep = rankRoutingCandidates(rows, ask("architect distributed lock", { tier: "deep", taskDomain: "coding" }), settings, knowledge);
+  assert.equal(deep[0]?.model, "gpt-5.6-sol");
+});

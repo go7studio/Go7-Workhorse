@@ -19,6 +19,8 @@ const TIERS: { id: RoutingTaskTier; label: string }[] = [
 
 const DOMAIN_LABEL: Record<TaskDomain, string> = {
   coding: "Coding",
+  "computer-use": "Computer use",
+  research: "Research",
   "image-generation": "Image generation",
   writing: "Writing",
   visual: "Visual",

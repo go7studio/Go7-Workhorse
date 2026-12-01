@@ -8,6 +8,13 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.6](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.5...v0.8.6) (2026-12-01)
+
+
+### Features
+
+* add turn receipt, fixed chat settings, and mic pause/stop fix ([#440](https://github.com/go7studio/Go7-Workhorse/issues/440)) ([68afcd4](https://github.com/go7studio/Go7-Workhorse/commit/68afcd40ef08752fea73c1aaf2a562f94687c4fc))
+
 ## [0.8.5](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.4...v0.8.5) (2026-11-30)
 
 

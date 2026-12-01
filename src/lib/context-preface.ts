@@ -15,6 +15,7 @@ import {
   withCrewModeHint,
   withCrewStatusHint,
   withDeskBotHint,
+  withHandoffHint,
   withLooseDeleteHint,
   withPermissionHint,
   withPreviewHint,
@@ -237,7 +238,7 @@ export function composeVendorPrompt(
     withCrewStatusHint(
       withLooseDeleteHint(
         withCrewModeHint(
-          withSpawnHint(withPermissionHint(withPreviewHint(withDeskBotHint(text)), limits?.role), limits?.role, limits?.priorUserTexts, limits?.planOpen),
+          withSpawnHint(withPermissionHint(withPreviewHint(withHandoffHint(withDeskBotHint(text))), limits?.role), limits?.role, limits?.priorUserTexts, limits?.planOpen),
           limits?.crewMode,
           limits?.role,
           limits?.spawnNames,

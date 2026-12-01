@@ -554,3 +554,24 @@ export function withDeskBotHint(text: string): string {
   if (!looksLikeDeskBotRequest(text)) return text;
   return `${DESK_BOT_TURN_HINT}\n\n${text}`;
 }
+
+export const HANDOFF_TURN_HINT =
+  "The user asked for a handoff. This reply is the handoff. Write the whole thing in the message: what is done, what is still open, the file paths, and the next step. If you also save a file, paste that same text in the reply.";
+
+const HANDOFF_DOC_ASK =
+  /\b(?:create|write|make|draft|give|share|paste|show|produce)\b(?:\s+\S+){0,6}\s+handoffs?\b/i;
+
+const HANDOFF_ABSENT =
+  /\b(?:where(?:'s| is)|what does|didn'?t(?: actually)? share|did not share|has no|without a|missing)\b[\s\S]{0,40}\bhandoffs?\b/i;
+
+/** The user wants the handoff text in the reply, not a path to a file. */
+export function looksLikeHandoffRequest(text: string): boolean {
+  const value = text.trim();
+  if (!value || looksLikeWorkerBrief(value)) return false;
+  return HANDOFF_DOC_ASK.test(value) || HANDOFF_ABSENT.test(value);
+}
+
+export function withHandoffHint(text: string): string {
+  if (!looksLikeHandoffRequest(text)) return text;
+  return `${HANDOFF_TURN_HINT}\n\n${text}`;
+}

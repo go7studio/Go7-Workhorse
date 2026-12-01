@@ -341,9 +341,12 @@
   right: clamp(14px, 2.2cqi, 26px);
   bottom: clamp(100px, 13cqh, 112px);
   width: min(720px, calc(100% - 32px));
-  max-height: calc(100% - 100px);
+  /* One frame for every vendor. A longer model list scrolls inside the well. */
+  height: min(640px, calc(100% - 120px));
+  max-height: min(640px, calc(100% - 120px));
   padding: 0;
   gap: 0;
+  overflow: hidden;
   font-size: var(--text-13);
   background: color-mix(in srgb, var(--bg-solid) 94%, var(--setup-vendor) 6%);
   border-color: color-mix(in srgb, var(--setup-vendor) 22%, var(--line));
@@ -375,6 +378,7 @@
 
 .session-setup .setup-intro {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -434,10 +438,14 @@
 
 .setup-top-grid {
   display: grid;
+  flex: 1;
+  min-height: 0;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  align-items: start;
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: stretch;
   gap: 8px;
   margin: 8px 12px 12px;
+  overflow: hidden;
 }
 
 .setup-top-grid .setup-model-card {
@@ -458,11 +466,20 @@
 .setup-model-card {
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
 }
 
-.setup-model-card .setup-subgroup:last-child {
-  margin-top: auto;
-  padding-top: 8px;
+.setup-model-card > .setup-heading,
+.setup-model-card > .setup-subgroup:not(.setup-models-block) {
+  flex-shrink: 0;
+}
+
+.setup-model-card .setup-models-block {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .setup-top-grid .setup-card {
@@ -474,6 +491,10 @@
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .setup-top-grid .setup-effort button {
@@ -580,6 +601,12 @@
   text-overflow: unset;
 }
 
+.setup-environment-card .setup-note {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .setup-vendor-leftover {
   color: var(--setup-faint);
   font-size: var(--text-11);
@@ -662,6 +689,79 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.setup-model-filter {
+  width: 100%;
+  flex: 0 0 auto;
+  margin: 0 0 6px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-10);
+  background: color-mix(in srgb, var(--bg-solid) 96%, var(--setup-paper) 4%);
+  color: var(--setup-ink);
+  font-size: var(--text-12);
+}
+
+.setup-model-filter:focus {
+  border-color: color-mix(in srgb, var(--setup-vendor) 48%, var(--line));
+  outline: none;
+}
+
+.setup-models-block > .section-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.setup-model-count {
+  letter-spacing: 0;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  text-transform: none;
+}
+
+.setup-model-well {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--setup-ink) 35%, transparent) transparent;
+  border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
+  border-radius: var(--radius-10);
+  background: color-mix(in srgb, var(--bg-hover) 42%, transparent);
+  padding: 2px;
+}
+
+.setup-model-well::-webkit-scrollbar {
+  -webkit-appearance: none;
+  width: 8px;
+}
+
+.setup-model-well::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--setup-ink) 35%, transparent);
+}
+
+.setup-model-well::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.setup-model-well .setup-auto-card {
+  min-height: 100%;
+  border: none;
+  background: transparent;
+}
+
+.setup-model-empty {
+  margin: 8px;
+  color: var(--setup-muted);
+  font-size: var(--text-12);
 }
 
 .setup-models button {
@@ -782,6 +882,21 @@
   background: color-mix(in srgb, var(--bg-solid) 82%, var(--setup-vendor, var(--accent)) 18%);
   border-color: transparent;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* Choices stay on one line. If a label cannot fit, the row wraps instead of clipping. */
+.session-setup .setup-effort.setup-segment:not(.setup-vendors) {
+  flex-wrap: wrap;
+  overflow: hidden;
+}
+
+.session-setup .setup-effort.setup-segment:not(.setup-vendors) > button {
+  flex: 1 0 auto;
+  min-width: 0;
+  padding: 5px 4px;
+  overflow: hidden;
+  font-size: var(--text-11);
+  white-space: nowrap;
 }
 
 .session-setup .setup-model-list > button {
@@ -1002,6 +1117,8 @@
   .session-setup {
     right: 10px;
     width: calc(100% - 20px);
+    height: min(640px, calc(100% - 104px));
+    max-height: min(640px, calc(100% - 104px));
   }
 
   .session-setup .setup-models {
@@ -1009,11 +1126,21 @@
     flex-direction: column;
   }
 
+  .setup-model-card .setup-models-block {
+    flex: 0 0 auto;
+  }
+
+  .setup-model-well {
+    flex: 0 0 auto;
+    height: 220px;
+  }
+
   .setup-top-grid .setup-model-card,
   .setup-top-grid .setup-compact-stack,
   .setup-top-grid .setup-access-card {
     grid-column: auto;
     grid-row: auto;
+    overflow: visible;
   }
 
   .session-setup .setup-split {
@@ -1022,6 +1149,9 @@
 
   .setup-top-grid {
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .setup-top-grid .setup-environments {
@@ -1143,6 +1273,12 @@
   white-space: normal;
   overflow: visible;
   text-overflow: unset;
+}
+
+.setup-environment-card .setup-note {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .switch {

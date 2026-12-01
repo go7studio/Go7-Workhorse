@@ -65,6 +65,7 @@ type DictationHandle = {
   stop: () => void;
   onLine: (line: DictationLine) => void;
   sawReady: boolean;
+  awaitingReady: boolean;
   sawTranscript: boolean;
   reported: boolean;
   stopped: boolean;
@@ -118,6 +119,7 @@ export function startMacDictation(input: {
     if (bootLine.startsWith("start")) {
       active.stopped = false;
       active.sawReady = false;
+      active.awaitingReady = true;
       active.sawTranscript = false;
       active.reported = false;
     }
@@ -156,19 +158,24 @@ export function startMacDictation(input: {
     stop: () => undefined,
     onLine: input.onLine,
     sawReady: false,
+    awaitingReady: false,
     sawTranscript: false,
     reported: false,
     stopped: false,
   };
   const report = (line: DictationLine) => {
     if (line.type === "error") handle.reported = true;
-    if (line.type === "ready") handle.sawReady = true;
-    if ((line.type === "partial" || line.type === "final") && line.text.trim()) handle.sawTranscript = true;
+    if (line.type === "ready") {
+      handle.sawReady = true;
+      handle.awaitingReady = false;
+    }
     if (line.type === "devices" && devicesWaiters.length > 0) {
       const waiters = devicesWaiters.splice(0, devicesWaiters.length);
       for (const waiter of waiters) waiter(line);
     }
     if (handle.stopped && line.type !== "devices") return;
+    if (handle.awaitingReady && (line.type === "partial" || line.type === "final" || line.type === "level")) return;
+    if ((line.type === "partial" || line.type === "final") && line.text.trim()) handle.sawTranscript = true;
     handle.onLine(line);
   };
   const stop = () => {

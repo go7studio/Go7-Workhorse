@@ -83,6 +83,11 @@ export function buildVendorPreface(input: PrefaceInput): string {
       "- Do not spawn workers until a real project folder is bound, unless you pass folder on spawn.",
     );
   }
+  if (cwd && input.role !== "worker" && input.role !== "auditor" && input.role !== "helper") {
+    lines.push(
+      "- Reply contract on code or investigation turns: explain how you got there, not just the end state — include Root cause, Changes (exact file paths + key fixes or trade-offs hit along the way), Verification (exact commands + results, explicitly naming any skipped check like typecheck, full test suite, or live app — never hide gaps), and Repo/next state.",
+    );
+  }
   if (extras.length > 0) {
     lines.push("Additional linked folders (already on this project — list_dir their absolute path):");
     for (const folder of extras) lines.push(`- ${folder}`);

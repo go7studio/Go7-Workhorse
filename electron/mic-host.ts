@@ -296,6 +296,27 @@ function hypothesisWords(text: string): string[] {
   return trimmed.split(/\s+/);
 }
 
+function normalizedVoiceTokens(text: string): string[] {
+  return hypothesisWords(text)
+    .map((word) => word.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, ""))
+    .filter(Boolean);
+}
+
+function sameLeadVoiceWord(a: string, b: string): boolean {
+  if (a === b) return true;
+  return a.length >= 3 && b.length >= 3 && (a.startsWith(b) || b.startsWith(a));
+}
+
+/** True when a multi-word recognizer hypothesis restarted with a new phrase instead of revising in place. */
+export function isVoiceHypothesisReset(previous: string, next: string): boolean {
+  const prev = normalizedVoiceTokens(previous);
+  const curr = normalizedVoiceTokens(next);
+  if (prev.length < 2 || curr.length === 0) return false;
+  if (sameLeadVoiceWord(prev[0]!, curr[0]!)) return false;
+  if (curr.length >= 2 && sameLeadVoiceWord(prev[1]!, curr[1]!)) return false;
+  return true;
+}
+
 /** Words added after the hypothesis already applied. A rewrite of earlier words is not new speech. */
 export function voiceHypothesisGrowth(previous: string, next: string): string {
   const prev = hypothesisWords(previous);
@@ -321,18 +342,24 @@ export function mergeVoiceHypothesis(
   input: { draft: string; caret: number; caretMoved: boolean; hypothesis: string },
 ): { draft: string; caret: number; moveCaret: boolean; lock: VoiceDraftLock } {
   const hypothesis = input.hypothesis.trim();
+  if (!hypothesis) {
+    return { draft: input.draft, caret: input.caret, moveCaret: false, lock };
+  }
   const owned = lock.owned || input.draft !== lock.expected || input.caretMoved;
+  const reset = isVoiceHypothesisReset(lock.hypothesis, hypothesis);
   if (!owned) {
-    const draft = joinVoiceDraft(lock.base, hypothesis);
+    const base = reset ? input.draft : lock.base;
+    const draft = joinVoiceDraft(base, hypothesis);
     const caret = draft.length;
     return {
       draft,
       caret,
       moveCaret: draft !== input.draft || input.caret !== caret,
-      lock: { base: lock.base, hypothesis, expected: draft, caret, owned: false },
+      lock: { base, hypothesis, expected: draft, caret, owned: false },
     };
   }
-  const inserted = insertVoiceGrowth(input.draft, input.caret, voiceHypothesisGrowth(lock.hypothesis, hypothesis));
+  const growth = reset ? hypothesis : voiceHypothesisGrowth(lock.hypothesis, hypothesis);
+  const inserted = insertVoiceGrowth(input.draft, input.caret, growth);
   const caret = inserted.caret;
   return {
     draft: inserted.draft,

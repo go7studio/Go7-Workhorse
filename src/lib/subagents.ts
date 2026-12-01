@@ -2057,7 +2057,9 @@ export function formatWorkerPrompt(input: WorkerBriefInput): string {
   } else {
     lines.push("Return the report as plain text.");
     if (!input.debug) {
-      lines.push("When changing files or running checks, include CHANGED_FILES, CHECKS_RUN (literal command + pass/fail), STATUS (complete|blocked), and REMAINING (if blocked).");
+      lines.push(
+        "When changing files or running checks, structure the report briefly with CAUSE_OR_FINDING, DECISIONS (key choices or fixes hit along the way), CHANGED_FILES, CHECKS_RUN (literal command + pass/fail, or 'not run' with why — never omit skipped checks), STATUS (complete|blocked), and REMAINING (if blocked).",
+      );
     }
     lines.push("When you have review findings, append one fixed four-line receipt per finding so the desk can carry it without paraphrase:");
     lines.push("FINDING: critical|high|medium|low");

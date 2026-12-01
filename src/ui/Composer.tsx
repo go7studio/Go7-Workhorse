@@ -692,6 +692,11 @@ export const Composer = memo(function Composer({
     const chunks = chunksRef.current;
     chunksRef.current = [];
     if (finalSpeechRef.current.trim() || voiceLockRef.current.hypothesis.trim()) setPreserveVoiceDraft(true);
+    const current = field.current?.value ?? valueRef.current;
+    voiceLockRef.current = beginVoiceDraft(current, field.current?.selectionStart ?? current.length);
+    voiceCaretMovedRef.current = false;
+    finalSpeechRef.current = "";
+    if (sessionId) setComposerDraft(sessionId, current, imagesRef.current, true);
     if (recorder && recorder.state !== "inactive") {
       await new Promise<void>((resolve) => {
         recorder.onstop = () => resolve();
@@ -740,6 +745,7 @@ export const Composer = memo(function Composer({
         return;
       }
       if (event.type === "partial" || event.type === "final") {
+        if (!event.text.trim()) return;
         finalSpeechRef.current = event.text;
         setListenStatus("");
         applyVoiceHypothesis(event.text);
@@ -769,8 +775,10 @@ export const Composer = memo(function Composer({
   const startMic = async () => {
     if (recordingRef.current || startingMicRef.current) return;
     startingMicRef.current = true;
+    const epoch = micEpoch.current;
     try {
       const access = await window.workhorse?.micRequestAccess?.();
+      if (epoch !== micEpoch.current) return;
       if (access && !access.granted) {
         setListenStatus(
           access.status === "denied" || access.status === "restricted"
@@ -781,7 +789,6 @@ export const Composer = memo(function Composer({
       }
       const dictate = window.workhorse?.micDictateStart;
       if (dictate) {
-        const epoch = micEpoch.current;
         const draft = field.current?.value ?? valueRef.current;
         valueRef.current = draft;
         voiceLockRef.current = beginVoiceDraft(draft, field.current?.selectionStart ?? draft.length);
@@ -807,11 +814,16 @@ export const Composer = memo(function Composer({
       }
       const Ctor = speechRecognitionCtor();
       const localHostId = Ctor ? null : await resolveGrantedLocalSpeechHost();
+      if (epoch !== micEpoch.current) return;
       if (pickSpeechEngine(Boolean(Ctor), localHostId) === "none") return;
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       } catch {
+        return;
+      }
+      if (epoch !== micEpoch.current) {
+        stream.getTracks().forEach((track) => track.stop());
         return;
       }
       streamRef.current = stream;
@@ -840,6 +852,7 @@ export const Composer = memo(function Composer({
           setListenStatus(`${detail} Tap the mic to stop.`);
         };
         rec.onresult = (event) => {
+          if (!recordingRef.current || epoch !== micEpoch.current) return;
           let interim = "";
           for (let i = event.resultIndex; i < event.results.length; i += 1) {
             const piece = event.results[i]![0]?.transcript ?? "";
@@ -850,7 +863,7 @@ export const Composer = memo(function Composer({
           applyVoiceHypothesis(joinVoiceDraft(finalSpeechRef.current, interim));
         };
         rec.onend = () => {
-          if (!recordingRef.current) return;
+          if (!recordingRef.current || epoch !== micEpoch.current) return;
           try {
             rec.start();
           } catch {

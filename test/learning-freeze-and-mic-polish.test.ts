@@ -189,6 +189,8 @@ test("mac-dictation.swift and Composer upgrade macOS dictation with SpeechAnalyz
   const swift = fs.readFileSync(path.join(ROOT, "electron", "mac-dictation.swift"), "utf8");
   assert.match(swift, /sessionGeneration/);
   assert.match(swift, /committed = ""/);
+  assert.match(swift, /lastEmitted = ""/);
+  assert.match(swift, /commitLastEmittedLocked\(\)/);
   assert.match(swift, /engine\.reset\(\)/);
   assert.match(swift, /hasPrefix\("start "\)/);
   assert.match(swift, /AVAudioEngineConfigurationChange/);
@@ -214,6 +216,9 @@ test("mac-dictation.swift and Composer upgrade macOS dictation with SpeechAnalyz
   assert.match(composer, /onCompositionStart=\{/);
   assert.match(composer, /!event\.nativeEvent\.isComposing/);
   assert.match(composer, /const stopMic = async \(\) => \{[\s\S]{0,220}micEpoch\.current \+= 1;/);
+  assert.match(composer, /const startMic = async \(\) => \{[\s\S]{0,160}const epoch = micEpoch\.current;[\s\S]{0,200}micRequestAccess[\s\S]{0,120}if \(epoch !== micEpoch\.current\) return;/);
+  assert.match(composer, /const stopMic = async \(\) => \{[\s\S]{0,1200}voiceLockRef\.current = beginVoiceDraft/);
+  assert.match(composer, /event\.type === "partial" \|\| event\.type === "final"[\s\S]{0,80}if \(!event\.text\.trim\(\)\) return;/);
 });
 
 test("closeBrowser closes all browser tabs and workshop, and SessionPane header toggles it", () => {

@@ -185,7 +185,8 @@ test("discovery offers; only the owner approves", () => {
 
   // A chat picks from the bot's approved list, not a stock catalogue.
   const setup = read("src/ui/SessionSetup.tsx");
-  assert.match(setup, /customBotModels\(bot\)\.map/);
+  assert.match(setup, /customBotModels\(bot\)/);
+  assert.match(setup, /customModels\.map/);
   const storeSource = read("src/lib/store.tsx");
   assert.match(storeSource, /model: session\.model \|\| custom\.model/);
   assert.doesNotMatch(storeSource, /model: custom\.model \|\| session\.model/);

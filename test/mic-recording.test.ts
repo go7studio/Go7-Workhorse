@@ -16,6 +16,7 @@ import {
   composerFieldPlaceholder,
   getMicrophoneAccessStatus,
   installDeskMediaPermissions,
+  isVoiceHypothesisReset,
   beginVoiceDraft,
   DICTATION_OPENED_WITHOUT_SPEECH,
   dictationHelperExit,
@@ -1090,4 +1091,95 @@ test("the pipe stays fed while a reader is blocked and direct capture uses the r
   const stream = await runDictationHelper(["--self-test-stream"], 20000);
   assert.match(stream.stdout, /hello/i);
   assert.equal(stream.code, 0);
+});
+
+test("empty hypotheses and post-pause recognizer resets never wipe prior dictated or typed text", () => {
+  // 1. Untouched draft preserves prior speech when recognizer emits empty partial or restarts after silence.
+  let lock = beginVoiceDraft("Notes:");
+  let draft = "Notes:";
+  let caret = draft.length;
+  const speak = (hypothesis: string) => {
+    const merged = mergeVoiceHypothesis(lock, { draft, caret, caretMoved: false, hypothesis });
+    lock = merged.lock;
+    draft = merged.draft;
+    caret = merged.caret;
+    return merged;
+  };
+  assert.equal(speak("fix the chat settings panel").draft, "Notes: fix the chat settings panel");
+  // Empty reset must be ignored completely rather than collapsing back to "Notes:".
+  const blank = speak("");
+  assert.equal(blank.draft, "Notes: fix the chat settings panel");
+  assert.equal(blank.moveCaret, false);
+  // Post-pause recognizer restart with a new phrase appends after prior speech.
+  assert.equal(isVoiceHypothesisReset("fix the chat settings panel", "and keep it fixed"), true);
+  assert.equal(speak("and keep it fixed").draft, "Notes: fix the chat settings panel and keep it fixed");
+  // Progressive tail updates and opening-word revisions still update in place.
+  assert.equal(isVoiceHypothesisReset("the cat sat", "a cat sat"), false);
+  assert.equal(isVoiceHypothesisReset("hello world", "hello word"), false);
+
+  // 2. User-edited draft preserves edits and inserts the whole restarted utterance at the caret.
+  let editedLock = beginVoiceDraft("");
+  const initial = mergeVoiceHypothesis(editedLock, {
+    draft: "",
+    caret: 0,
+    caretMoved: false,
+    hypothesis: "open the settings dialog",
+  });
+  assert.equal(initial.draft, "open the settings dialog");
+  const typedDraft = `${initial.draft} now`;
+  const afterRestart = mergeVoiceHypothesis(initial.lock, {
+    draft: typedDraft,
+    caret: typedDraft.length,
+    caretMoved: false,
+    hypothesis: "please test again",
+  });
+  assert.equal(afterRestart.lock.owned, true);
+  assert.equal(afterRestart.draft, "open the settings dialog now please test again");
+});
+
+test("reusing a live dictation helper drops stale buffered events until ready arrives", () => {
+  stopMacDictation();
+  const lines: Array<{ type: string; text?: string }> = [];
+  const child = new EventEmitter() as EventEmitter & {
+    stdin: Writable;
+    stdout: EventEmitter;
+    stderr: EventEmitter;
+    exitCode: number | null;
+    killed: boolean;
+  };
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.exitCode = null;
+  child.killed = false;
+  child.stdin = new Writable({
+    write(_chunk, _encoding, done) {
+      done();
+    },
+  });
+  const spawnImpl = (() => child) as unknown as NonNullable<Parameters<typeof startMacDictation>[0]["spawnImpl"]>;
+  const input = {
+    platform: "darwin" as const,
+    resourcesPath: ROOT,
+    appPath: ROOT,
+    existsSync: (file: string) => file.endsWith(`${path.sep}mac-dictation.swift`) || file === "/usr/bin/swift",
+    spawnImpl,
+    onLine: (line: { type: string; text?: string }) => lines.push(line),
+  };
+
+  assert.equal(startMacDictation(input).ok, true);
+  pauseMacDictation();
+  // Resume without killing the live helper: buffered events before the new ready must be ignored.
+  assert.equal(startMacDictation(input).ok, true);
+  child.stdout.emit("data", '{"type":"partial","text":"stale phrase"}\n');
+  child.stdout.emit("data", '{"type":"final","text":"stale final"}\n');
+  child.stdout.emit("data", '{"type":"level","value":0.5}\n');
+  assert.deepEqual(lines, []);
+
+  child.stdout.emit("data", '{"type":"ready"}\n');
+  child.stdout.emit("data", '{"type":"partial","text":"fresh speech"}\n');
+  assert.deepEqual(lines, [
+    { type: "ready" },
+    { type: "partial", text: "fresh speech" },
+  ]);
+  stopMacDictation();
 });

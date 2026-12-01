@@ -22,6 +22,7 @@ final class DeskDictation: @unchecked Sendable {
   private var request: SFSpeechAudioBufferRecognitionRequest?
   private var task: SFSpeechRecognitionTask?
   private var committed = ""
+  private var lastEmitted = ""
   private var listening = false
   private var paused = false
   private var tapped = false
@@ -77,6 +78,7 @@ final class DeskDictation: @unchecked Sendable {
       sessionGeneration &+= 1
       let generation = sessionGeneration
       committed = ""
+      lastEmitted = ""
       paused = false
       listening = false
       tearDownRecognitionLocked()
@@ -95,6 +97,7 @@ final class DeskDictation: @unchecked Sendable {
       paused = true
       listening = false
       committed = ""
+      lastEmitted = ""
       tearDownRecognitionLocked()
       if engine.isRunning { engine.stop() }
       if tapped {
@@ -103,6 +106,12 @@ final class DeskDictation: @unchecked Sendable {
       }
       tapFormat = nil
       engine.reset()
+    }
+  }
+
+  private func commitLastEmittedLocked() {
+    if !lastEmitted.isEmpty {
+      committed = lastEmitted
     }
   }
 
@@ -147,6 +156,7 @@ final class DeskDictation: @unchecked Sendable {
     sessionGeneration &+= 1
     let generation = sessionGeneration
     listening = false
+    commitLastEmittedLocked()
     tearDownRecognitionLocked()
     if engine.isRunning { engine.stop() }
     do {
@@ -263,17 +273,38 @@ final class DeskDictation: @unchecked Sendable {
               if Task.isCancelled || stopped { break }
               self.queue.async {
                 guard generation == self.sessionGeneration, !self.paused else { return }
-                let text = self.joined(update.text)
+                let piece = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if piece.isEmpty {
+                  if update.isFinal {
+                    self.commitLastEmittedLocked()
+                  }
+                  return
+                }
+                let text = self.joined(piece)
+                self.lastEmitted = text
                 emit(["type": update.isFinal ? "final" : "partial", "text": text])
                 if update.isFinal {
                   self.committed = text
                 }
               }
             }
+            if Task.isCancelled || stopped { return }
+            self.queue.async {
+              guard generation == self.sessionGeneration, !self.paused else { return }
+              self.commitLastEmittedLocked()
+              self.setActiveAnalyzerSink(nil)
+              self.cancelModernSession = nil
+              self.listening = false
+              self.queue.asyncAfter(deadline: .now() + 0.05) {
+                guard generation == self.sessionGeneration, !self.paused else { return }
+                self.startTranscriptionLocked(generation: generation)
+              }
+            }
           } catch {
             if Task.isCancelled || stopped { return }
             self.queue.async {
               guard generation == self.sessionGeneration, !self.paused else { return }
+              self.commitLastEmittedLocked()
               self.setActiveAnalyzerSink(nil)
               self.cancelModernSession?()
               self.cancelModernSession = nil
@@ -288,6 +319,7 @@ final class DeskDictation: @unchecked Sendable {
         if Task.isCancelled || stopped { return }
         self.queue.async {
           guard generation == self.sessionGeneration, !self.paused else { return }
+          self.commitLastEmittedLocked()
           self.setActiveAnalyzerSink(nil)
           self.cancelModernSession?()
           self.cancelModernSession = nil
@@ -379,18 +411,29 @@ final class DeskDictation: @unchecked Sendable {
   private func handleLocked(generation: UInt64, result: SFSpeechRecognitionResult?, error: Error?) {
     guard generation == sessionGeneration, !paused else { return }
     if let result {
-      let text = joined(result.bestTranscription.formattedString)
-      emit(["type": result.isFinal ? "final" : "partial", "text": text])
-      if result.isFinal {
-        committed = text
-        scheduleRestartLocked(generation: generation)
-        return
+      let piece = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+      if piece.isEmpty {
+        if result.isFinal {
+          commitLastEmittedLocked()
+          scheduleRestartLocked(generation: generation)
+          return
+        }
+      } else {
+        let text = joined(piece)
+        lastEmitted = text
+        emit(["type": result.isFinal ? "final" : "partial", "text": text])
+        if result.isFinal {
+          committed = text
+          scheduleRestartLocked(generation: generation)
+          return
+        }
       }
     }
     guard let error else { return }
     let ns = error as NSError
     if ns.code == 216 || ns.code == 301 { return }
     if ns.domain == "kAFAssistantErrorDomain" && (ns.code == 1110 || ns.code == 203 || ns.code == 209) {
+      commitLastEmittedLocked()
       scheduleRestartLocked(generation: generation)
       return
     }
@@ -398,8 +441,10 @@ final class DeskDictation: @unchecked Sendable {
   }
 
   private func scheduleRestartLocked(generation: UInt64) {
+    commitLastEmittedLocked()
     queue.asyncAfter(deadline: .now() + 0.02) {
       guard generation == self.sessionGeneration, !self.paused else { return }
+      self.commitLastEmittedLocked()
       self.listening = false
       self.setActiveRequest(nil)
       self.task = nil

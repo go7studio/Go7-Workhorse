@@ -704,7 +704,10 @@ test("eval contract and packaged smoke script exist for both OS gates", () => {
   assert.ok(pkg.scripts[contract.packagedSmokeCommand]);
   assert.ok(pkg.scripts[contract.sqliteProbeCommand]);
   assert.match(ci, /windows-latest/);
-  assert.match(ci, /macos-latest/);
+  // Both Mac jobs run on macos-15 (the check job keeps its branch-protection
+  // context `check (macos-latest)` while running on macos-15).
+  assert.match(ci, /name: check \(\$\{\{ matrix\.label \}\}\)/);
+  assert.ok((ci.match(/os: macos-15/g) ?? []).length >= 2);
   assert.match(ci, /pack:win/);
   assert.match(ci, /pack:mac/);
   assert.match(fs.readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8"), /workhorse-learning-smoke/);

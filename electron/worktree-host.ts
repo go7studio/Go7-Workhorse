@@ -224,8 +224,18 @@ const PRUNE_GIT_TIMEOUT_MS = 3_000;
  * Off the paint path there is nothing to protect but the desk's own
  * responsiveness, and the budget is still a hard stop: a wedged repository
  * cannot hold the sweep open, and whatever is left is simply tried next launch.
+ *
+ * A caller may stretch that stop. It cannot turn the stop off: zero, junk,
+ * and anything past two minutes all stay inside a hard limit. The desk
+ * passes nothing and keeps the twenty seconds.
  */
 export const PRUNE_BUDGET_MS = 20_000;
+const PRUNE_BUDGET_CAP_MS = 120_000;
+
+function sweepBudgetMs(asked: number | undefined): number {
+  if (typeof asked !== "number" || !Number.isFinite(asked) || asked <= 0) return PRUNE_BUDGET_MS;
+  return Math.min(Math.max(asked, PRUNE_BUDGET_MS), PRUNE_BUDGET_CAP_MS);
+}
 
 /**
  * A worktree younger than this is left alone. A worker spawned just before the
@@ -1929,7 +1939,7 @@ export async function folderLeftBehind(sessionId: string, managedRoot: string): 
 export function pruneOrphanWorktrees(
   managedRoot: string,
   liveSessionIds: string[],
-  options: { resumable?: ReadonlySet<string>; tempRoot?: string } = {},
+  options: { resumable?: ReadonlySet<string>; tempRoot?: string; budgetMs?: number } = {},
 ): WorktreePruneResult {
   const removed: string[] = [];
   const kept: WorktreePruneResult["kept"] = [];
@@ -1942,7 +1952,7 @@ export function pruneOrphanWorktrees(
   } catch {
     return { removed, kept, rescued };
   }
-  const deadline = Date.now() + PRUNE_BUDGET_MS;
+  const deadline = Date.now() + sweepBudgetMs(options.budgetMs);
   for (const name of names) {
     const id = safeSegment(name);
     if (!id || live.has(id)) continue;

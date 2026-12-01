@@ -79,7 +79,7 @@ import { startWorkhorseBridge } from "../electron/workhorse-bridge";
 import { mediaFileCandidates } from "../electron/media-src";
 import { estimateChatContext, parseSessionContext } from "../src/lib/context-stats";
 import { buildSessionPreface, buildVendorPreface, composeVendorPrompt, withVendorPreface } from "../src/lib/context-preface";
-import { CREW_STATUS_HINT, CURSOR_SESSION_RULES, DEBUG_MODE_HINT, DESK_SPAWN_LAW, CUSTOM_HTTP_SESSION_RULES, DESK_BOT_TURN_HINT, LOOSE_DELETE_HINT, MISSION_MODE_HINT, ORCHESTRATE_MODE_HINT, SPAWN_TURN_HINT, WORKER_SESSION_RULES, crewModeLabel, looksLikeCrewImpatience, looksLikeDeskBotRequest, looksLikeGoalCommand, looksLikeLooseDeleteRequest, looksLikePermissionQuestion, looksLikePreviewQuestion, looksLikeSpawnRequest, looksLikeWorkerBrief, orchestrationEnabled, orderedCrewModes, PERMISSION_TURN_HINT, PREVIEW_TURN_HINT, toggleCrewMode, withCrewModeHint, withCrewStatusHint, withDeskBotHint, withLooseDeleteHint, withPermissionHint, withSpawnHint, withCustomPeerHint, CUSTOM_HTTP_PEER_HINT, CUSTOM_HTTP_WORKER_RULES } from "../src/lib/workhorse-rules";
+import { CREW_STATUS_HINT, CURSOR_SESSION_RULES, DEBUG_MODE_HINT, DESK_SPAWN_LAW, CUSTOM_HTTP_SESSION_RULES, DESK_BOT_TURN_HINT, HANDOFF_TURN_HINT, LOOSE_DELETE_HINT, MISSION_MODE_HINT, ORCHESTRATE_MODE_HINT, SPAWN_TURN_HINT, WORKER_SESSION_RULES, crewModeLabel, looksLikeCrewImpatience, looksLikeDeskBotRequest, looksLikeGoalCommand, looksLikeHandoffRequest, looksLikeLooseDeleteRequest, looksLikePermissionQuestion, looksLikePreviewQuestion, looksLikeSpawnRequest, looksLikeWorkerBrief, orchestrationEnabled, orderedCrewModes, PERMISSION_TURN_HINT, PREVIEW_TURN_HINT, toggleCrewMode, withCrewModeHint, withCrewStatusHint, withDeskBotHint, withHandoffHint, withLooseDeleteHint, withPermissionHint, withSpawnHint, withCustomPeerHint, CUSTOM_HTTP_PEER_HINT, CUSTOM_HTTP_WORKER_RULES } from "../src/lib/workhorse-rules";
 import { applySessionElevation, applySessionModelChange, applySessionPolicyChange, brainCaption, brainStamp, formatChatSidebar, isSessionIntro, messageBrain, normalizeMessage, normalizeSession, stampUnstampedMessages, vendorSessionForSend } from "../src/lib/session";
 import { workerSidebarLabel } from "../src/ui/ChatRow";
 import { buildAcpPrompt, droppedFromPickerFile, groupAttachments, imageMime, normalizeImages, shouldSkipDropDir } from "../src/lib/images";
@@ -9541,6 +9541,26 @@ test("desk-bot requests get a turn hint instead of a source dive", () => {
   assert.equal(looksLikePreviewQuestion("hi"), false);
   const previewAsk = composeVendorPrompt("What does the preview message say?", WORKHORSE_SESSION_RULES, "session/load");
   assert.match(previewAsk, new RegExp(PREVIEW_TURN_HINT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+});
+
+test("a handoff request puts the handoff text in the reply", () => {
+  const ask = "create a handoff for all of this so we can keep working on teh results";
+  const followUp = "what does? where is the handoff? you didn't actually share it....";
+  const complaint = "This shouldn't happen... the output has no handoff?";
+  assert.equal(looksLikeHandoffRequest(ask), true);
+  assert.equal(looksLikeHandoffRequest(followUp), true);
+  assert.equal(looksLikeHandoffRequest(complaint), true);
+  assert.equal(looksLikeHandoffRequest("hand this work off to agents"), false);
+  assert.equal(looksLikeHandoffRequest("Read the config and tell me what it sets."), false);
+  assert.equal(looksLikeHandoffRequest("ROLE: worker\nFOLDER: /proj\n\ncreate a handoff"), false);
+  assert.equal(withHandoffHint(ask).startsWith(HANDOFF_TURN_HINT), true);
+  assert.equal(withHandoffHint("Read the config."), "Read the config.");
+  const loaded = composeVendorPrompt(ask, WORKHORSE_SESSION_RULES, "session/load");
+  assert.match(loaded, /This reply is the handoff/);
+  assert.match(loaded, /paste that same text in the reply/);
+  const fresh = composeVendorPrompt(ask, WORKHORSE_SESSION_RULES, "session/new", undefined, ask);
+  assert.equal(fresh.startsWith(ask), true);
+  assert.match(fresh, /This reply is the handoff/);
 });
 
 test("composer + pins Orchestrate, Mission, and Debug and those modes inject their protocol", () => {

@@ -13,7 +13,7 @@ import { vendorDeclinedForBot } from "../src/lib/vendor-decline";
 import { judgeComputerTool, residentComputerSeat, userDeclinedComputer } from "../src/lib/computer-seat";
 import { answerComputerPermission } from "./computer-host";
 import type { ComputerSeat } from "../src/lib/computer-seat";
-import { withCrewModeHint, withCustomPeerHint, withLooseDeleteHint, withPermissionHint, withSpawnHint, withWriteLimitHint } from "../src/lib/workhorse-rules";
+import { withCrewModeHint, withCustomPeerHint, withHandoffHint, withLooseDeleteHint, withPermissionHint, withSpawnHint, withWriteLimitHint } from "../src/lib/workhorse-rules";
 import { hydrateChatImages, hydrateHistoryMessage } from "./attachment-store";
 import { enrichAttachmentsForTurn } from "./media-bridge";
 import { resolveCustomApi } from "./custom-http";
@@ -449,7 +449,7 @@ export class CustomSessionHost {
         text: withCrewModeHint(
           withLooseDeleteHint(
             withCustomPeerHint(
-              withSpawnHint(withPermissionHint(withWriteLimitHint(input.text, mode, sandbox), role), role, priorUserTexts),
+              withSpawnHint(withPermissionHint(withHandoffHint(withWriteLimitHint(input.text, mode, sandbox)), role), role, priorUserTexts),
               role,
             ),
             role,

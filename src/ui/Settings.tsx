@@ -28,6 +28,7 @@ import { formatExternalAgentRef } from "../lib/agent-runtime";
 import { LocalComputeBlock } from "./LocalComputeBlock";
 import { GrokBotWakeSetup } from "./GrokBotWakeSetup";
 import { BotKnowledgePane } from "./BotKnowledgePane";
+import { InfoTip } from "./InfoTip";
 
 const SECTIONS: { id: SettingsSection; label: string }[] = [
   { id: "profile", label: "Profile" },
@@ -222,8 +223,13 @@ export function Settings() {
             </label>
             <div className="settings-row">
               <div className="settings-row-copy">
-                <strong>Crew</strong>
-                <span>Share projects through a folder you choose. Off pauses this desk's team sync.</span>
+                <div className="setup-label-row">
+                  <strong>Crew</strong>
+                  <InfoTip
+                    label="What is Crew?"
+                    text="Share projects through a folder you choose. Off pauses this desk's team sync."
+                  />
+                </div>
               </div>
               <div className="settings-control">
                 <div className="actions" role="radiogroup" aria-label="Crew">
@@ -330,12 +336,17 @@ export function Settings() {
             </div>
             <label className="settings-row">
               <div className="settings-row-copy">
-                <strong>Finished work</strong>
-                <span>
-                  {settings.retentionDays > 0
-                    ? `A worker's transcript moves to the transcript store ${settings.retentionDays} days after it finishes. Opening the chat brings it back.`
-                    : "Every finished worker keeps its whole transcript in the desk file."}
-                </span>
+                <div className="setup-label-row">
+                  <strong>Finished work</strong>
+                  <InfoTip
+                    label="What is Finished work?"
+                    text={
+                      settings.retentionDays > 0
+                        ? `A worker's transcript moves to the transcript store ${settings.retentionDays} days after it finishes. Opening the chat brings it back.`
+                        : "Every finished worker keeps its whole transcript in the desk file."
+                    }
+                  />
+                </div>
               </div>
               <div className="settings-control">
                 <input
@@ -1073,11 +1084,16 @@ function OfferedModels({ bot }: { bot: import("../lib/types").CustomBot }) {
         <p className="row-meta">Asking the host what it serves…</p>
       ) : catalog === null ? (
         <p className="row-meta">
-          This host does not publish a model list. Add the ids you want by hand under “Models on this key” above.
+          This host does not publish a model list.{" "}
+          <InfoTip
+            label="What is Offered models?"
+            text="Add the ids you want by hand under “Models on this key” above."
+          />
         </p>
       ) : (
         <p className="row-meta">
-          {listed.length} model{listed.length === 1 ? "" : "s"} on this host. Tick the ones this bot may offer.{" "}
+          {listed.length} model{listed.length === 1 ? "" : "s"} on this host.{" "}
+          <InfoTip label="What is Offered models?" text="Tick the ones this bot may offer." />{" "}
           <LearnMore page="FEATURES.md#bots-and-logins" />
         </p>
       )}
@@ -1245,8 +1261,14 @@ function CustomBotDetail({
               (isGrokBotUrl(bot.baseUrl)
                 ? "Private local connection"
                 : !bot.apiKey?.trim()
-                ? "This key isn't stored. Paste it again to track leftover and send on this bot."
+                ? "This key isn't stored."
                 : `${bot.api === "openai-completions" ? "OpenAI" : "Anthropic"} HTTP · ${formatWindow(bot.contextWindow)} context`)}
+          {!probing && !probeNote && !isGrokBotUrl(bot.baseUrl) && !bot.apiKey?.trim() ? (
+            <InfoTip
+              label="Where is the API key?"
+              text="Paste it again to track leftover and send on this bot."
+            />
+          ) : null}
         </p>
       </div>
       <div className="actions add-bot-actions">
@@ -1371,8 +1393,13 @@ function DeskAccessBlock() {
       </div>
       <div className="settings-row">
         <div className="settings-row-copy">
-          <strong>Computer</strong>
-          <span>New chats start here. Always on a chat keeps that model on across chats.</span>
+          <div className="setup-label-row">
+            <strong>Computer</strong>
+            <InfoTip
+              label="What is Computer?"
+              text="New chats start here. Always on a chat keeps that model on across chats."
+            />
+          </div>
         </div>
         <div className="settings-control">
           <div className="actions" role="radiogroup" aria-label="Computer default">
@@ -1457,11 +1484,14 @@ function AgentSystemsBlock() {
     <div className="settings-group">
       <div className="settings-row settings-group-head">
         <div className="settings-row-copy">
-          <strong>Harnesses</strong>
-          <span>Installed runtimes the desk can grant work to.</span>
-          <span>
-            Workhorse Link lets an outside app read chats and delegate a task. <LearnMore page="LINK.md#the-tools" />
-          </span>
+          <div className="setup-label-row">
+            <strong>Harnesses</strong>
+            <InfoTip
+              label="What are Harnesses?"
+              text="Installed runtimes the desk can grant work to. Workhorse Link lets an outside app read chats and delegate a task."
+            />
+            <LearnMore page="LINK.md#the-tools" />
+          </div>
           {note ? <span className="settings-row-note">{note}</span> : null}
         </div>
         <div className="settings-control">
@@ -1472,8 +1502,13 @@ function AgentSystemsBlock() {
       </div>
       <div className="settings-row">
         <div className="settings-row-copy">
-          <strong>Workhorse Link</strong>
-          <span>Each button writes the same launch into that app’s own MCP config, through its own tool.</span>
+          <div className="setup-label-row">
+            <strong>Workhorse Link</strong>
+            <InfoTip
+              label="What is Workhorse Link?"
+              text="Each button writes the same launch into that app’s own MCP config, through its own tool."
+            />
+          </div>
         </div>
         <div className="settings-control link-connect">
           {LINK_HOSTS.map((host) => (
@@ -1579,11 +1614,14 @@ function AgentSystemsBlock() {
       })}
       <label className="settings-row">
         <div className="settings-row-copy">
-          <strong>Inbound parent</strong>
-          <span>
-            Where a worker lands when an outside app names no chat. Link bridge keeps that parent off the sidebar.{" "}
+          <div className="setup-label-row">
+            <strong>Inbound parent</strong>
+            <InfoTip
+              label="What is Inbound parent?"
+              text="Where a worker lands when an outside app names no chat. Link bridge keeps that parent off the sidebar."
+            />
             <LearnMore page="LINK.md#the-seat-a-worker-runs-under" />
-          </span>
+          </div>
         </div>
         <div className="settings-control">
           <select

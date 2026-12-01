@@ -4,6 +4,7 @@ import { WORKHORSE_SESSION_RULES, sessionRulesFor, type DeskRole } from "../src/
 import type { ComputerSeat } from "../src/lib/computer-seat";
 import type { EffortLevel, McpServerConfig, PermissionMode, SandboxProfile } from "../src/lib/types";
 import { APP_VERSION } from "../src/lib/app-info";
+import { normalizeModelId } from "../src/lib/models";
 
 export { WORKHORSE_SESSION_RULES };
 
@@ -208,7 +209,7 @@ const DEFAULT_EFFORT = "medium";
 
 export function resolveGrokModel(model: string | null | undefined): string {
   const trimmed = model?.trim();
-  return trimmed || DEFAULT_MODEL;
+  return normalizeModelId("grok", trimmed || DEFAULT_MODEL);
 }
 
 /** "500k", "500000", and "0.5m" are the same size. Anything else is not a size. */

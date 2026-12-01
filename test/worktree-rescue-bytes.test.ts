@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  PRUNE_BUDGET_MS,
   RESCUE_REF_PREFIX,
   ensureManagedWorktree,
   pruneOrphanWorktrees,
@@ -234,9 +235,24 @@ test("a long list of empty folders is kept and comes back", async () => {
   const names = Array.from({ length: 1000 }, (_, at) => `empty-${String(at).padStart(4, "0")}-${"x".repeat(140)}`);
   for (const name of names) fs.mkdirSync(path.join(wt, name));
 
-  const pruned = pruneOrphanWorktrees(managed, [], { ...durable(root), resumable: new Set(["sess_gone"]) });
+  // Twenty seconds is how long a launch may spend, so a wedged git cannot
+  // hold the desk open. This list is not a launch. A full `npm test` spends
+  // that wall clock waiting on other suites, the sweep stops, and the
+  // folders never reach the check below. The check is still every folder.
+  const pruned = pruneOrphanWorktrees(managed, [], {
+    ...durable(root),
+    resumable: new Set(["sess_gone"]),
+    budgetMs: PRUNE_BUDGET_MS * 3,
+  });
 
-  assert.deepEqual(pruned.removed, ["sess_gone"], "a message longer than a command line allows still goes to git");
+  const why = pruned.kept.map((row) => row.reason).join("; ");
+  assert.deepEqual(
+    pruned.removed,
+    ["sess_gone"],
+    why
+      ? `a message longer than a command line allows still goes to git (${why})`
+      : "a message longer than a command line allows still goes to git",
+  );
   const back = await ensureManagedWorktree({ sessionId: "sess_gone", root: repo }, managed);
   assert.equal(back.ok, true);
   assert.equal(names.every((name) => fs.statSync(path.join(wt, name)).isDirectory()), true);

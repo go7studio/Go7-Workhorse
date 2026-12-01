@@ -131,6 +131,13 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
 - Chats belong to a project. Rename, archive, delete, or drag one to another.
 - Vendor, model, thinking effort, and Fast (where the model offers it) are set
   per chat, not per app. Fast is on Grok, Claude, and Cursor.
+- The model chip in the composer opens model and chat settings. That sheet
+  stays one size for every bot. The model list scrolls inside it. Filter models
+  narrows the list, and the count shows how many of the offered models match.
+  No match says "No models match." Escape clears the filter. An i beside a
+  control opens a short note. The button is titled What is this? Routing uses
+  the same i. Escape, or a click outside, closes the note. One note is open at
+  a time.
 - Changing This chat's model, effort, or Fast drops the previous vendor session,
   so a resend to Grok 4.6 High actually goes there. The thinking timer starts over.
 - A vendor session opens with your own prompt, so the vendor titles the chat
@@ -156,6 +163,10 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
 - A crew chip in the composer shortens its name with an ellipsis rather than
   cutting it off at a narrow window.
 - The composer microphone shows Listening in the text area, a level while you speak, and types the words into the unsent draft. The draft stays editable while listening. You still send. On a Mac and on Windows this is speech recognition. A yes is remembered for the rest of that time the app is open, so the next tap does not ask again. A newly packed Dev app is a new signature, so macOS asks once for that build. Windows types with the installed offline recognizer and leaves Online speech recognition off. The caret beside the mic lists capture devices and shows the one that is recording. A virtual mix or streaming microphone is skipped when another microphone is connected. Capture is converted to 16 kHz mono before the recognizer sees it. Microphone privacy for desktop apps stays a separate switch.
+- Pause and stop keep the words already in the draft. Starting the microphone
+  again continues from that text. Words that arrive after a pause or a stop
+  are not written over it. On macOS 26 the recognizer is SpeechAnalyzer, on
+  the device.
 - When the latest reply reports a failure, one prompt sits under it. Clicking it puts that prompt in the composer. A refused release offers Fix the release. Failed checks offer Fix the checks. You still send.
 - A chat that ran a wave says who called it and how it went, such as
   `OpenClaw · Working…`, or nothing once every worker finished clean.
@@ -172,13 +183,22 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   (`Explored 9 files, 10 searches, ran 1 command`). The tagline dissolves into
   the next count. A single call shows its name, and a thought stays separate.
 - A long turn keeps every hop in that timeline. Nothing rolls into an Earlier
-  fold. Close the header when you want the reply alone.
+  fold. A new chat starts with the timeline closed. A chat you left open stays
+  open, and the transcript lands at the bottom. Close the header when you want
+  the reply alone.
+- A reply that edited files, ran a command, or used workers gets a receipt.
+  The bar shows how many files changed, whether checks passed or failed, or
+  that no checks ran, and how many workers finished. Receipt opens the list.
+  Each file opens in the pane. Each command is marked pass, fail, or live.
+  Each worker shows its model and status, and opens that chat. Hide closes
+  the list.
 - Grok tables keep their real columns. Empty `| |` chrome is dropped, and
   `foo.md (34441 chars)` still opens.
 - Grok Build background **Tasks** and **Watchers** (a script or monitor the
   agent started) stay on the chat as a small strip: name, elapsed time, and
-  whether they are still running or were killed. That is the Grok ACP session,
-  not Settings → Watch leftover pools. Other vendors do not report this yet.
+  whether they are still running or were killed. Stop ends a live one. That is
+  the Grok ACP session, not Settings → Watch leftover pools. Other vendors do
+  not report this yet.
 - **Mic recording** — a chat can record from the microphone for voice input
   when the person allows it. OS permission deep-links stay platform-specific.
 - **Computer seat** — an agent may use a Computer seat for on-screen work when
@@ -225,7 +245,9 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
 - **MediaFocus** In-window video and photo markup annotates frames beside exact
   aspect-preserving canvas bounds, renders labeled multi-track waveform audio
   without stalling the main process, and displays inline playable audio/video
-  previews and notes cleanly.
+  previews and notes cleanly. A posted video opens in that editor. Done with
+  nothing written leaves the clip as it was. A note stays in the composer as
+  a chip that opens the same editor.
 - Local HTML page links open in their default app, including Windows drive
   paths and styled link labels. Picture links still show their images.
 - **Permission modes** ask, accept-edits, always-approve, plan.
@@ -261,6 +283,11 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   folder.
 - A project with several folders runs in the first one still on disk. When none
   is there, the chat names the missing folder.
+- **Browser** in the chat header opens the side pane on a new tab, or closes
+  it. Closing clears the pane's tabs, including Workshop. Review, Terminal,
+  3D, Blender, and Workshop open as tabs there. A web tab takes an http or
+  https address and shows that page. Anything else says "Open an http or
+  https address."
 - **Terminal** a shell scoped to that chat, in the same directory.
 - **Review**, and the compact **Changes** control beside the composer, open the
   changed files and diffs. Click a row to open the file beside the chat or as
@@ -336,6 +363,11 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
 - The reports also list what each worker changed, from the desk's own diff, and
   the head is asked to run the project's check and open those files before it
   writes the review, saying which results it checked and which it only relayed.
+- A code or investigation reply is asked for the cause, the files it changed,
+  the checks it ran, and any check it skipped.
+- When workers finish, the joined note covers the outcome, how the work got
+  there, the changed files, the checks, and what is left. Two or more workers
+  add a short table of who ran, on which model, and which files they touched.
 - A spawn can come after other workers of the same chat (`after`, by name): a
   release note after the code it describes. It is queued on the lineup, starts
   when they finish, and gets their reports and changed files under its brief.
@@ -397,6 +429,12 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
 - The crew tray shows direct workers, their model, effort and latest activity.
 - Expand it to stop a worker or the crew, preview a worker chat, queue a
   follow-up, or open the full chat. Drafts stay local while you type.
+- **Activity** in the chat header lists approvals, the plan, the crew,
+  background tasks, and file changes for this chat. An empty panel says there
+  is nothing active. A worker that failed, timed out, or was cancelled, or
+  whose check failed, can be retried or handed to another model when it is
+  not mid-turn. An interrupted worker can be resumed or handed on. Stop ends
+  a live worker, a live background task, or a running background browser.
 - Hand a named worker a different vendor or model and the desk cancels any live
   turn, drops the old vendor session, and restarts that worker on the new brain
   with the same desk transcript. A fresh start on that same name reopens the
@@ -645,7 +683,7 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
 ## Memory
 
 - A private learning store on your own disk, in SQLite. Nothing is sent anywhere
-  to hold it.
+  to hold it. Matching rows in a large store does not freeze the window.
 - The compiler is a custom bot. Settings → Learning can backfill the last day of
   human prompts from saved chats.
 - Human intent, agent performance, and the mismatches between them compile as
@@ -684,7 +722,11 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   in the auto-load catalog. Slash commands stay the exact route.
 - **MCP servers** Settings → Skills adds and tests local stdio servers, attaches
   each to selected runtimes, and picks the tools exposed to custom HTTP models.
-- **3D preview** 3D in the chat header opens a preview. Open any file, or
+- **API tools** Settings → Skills can connect a generating API that is not a
+  chat bot: Lovart, MiniMax Media, OpenAI Media, Fal, ElevenLabs, or your own
+  REST endpoint. The key stays in the OS credential vault. These tools are
+  never offered as models, and Auto does not route to them.
+- **3D preview** 3D in the browser pane opens a preview. Open any file, or
   leave a GLB, glTF, PNG, or JPG in the project `.workhorse/preview/` folder.
   Click the preview to drop numbered pins and a note. To chat puts the file
   path and the pins in the composer. The model picks the tool, which can be
@@ -694,7 +736,7 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   their numbering when a file reloads. glTF buffers and textures stay within
   the project. Preview tools wait for the visible file to load and capture
   an actual PNG of the preview.
-- **Blender** stays off until `/blender on`, or Blender in the chat header and
+- **Blender** stays off until `/blender on`, or Blender in the browser pane and
   in This chat. The next turn of that chat then receives `blender-mcp`
   (`uvx blender-mcp`). Cursor and a custom bot such as Grok Bot both receive
   it. Workhorse does not launch Blender and does not keep it open. `uvx` and
@@ -733,8 +775,7 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   is memory-only.
 - **Workshop** an optional, read-only rail on the right edge. Settings →
   Workshop is the install and grant home, and **Manage** on the rail opens the
-  same panel. **Workshop** in a chat header, beside Review and Terminal, opens
-  a window on the right — the same slot as Review.
+  same panel. **Workshop** in the browser pane opens that same panel.
 - Skills is not the Workshop home, and there is no dock row.
 - Add a pack from that sheet: catalog Install, a public GitHub repo URL (the
   highest tagged release downloads), or a folder.

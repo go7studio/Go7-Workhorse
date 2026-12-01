@@ -11,6 +11,8 @@ import type { ProviderId, Settings, TaskDomain } from "../lib/types";
 
 const DOMAIN_LABEL: Record<TaskDomain, string> = {
   coding: "Coding",
+  "computer-use": "Computer use",
+  research: "Research",
   "image-generation": "Image generation",
   writing: "Writing",
   visual: "Visual",

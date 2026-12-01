@@ -8,6 +8,7 @@ import { deskInk } from "../lib/settings";
 import { brainCaption, brainStamp } from "../lib/session";
 import { useStoreSelector, type Store } from "../lib/store";
 import { sameSubagentRowDesk, selectSubagentRowDesk } from "../lib/store-select";
+import { hasUnresolvedToolFailure, workerMatchesMarker } from "../lib/turn-receipt";
 import { subagentTurns, workerNameFromTitle, workerTaskTitle } from "../lib/subagents";
 import { describePeerTool, prettyToolStatus, prettyToolTitle, talkingToSummary, toolNameKey } from "../lib/tool-labels";
 import {
@@ -17,6 +18,7 @@ import {
   groupWorkRows,
   isActiveWorkRow,
   namedCrewSummary,
+  namedWorkSummary,
   keepSubagentChip,
   resolveWorkedMs,
   workPopState,
@@ -77,11 +79,12 @@ function crewWorkerFailed(
 
 function crewWorkersFromStore(store: Store, threads: ChatMessage[]): CrewSummaryWorker[] {
   return threads.flatMap((marker) => {
-    const child = store.sessions.find((item) => item.id === marker.subagentSessionId);
+    const rawChild = store.sessions.find((item) => item.id === marker.subagentSessionId);
+    const child = workerMatchesMarker(marker, rawChild) ? rawChild : undefined;
     if (!keepSubagentChip(marker, child)) return [];
     const live = crewWorkerLive(marker, child);
     return [{
-      name: crewWorkerName(marker, child),
+      name: crewWorkerName(marker, child ?? rawChild),
       live,
       failed: crewWorkerFailed(marker, child, live),
     }];
@@ -341,29 +344,54 @@ function SubagentRow({
     sameSubagentRowDesk,
   );
   const { child, planStep, settings } = store;
+  const matchedChild = workerMatchesMarker(marker, child) ? child : undefined;
   const [open, setOpen] = useState(false);
-  const childLive =
-    child?.status === "running" || child?.status === "needs-input" || marker.toolStatus === "running";
+  const childLive = matchedChild
+    ? matchedChild.status === "running" || matchedChild.status === "needs-input" || marker.toolStatus === "running"
+    : !child && marker.toolStatus === "running";
   const title = workerFoldLabel(marker, child);
   const failed =
     !childLive &&
-    child?.agentRun?.executionOwner !== "parent" &&
-    child?.agentRun?.status !== "interrupted" &&
-    (marker.toolStatus === "failed" || child?.agentRun?.status === "failed");
+    matchedChild?.agentRun?.executionOwner !== "parent" &&
+    matchedChild?.agentRun?.status !== "interrupted" &&
+    (marker.toolStatus === "failed" || matchedChild?.agentRun?.status === "failed");
   const ink = child ? deskInk(child, settings) : undefined;
   const brain = child
     ? brainCaption(brainStamp(child), settings.customBots, settings.llms)
     : undefined;
   const childMs = childLive ? now - marker.createdAt : undefined;
-  const turns = subagentTurns(child, marker.createdAt);
-  const role = child?.agentRun?.role;
+  const turns = subagentTurns(
+    child,
+    marker.createdAt,
+    !matchedChild && child?.agentRun?.startedAt && child.agentRun.startedAt > marker.createdAt
+      ? child.agentRun.startedAt
+      : undefined,
+  );
+  const role = matchedChild?.agentRun?.role;
   const roleBadge = role === "auditor" ? "Auditor" : role === "helper" ? "Helper" : "";
-  const paths = child?.agentRun?.paths;
-  const constraints = child?.agentRun?.constraints;
-  const verifyBadge = formatVerificationBadge(child?.agentRun?.verification);
-  const hasMeta = Boolean(roleBadge || verifyBadge || planStep || paths?.length || constraints?.length);
-  const liveLine = child && childLive ? crewActivity(child) : "";
+  const paths = matchedChild?.agentRun?.paths;
+  const constraints = matchedChild?.agentRun?.constraints;
+  const verifyBadge = formatVerificationBadge(matchedChild?.agentRun?.verification);
+  const hasMeta = Boolean(roleBadge || verifyBadge || (matchedChild && planStep) || paths?.length || constraints?.length);
+  const liveLine = matchedChild && childLive ? crewActivity(matchedChild) : "";
   const showLiveLine = Boolean(liveLine && liveLine !== "No activity yet");
+  const statusLabel = childLive
+    ? matchedChild?.status === "needs-input"
+      ? "needs you"
+      : `working · ${formatWorked(childMs ?? 0)}`
+    : matchedChild?.agentRun?.executionOwner === "parent"
+      ? "parent took over"
+      : matchedChild?.agentRun?.status === "interrupted"
+        ? "interrupted"
+        : matchedChild?.agentRun?.status === "cancelled" || marker.toolStatus === "cancelled"
+          ? "cancelled"
+          : matchedChild?.agentRun?.status === "timed-out"
+            ? "timed out"
+            : matchedChild?.agentRun?.status === "budget-exceeded"
+              ? "stopped"
+              : failed
+                ? "failed"
+                : "done";
   return (
     <div className={`subagent-preview work-step${failed ? " failed" : ""}${open ? " open" : ""}`} data-kind="subagent">
       <div className="tool-line subagent-head">
@@ -379,31 +407,21 @@ function SubagentRow({
             aria-hidden="true"
           />
           <span className="tool-name">{title}</span>
-          {brain ? <span className="subagent-model">{[brain.name, child?.effort].filter(Boolean).join(" · ")}</span> : null}
+          {brain ? <span className="subagent-model">{[brain.name, matchedChild?.effort ?? child?.effort].filter(Boolean).join(" · ")}</span> : null}
           <span className={`tool-status${failed ? " failed" : ""}`}>
-            {childLive
-              ? child?.status === "needs-input"
-                ? "needs you"
-                : `working · ${formatWorked(childMs ?? 0)}`
-              : child?.agentRun?.executionOwner === "parent"
-                ? "parent took over"
-                : child?.agentRun?.status === "interrupted"
-                  ? "interrupted"
-                  : failed
-                    ? "failed"
-                    : "done"}
+            {statusLabel}
           </span>
           {hasMeta ? (
             <span className="subagent-meta">
               {roleBadge ? <span className="subagent-role">{roleBadge}</span> : null}
               {verifyBadge ? <span className={`verify-badge ${verifyBadge.tone}`} title={verifyBadge.title}>{verifyBadge.label}</span> : null}
-              {planStep ? <span className="subagent-task">{planStep.title}</span> : null}
+              {matchedChild && planStep ? <span className="subagent-task">{planStep.title}</span> : null}
               {paths?.length ? <span className="subagent-scope">Paths: {paths.join(" · ")}</span> : null}
               {constraints?.length ? <span className="subagent-scope">{constraints.join(" · ")}</span> : null}
             </span>
           ) : null}
         </button>
-        {child?.agentRun?.status === "interrupted" ? (
+        {matchedChild?.agentRun?.status === "interrupted" && child ? (
           <button
             type="button"
             className="tiny subagent-resume"
@@ -413,21 +431,21 @@ function SubagentRow({
             Resume
           </button>
         ) : null}
-        {child && workerCanRetry(child) ? (
+        {matchedChild && workerCanRetry(matchedChild) ? (
           <button
             type="button"
             className="tiny subagent-resume"
             title="Retry this worker slice cleanly from its brief"
-            onClick={() => store.retryAgentRun(child.id)}
+            onClick={() => store.retryAgentRun(matchedChild.id)}
           >
             Retry
           </button>
         ) : null}
-        {child && workerCanReassign(child) ? (
+        {matchedChild && workerCanReassign(matchedChild) ? (
           <ReassignMenu
-            worker={child}
+            worker={matchedChild}
             onReassign={(candidate) =>
-              store.reassignAgentRun(child.id, {
+              store.reassignAgentRun(matchedChild.id, {
                 provider: candidate.provider,
                 model: candidate.model,
                 customBotId: candidate.customBotId,
@@ -677,9 +695,15 @@ export const WorkPopout = memo(function WorkPopout({
     : "Worked";
   const peerTools = workTools.filter((tool) => isPeerTool(tool));
   const talking = talkingToSummary(peerTools);
+  const nonPeerTools = talking ? workTools.filter((tool) => !isPeerTool(tool)) : workTools;
   const crew = namedCrewSummary(crewWorkers, { live: live || anyChildLive });
-  const summary = closedWorkSummary({ label, talking, crew });
-  const state = workPopState({ live: live || anyChildLive, failed: crewWorkers.some((worker) => worker.failed) });
+  const toolsSummary =
+    crewWorkers.length === 0 ? namedWorkSummary(nonPeerTools, { live, allowThinking: !talking }) : undefined;
+  const summary = closedWorkSummary({ label, talking, crew, tools: toolsSummary });
+  const state = workPopState({
+    live: live || anyChildLive,
+    failed: crewWorkers.some((worker) => worker.failed) || hasUnresolvedToolFailure(workTools),
+  });
 
   const rows = groupWorkRows(visible);
 

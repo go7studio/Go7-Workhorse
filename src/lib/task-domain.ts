@@ -53,8 +53,22 @@ export function inferTaskDomain(prompt: string, attachments: ChatImage[] = []): 
   if (looksCodey(text)) return "coding";
   const lower = text.toLowerCase();
   if (detectsImageGenerationIntent(text)) return "image-generation";
+  if (
+    /\b(computer[- ]use|browser automation|desktop automation|open (?:chrome|safari|firefox|the browser|the app)|click (?:on|the)|fill out|submit (?:the )?form|navigate to|scroll down|take a screenshot and click|log ?in to)\b/.test(
+      lower,
+    )
+  ) {
+    return "computer-use";
+  }
   if (/\b(csv|sql|spreadsheet|dataset|dashboard|pivot|rows|columns|chart|plot|histogram|median|regression|analy[sz]e the (data|numbers))\b/.test(lower)) {
     return "data";
+  }
+  if (
+    /\b(research|investigate|compare (?:the |top |pricing|options|tools|vendors|models)|competitors?|market analysis|deep dive|fact[- ]check|look up|literature review|find sources|benchmark comparison)\b/.test(
+      lower,
+    )
+  ) {
+    return "research";
   }
   if (
     attachments.some((item) => item.kind === "image") ||

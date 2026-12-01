@@ -287,6 +287,24 @@ export function applyVendorTurnIdle(
   });
 }
 
+/** Close only the turn ledger while handoff/verify runs; keeps status running and defers goal idle. */
+export function closeTurnLedgerOnly(
+  session: Session,
+  options?: { failed?: boolean; compacted?: boolean; now?: number; assistantId?: string },
+): Session {
+  const assistant = options?.assistantId
+    ? session.messages.find((message) => message.id === options.assistantId)
+    : [...session.messages].reverse().find((message) => message.role === "assistant" && !message.kind);
+  return {
+    ...session,
+    ledger: closeOpenTurn(session.ledger, {
+      assistant: assistant ? { id: assistant.id, text: assistant.text } : undefined,
+      reason: options?.compacted ? "compacted" : options?.failed ? "error" : "ok",
+      at: options?.now,
+    }),
+  };
+}
+
 export function normalizeSession(raw: unknown, liveRunIds?: ReadonlySet<string>): Session | null {
   if (!raw || typeof raw !== "object") return null;
   const record = raw as Partial<Session>;

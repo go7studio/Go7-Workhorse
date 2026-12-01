@@ -1178,15 +1178,49 @@ export function isShortPlanWindow(product: string): boolean {
   return SHORT_WINDOW.test(product);
 }
 
-/** When the short-rate window (5h / session / primary) is empty, spawns must stop even if weekly leftover remains. */
+export const SHORT_WINDOW_STALE_MS = 5 * 3_600_000;
+
+/**
+ * Whether a short-rate (5h / session) snapshot is still governing right now:
+ * future `resetsAt` holds active; elapsed `resetsAt` clears; missing/invalid
+ * `resetsAt` clears ONLY when `observedAt` is valid, in the past, and strictly
+ * older than `SHORT_WINDOW_STALE_MS` (5h). Missing, malformed, or future
+ * `observedAt` fails closed.
+ */
+export function isShortWindowActive(
+  window: { resetsAt?: string; observedAt?: string },
+  now = Date.now(),
+): boolean {
+  const resetRaw = window.resetsAt?.trim();
+  if (resetRaw) {
+    const resetMs = Date.parse(resetRaw);
+    if (Number.isFinite(resetMs)) return resetMs > now;
+  }
+  const observedRaw = window.observedAt?.trim();
+  if (!observedRaw) return true;
+  const observedMs = Date.parse(observedRaw);
+  if (!Number.isFinite(observedMs) || observedMs > now) return true;
+  return now - observedMs <= SHORT_WINDOW_STALE_MS;
+}
+
+/** When the short-rate window (5h / session / interval) is empty, spawns must stop even if weekly leftover remains. */
 export function burstWindowBlocksCall(
   plan: GrokPlanUsage | undefined,
   spentPercent = 0.5,
+  now?: number,
 ): { blocked: true; windowLabel: string; resetsAt?: string } | { blocked: false } {
   if (!plan) return { blocked: false };
   const pool = planTimeWindows(plan).length > 0 ? planTimeWindows(plan) : (plan.products ?? []);
-  const burst = pool.find((item) => isShortPlanWindow(item.product) && !item.unlimited);
+  const burst = pool.find(
+    (item) =>
+      isShortPlanWindow(item.product) &&
+      !item.unlimited &&
+      !(item.product === "primary" && plan.period === "weekly" && !/5\s?h|5-hour|five hour/i.test(item.label ?? "")),
+  );
   if (!burst) return { blocked: false };
+  if (typeof now === "number" && !isShortWindowActive({ resetsAt: burst.resetsAt, observedAt: plan.observedAt }, now)) {
+    return { blocked: false };
+  }
   const left = clampLeftover(100 - burst.usagePercent);
   if (left > spentPercent) return { blocked: false };
   const windowLabel =

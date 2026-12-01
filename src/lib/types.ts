@@ -196,6 +196,7 @@ export type QueuedPrompt = {
   /** Do not flush this queued send until this time. Used to cool a rate-limited key before join. */
   notBefore?: number;
   joinAttempt?: number;
+  joinLineupId?: string;
 };
 
 export type ScheduledRun = {
@@ -975,7 +976,7 @@ export type ModelInputCapabilities = {
 };
 
 /** What a prompt is mostly about. Routing tie-breaks toward models strong there. */
-export type TaskDomain = "coding" | "image-generation" | "writing" | "visual" | "data" | "general";
+export type TaskDomain = "coding" | "computer-use" | "research" | "image-generation" | "writing" | "visual" | "data" | "general";
 
 export type ModelRoutingProfile = {
   /** 1 is lightweight; 5 is frontier reasoning. */

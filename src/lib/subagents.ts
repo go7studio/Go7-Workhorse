@@ -3750,11 +3750,13 @@ export function assertAgentPathWrite(input: {
 export function subagentTurns(
   session: Pick<Session, "messages"> | undefined,
   since = 0,
+  until?: number,
 ): Array<{ id: string; role: "user" | "assistant"; text: string; fromTitle?: string }> {
   if (!session) return [];
   const rows: Array<{ id: string; role: "user" | "assistant"; text: string; fromTitle?: string }> = [];
   for (const message of session.messages) {
     if (message.createdAt < since) continue;
+    if (until !== undefined && message.createdAt >= until) continue;
     if (message.role !== "user" && message.role !== "assistant") continue;
     if (message.kind === "tool" || message.kind === "compact" || message.kind === "thought" || message.kind === "subagent") {
       continue;

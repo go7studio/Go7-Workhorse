@@ -215,6 +215,8 @@ const AssistantTurn = memo(function AssistantTurn({
             </div>
           ) : null}
         </div>
+      ) : !live ? (
+        <TurnReceipt block={block} cwd={cwd} onOpenFile={onOpenFile} onOpenThread={onOpenThread} />
       ) : null}
     </article>
   );

@@ -6,6 +6,8 @@ export const MANUAL_RUBRIC_SOURCE = "Your rubric on this desk";
 
 const RUBRIC_DOMAINS = [
   "coding",
+  "computer-use",
+  "research",
   "image-generation",
   "writing",
   "visual",

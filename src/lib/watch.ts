@@ -821,6 +821,7 @@ export function deskCallCatalog(input: {
   dayMarks?: WatchDayMarks;
   now?: number;
 }): DeskCallRow[] {
+  const now = input.now ?? Date.now();
   const statuses = watchVendorStatuses(input);
   const catalogWatch = input.settings.watch ?? DEFAULT_WATCH;
   const spentPercent = Number.isFinite(catalogWatch.spentPercent)
@@ -859,7 +860,7 @@ export function deskCallCatalog(input: {
           resetsAt: composer?.resetsAt,
           holding: Boolean(composer?.holding),
           spentPercent,
-          burstBlock: burstWindowBlocksCall(planForKey("cursor:cursor-models"), spentPercent),
+          burstBlock: burstWindowBlocksCall(planForKey("cursor:cursor-models"), spentPercent, now),
         }),
       );
       rows.push(
@@ -882,7 +883,7 @@ export function deskCallCatalog(input: {
           resetsAt: api?.resetsAt,
           holding: Boolean(api?.holding),
           spentPercent,
-          burstBlock: burstWindowBlocksCall(planForKey("cursor:other-models"), spentPercent),
+          burstBlock: burstWindowBlocksCall(planForKey("cursor:other-models"), spentPercent, now),
         }),
       );
       continue;
@@ -908,7 +909,7 @@ export function deskCallCatalog(input: {
         resetsAt: status?.resetsAt,
         holding: Boolean(status?.holding),
         spentPercent,
-        burstBlock: burstWindowBlocksCall(planForKey(id), spentPercent),
+        burstBlock: burstWindowBlocksCall(planForKey(id), spentPercent, now),
       }),
     );
   }
@@ -937,7 +938,7 @@ export function deskCallCatalog(input: {
         resetsAt: status?.resetsAt,
         holding: Boolean(status?.holding),
         spentPercent,
-        burstBlock: burstWindowBlocksCall(planForKey(`bot:${bot.id}`), spentPercent),
+        burstBlock: burstWindowBlocksCall(planForKey(`bot:${bot.id}`), spentPercent, now),
       }),
     );
   }
@@ -1094,9 +1095,10 @@ export function formatPlanLineVisible(
   row: Pick<DeskCallRow, "leftoverPercent" | "usedPercent" | "period">,
   plan?: GrokPlanUsage,
   spentPercent = DEFAULT_SPENT_PERCENT,
+  now?: number,
 ): string {
   if (plan) {
-    const burst = burstWindowBlocksCall(plan, spentPercent);
+    const burst = burstWindowBlocksCall(plan, spentPercent, now);
     if (burst.blocked) {
       const pool = planTimeWindows(plan).length > 0 ? planTimeWindows(plan) : (plan.products ?? []);
       const burstProduct = pool.find((item) => isShortPlanWindow(item.product) && !item.unlimited);

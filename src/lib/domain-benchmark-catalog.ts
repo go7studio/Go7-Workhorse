@@ -38,10 +38,15 @@ function row(
   [coding, general, writing, data, visual]: Scores,
   image: DomainRating = NO_IMAGE,
   sources: Partial<Record<TaskDomain, string>> = {},
+  extra: { computerUse?: number; research?: number } = {},
 ): ModelDomainRow {
   const cell = (domain: TaskDomain, score: number): DomainRating => ({ score, source: sources[domain] ?? BOARDS });
+  const computerUse = extra.computerUse ?? Math.round((coding + visual) / 2);
+  const research = extra.research ?? general;
   return {
     coding: cell("coding", coding),
+    "computer-use": cell("computer-use", computerUse),
+    research: cell("research", research),
     general: cell("general", general),
     writing: cell("writing", writing),
     data: cell("data", data),
@@ -54,7 +59,7 @@ const GROK_IMAGINE = { score: 64, source: `${BOARDS}, xAI's image model on the t
 
 /** GPT-5.6 Sol's row, and GPT-6 Sol's until a board rates it. */
 const SOL = (): ModelDomainRow => row([48, 44, 47, 45, 47]);
-const TERRA = (): ModelDomainRow => row([12, 12, 12, 13, 14]);
+const TERRA = (): ModelDomainRow => row([12, 20, 24, 18, 26], NO_IMAGE, {}, { computerUse: 44, research: 40 });
 const LUNA = (): ModelDomainRow => row([8, 7, 7, 8, 7]);
 
 /** Order matches routingProfileForModel slug precedence. */
@@ -63,14 +68,15 @@ function catalogForSlug(slug: string): ModelDomainRow | null {
   if (lower.includes("grok-4.7")) {
     // Code Arena rates Grok 4.7; the Agent Arena and the text boards read Grok 4.6.
     const text = from("Grok 4.6");
-    return row([30, 14, 15, 14, 15], GROK_IMAGINE, { general: text, writing: text, data: text, visual: text });
+    return row([30, 14, 15, 14, 15], GROK_IMAGINE, { general: text, writing: text, data: text, visual: text, research: text });
   }
   if (lower.includes("grok-4.6")) return row([26, 14, 15, 14, 15], GROK_IMAGINE);
   if (lower.includes("grok-4.5")) return row([19, 18, 20, 19, 27], GROK_IMAGINE);
   if (/(?:^|[^a-z0-9])gpt-6(?:$|[-.])/.test(lower)) {
     // Each GPT-6 model is its own row. A GPT-6 Luna once read Astra's.
     if (lower.includes("luna")) return LUNA();
-    if (lower.includes("terra")) return TERRA();
+    if (lower.includes("terra")) return row([34, 44, 48, 38, 50], NO_IMAGE, {}, { computerUse: 68, research: 64 });
+    if (lower.includes("6.2-sol") || lower.includes("6.1-sol")) return row([64, 52, 52, 54, 52], NO_IMAGE, {}, { computerUse: 46, research: 50 });
     if (lower.includes("sol")) return SOL();
     // Astra: first on Code Arena, second on the Agent Arena, and the text
     // boards rate its chat answers far lower. The 90s stay the boards'.
@@ -81,11 +87,18 @@ function catalogForSlug(slug: string): ModelDomainRow | null {
   if (lower.includes("5.6-terra")) return TERRA();
   if (lower.includes("5.6-luna")) return LUNA();
   if (lower.includes("5.5") || lower.includes("5.4")) return row([9, 12, 12, 12, 23]);
+  if (lower.includes("opus-5-5") || lower.includes("opus-5.5")) {
+    // Opus 5.5 leads Opus 5 across every domain, cost, and speed tier.
+    return row([84, 90, 84, 90, 90], NO_IMAGE, {}, { computerUse: 88, research: 88 });
+  }
   if (lower.includes("opus-5")) {
-    // Opus 5's rows, lower of its deep and balanced runs. A newer Opus 5.x reads the same until a board rates it.
-    return row([71, 90, 84, 90, 90]);
+    // Opus 5's rows, lower of its deep and balanced runs (strictly below Opus 5.5).
+    return row([71, 82, 76, 82, 82], NO_IMAGE, {}, { computerUse: 76, research: 78 });
   }
   if (lower.includes("opus")) return row([7, 20, 24, 13, 32]);
+  if (lower.includes("sonnet-5-5") || lower.includes("sonnet-5.5")) {
+    return row([46, 44, 44, 44, 46], NO_IMAGE, {}, { computerUse: 50, research: 46 });
+  }
   if (lower.includes("sonnet-4-6") || lower.includes("sonnet-4.6")) return row([6, 6, 6, 6, 10]);
   if (lower.includes("sonnet")) return row([31, 36, 36, 38, 39]);
   if (lower.includes("haiku")) return row([1, 1, 1, 1, 1], NO_IMAGE, { visual: NO_BOARD });

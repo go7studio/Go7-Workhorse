@@ -726,6 +726,9 @@ export function normalizeQueuedPrompt(raw: unknown): QueuedPrompt | null {
     ...(typeof record.joinAttempt === "number" && record.joinAttempt > 0
       ? { joinAttempt: Math.floor(record.joinAttempt) }
       : {}),
+    ...(typeof record.joinLineupId === "string" && record.joinLineupId.trim()
+      ? { joinLineupId: record.joinLineupId.trim() }
+      : {}),
     ...(images.length > 0 ? { images: images as ChatImage[] } : {}),
   };
 }
@@ -770,6 +773,7 @@ export function enqueuePrompt(
       : {}),
     ...(item.notBefore && item.notBefore > 0 ? { notBefore: item.notBefore } : {}),
     ...(item.joinAttempt && item.joinAttempt > 0 ? { joinAttempt: item.joinAttempt } : {}),
+    ...(item.joinLineupId?.trim() ? { joinLineupId: item.joinLineupId.trim() } : {}),
   };
   if (!next.text && !(next.images && next.images.length)) return null;
   return sessions.map((session) =>

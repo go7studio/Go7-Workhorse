@@ -634,7 +634,7 @@ export function lineupRowStatusForRun(
 
 /** Map a terminal agent-run stop onto the lineup row, so cancel is not stored as failed. */
 export function lineupStatusForTerminalRun(
-  status: Extract<AgentRun["status"], "timed-out" | "cancelled" | "budget-exceeded">,
+  status: Extract<AgentRun["status"], "failed" | "timed-out" | "cancelled" | "budget-exceeded" | "interrupted">,
 ): Exclude<DeskLineupRowStatus, "queued" | "running"> {
   return lineupRowStatusForRun(status);
 }
@@ -962,7 +962,7 @@ export function lineupJoinFallback(lineup: DeskLineup | undefined): string {
     lines.push(
       `${failed} of ${rows.length} slices did not finish.` +
         (limited > 0
-          ? " MiniMax rate-limited some workers (request volume, not weekly leftover). The completed slices are above."
+          ? " Rate limits hit some workers (request volume, not weekly leftover). The completed slices are above."
           : " Say what is missing from the labeled slices."),
     );
   }
@@ -1026,6 +1026,9 @@ export function applyJoinRateLimitRetry(
     text: input.prompt,
     hideUser: true,
     joinAttempt: input.attempt + 1,
+    ...(cleared.find((item) => item.id === sessionId)?.lineup?.id
+      ? { joinLineupId: cleared.find((item) => item.id === sessionId)!.lineup!.id }
+      : {}),
     notBefore: now + JOIN_RETRY_MS,
   });
   return queued ?? cleared;
@@ -1097,6 +1100,7 @@ export function buildLineupJoinPrompt(
   const verifications: Record<string, AgentVerification> = {};
   for (const row of parent.lineup.rows) {
     const run = sessions.find((session) => session.id === row.childId)?.agentRun;
+    if (row.correlationId && run?.correlationId && row.correlationId !== run.correlationId) continue;
     const files = run?.changedFiles ?? [];
     if (files.length > 0) changed[row.childId] = files;
     if (run?.conflictFiles?.length) conflicts[row.childId] = run.conflictFiles;
@@ -1133,6 +1137,7 @@ export function maybeEnqueueLineupJoin(
     text: prompt,
     hideUser: true,
     joinAttempt: 1,
+    joinLineupId: parent.lineup.id,
     ...(delay > 0 ? { notBefore: now + delay } : {}),
   });
   if (!queued) return broken;

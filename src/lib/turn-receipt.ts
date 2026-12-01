@@ -4,6 +4,7 @@ import { workerNameFromTitle } from "./subagents";
 import { canonicalToolKey, prettyToolStatus, toolNameKey } from "./tool-labels";
 import { explicitToolPath, isToolPath } from "./tool-path";
 import type { TranscriptBlock } from "./turns";
+import type { ChatMessage } from "./types";
 
 export type TurnReceiptFile = {
   path: string;
@@ -26,6 +27,10 @@ export type TurnReceiptWorker = {
   name: string;
   model?: string;
   status: string;
+  folder?: string;
+  changedFiles?: string[];
+  conflictFiles?: string[];
+  leftInFolder?: number;
   verification?: { label: string; tone: "pass" | "fail" | "warn"; title: string } | null;
 };
 
@@ -36,6 +41,9 @@ export type TurnReceipt = {
   commands: TurnReceiptCommand[];
   checks: TurnReceiptCommand[];
   workers: TurnReceiptWorker[];
+  conflicts: string[];
+  uncommittedCount: number;
+  uncommittedWorktrees: number;
   verifyState: TurnReceiptVerifyState;
   verifyLabel: string;
   verifyTone: "pass" | "fail" | "warn" | "neutral";
@@ -96,6 +104,72 @@ export function isCheckCommand(text: string): boolean {
   return CHECK_COMMAND_RE.test(text);
 }
 
+/** Reject echo/printf-only commands so `echo "npm test"` cannot fake verification. */
+export function isEchoOnlyCommand(command: string): boolean {
+  const firstLine = command.split(/\r?\n/).find((line) => line.trim())?.trim() ?? "";
+  if (!firstLine) return false;
+  const cleaned = firstLine.replace(/^\$\s*/, "").trim();
+  if (!/^(?:echo|printf)\b/i.test(cleaned)) return false;
+  return !/[;&|]{1,2}|`|\$\(/.test(cleaned);
+}
+
+export function extractRawExecuteCommand(
+  title: string,
+  status: string,
+  detail: string,
+  toolDetail?: string,
+): string {
+  const backtick = title.match(/`([^`]+)`/)?.[1]?.trim();
+  if (backtick) return backtick;
+  const source = (
+    detail ||
+    toolDetail ||
+    (status && !toolIsFinished(status) && prettyToolStatus(status) !== "failed" ? status : "") ||
+    title
+  ).trim();
+  const firstLine = source.split(/\r?\n/).find((line) => line.trim())?.trim() || source;
+  return firstLine.replace(/^\$\s*/, "");
+}
+
+/** False when a reused child moved onto a different correlated run than the marker recorded. */
+export function workerMatchesMarker(
+  marker: { correlationId?: string },
+  child?: { agentRun?: { correlationId?: string } } | null,
+): boolean {
+  const markerCorr = marker.correlationId?.trim();
+  const childCorr = child?.agentRun?.correlationId?.trim();
+  if (!markerCorr || !childCorr) return true;
+  return markerCorr === childCorr;
+}
+
+/** True only when a tool list still has an unrecovered write or command failure on its latest attempt. */
+export function hasUnresolvedToolFailure(
+  tools: ReadonlyArray<Pick<ChatMessage, "text" | "toolStatus" | "toolDetail">>,
+  cwd?: string,
+): boolean {
+  const writeFailed = new Map<string, boolean>();
+  const cmdFailed = new Map<string, boolean>();
+  for (const msg of tools) {
+    const line = splitToolLine(msg.text);
+    const statusLabel = prettyToolStatus(line.status || msg.toolStatus || "");
+    const failed = msg.toolStatus === "failed" || statusLabel === "failed";
+    if (isWriteToolTitle(line.title)) {
+      const resolved = resolveWritePath(msg.text, line.title, line.status, line.detail, msg.toolDetail);
+      const key = resolved ? editPathKey(resolved) : "";
+      if (key) writeFailed.set(key, failed);
+      continue;
+    }
+    if (isExecuteToolTitle(line.title)) {
+      const rawCmd = extractRawExecuteCommand(line.title, line.status, line.detail, msg.toolDetail);
+      const key = `${cwd ?? ""}\0${rawCmd.trim()}`;
+      cmdFailed.set(key, failed);
+    } else if (failed) {
+      return true;
+    }
+  }
+  return [...writeFailed.values()].some(Boolean) || [...cmdFailed.values()].some(Boolean);
+}
+
 /** Strip cwd prefix using slash-normalized matching so Windows and POSIX paths format consistently. */
 export function displayRelativePath(filePath: string, cwd?: string): string {
   const cleaned = stripPathSizeSuffix(filePath).trim();
@@ -139,10 +213,12 @@ export function buildTurnReceipt(
   options?: { cwd?: string; workers?: TurnReceiptWorker[] },
 ): TurnReceipt | null {
   const fileMap = new Map<string, TurnReceiptFile>();
-  const commands: TurnReceiptCommand[] = [];
+  const commandMap = new Map<string, { command: TurnReceiptCommand; stepIndex: number }>();
+  let lastEditStepIndex = -1;
 
-  for (const step of block.steps) {
-    if (step.type !== "tool") continue;
+  for (let stepIndex = 0; stepIndex < block.steps.length; stepIndex += 1) {
+    const step = block.steps[stepIndex];
+    if (!step || step.type !== "tool") continue;
     const msg = step.message;
     const line = splitToolLine(msg.text);
     const statusLabel = prettyToolStatus(line.status || msg.toolStatus || "");
@@ -154,11 +230,13 @@ export function buildTurnReceipt(
       if (!resolved) continue;
       const key = editPathKey(resolved);
       if (!key) continue;
+      lastEditStepIndex = stepIndex;
       const kind = writeChangeKind(line.title, line.detail || msg.toolDetail || "") ?? "edited";
       const existing = fileMap.get(key);
       if (existing) {
         existing.edits += 1;
-        existing.failed = existing.failed || failed;
+        // Latest write attempt determines whether the file edit ended failed.
+        existing.failed = failed;
       } else {
         const displayPath = displayRelativePath(resolved, options?.cwd);
         fileMap.set(key, {
@@ -174,16 +252,26 @@ export function buildTurnReceipt(
     }
 
     if (isExecuteToolTitle(line.title)) {
+      const rawCmd = extractRawExecuteCommand(line.title, line.status, line.detail, msg.toolDetail);
       const label = summarizeCommandLabel(line.title, line.status, line.detail, msg.toolDetail);
-      const isCheck = isCheckCommand(`${line.title}\n${line.detail}\n${msg.toolDetail ?? ""}\n${label}`);
-      commands.push({
-        id: msg.id,
-        label,
-        status: failed ? "failed" : running ? "running" : "passed",
-        isCheck,
+      const isCheck =
+        !isEchoOnlyCommand(rawCmd) &&
+        isCheckCommand(`${line.title}\n${line.detail}\n${msg.toolDetail ?? ""}\n${label}`);
+      const cmdKey = `${options?.cwd?.trim() ?? ""}\0${rawCmd.trim() || msg.id}`;
+      commandMap.set(cmdKey, {
+        command: {
+          id: msg.id,
+          label,
+          status: failed ? "failed" : running ? "running" : "passed",
+          isCheck,
+        },
+        stepIndex,
       });
     }
   }
+
+  const commandEntries = [...commandMap.values()];
+  const commands = commandEntries.map((entry) => entry.command);
 
   const workers: TurnReceiptWorker[] = options?.workers ?? block.subagents.map((msg) => ({
     childId: msg.subagentSessionId ?? msg.id,
@@ -191,7 +279,48 @@ export function buildTurnReceipt(
     status: msg.toolStatus || "completed",
   }));
 
+  const conflictSet = new Set<string>();
+  let uncommittedCount = 0;
+  const dirtyWorktreeKeys = new Set<string>();
+  const defaultCwd = options?.cwd?.trim();
+  for (const worker of workers) {
+    const workerCwd = worker.folder?.trim() || defaultCwd;
+    if (typeof worker.leftInFolder === "number" && worker.leftInFolder > 0) {
+      const wtKey = worker.folder?.trim() || worker.childId;
+      if (!dirtyWorktreeKeys.has(wtKey)) {
+        dirtyWorktreeKeys.add(wtKey);
+        uncommittedCount += worker.leftInFolder;
+      }
+    }
+    for (const conflict of worker.conflictFiles ?? []) {
+      const cleaned = conflict.trim();
+      if (cleaned) conflictSet.add(displayRelativePath(cleaned, workerCwd) || cleaned);
+    }
+    for (const changed of worker.changedFiles ?? []) {
+      const cleaned = stripPathSizeSuffix(changed).trim();
+      if (!cleaned) continue;
+      const isAbsolute = cleaned.startsWith("/") || /^[A-Za-z]:[\\/]/.test(cleaned);
+      const resolved =
+        isAbsolute || !workerCwd
+          ? cleaned
+          : `${workerCwd.replace(/[\\/]+$/, "")}${workerCwd.includes("\\") ? "\\" : "/"}${cleaned.replace(/^[\\/]+/, "")}`;
+      const key = editPathKey(resolved);
+      if (!key || fileMap.has(key)) continue;
+      const displayPath = displayRelativePath(resolved, workerCwd);
+      fileMap.set(key, {
+        path: resolved,
+        displayPath: displayPath || cleaned,
+        name: fileNameFromPath(resolved) || cleaned,
+        kind: "edited",
+        edits: 1,
+        failed: false,
+      });
+    }
+  }
+
   const files = [...fileMap.values()];
+  const conflicts = [...conflictSet];
+  const uncommittedWorktrees = dirtyWorktreeKeys.size;
   if (files.length === 0 && commands.length === 0 && workers.length === 0) return null;
 
   const checks = commands.filter((cmd) => cmd.isCheck);
@@ -200,11 +329,16 @@ export function buildTurnReceipt(
   const failedWorkers = workers.filter(
     (worker) =>
       worker.status === "failed" ||
-      worker.status === "timed-out" ||
       worker.verification?.tone === "fail",
   );
   const verifiedWorkers = workers.filter((worker) => worker.verification?.tone === "pass");
-  const passedChecks = checks.filter((cmd) => cmd.status === "passed");
+  const passedCheckEntries = commandEntries.filter(
+    (entry) => entry.command.isCheck && entry.command.status === "passed",
+  );
+  const freshPassedChecks =
+    lastEditStepIndex >= 0
+      ? passedCheckEntries.filter((entry) => entry.stepIndex > lastEditStepIndex).map((entry) => entry.command)
+      : passedCheckEntries.map((entry) => entry.command);
   const failedFiles = files.filter((file) => file.failed);
 
   let verifyState: TurnReceiptVerifyState;
@@ -223,14 +357,14 @@ export function buildTurnReceipt(
     verifyState = "failed";
     verifyTone = "fail";
     verifyLabel = `${failedWorkers.length} ${failedWorkers.length === 1 ? "worker" : "workers"} failed`;
-  } else if (failedFiles.length > 0 && checks.length === 0) {
+  } else if (failedFiles.length > 0) {
     verifyState = "failed";
     verifyTone = "fail";
     verifyLabel = `${failedFiles.length} ${failedFiles.length === 1 ? "edit" : "edits"} failed`;
-  } else if (passedChecks.length > 0) {
+  } else if (freshPassedChecks.length > 0) {
     verifyState = "passed";
     verifyTone = "pass";
-    verifyLabel = `${passedChecks.length} ${passedChecks.length === 1 ? "check" : "checks"} passed`;
+    verifyLabel = `${freshPassedChecks.length} ${freshPassedChecks.length === 1 ? "check" : "checks"} passed`;
   } else if (verifiedWorkers.length > 0) {
     verifyState = "passed";
     verifyTone = "pass";
@@ -254,6 +388,9 @@ export function buildTurnReceipt(
     commands,
     checks,
     workers,
+    conflicts,
+    uncommittedCount,
+    uncommittedWorktrees,
     verifyState,
     verifyLabel,
     verifyTone,

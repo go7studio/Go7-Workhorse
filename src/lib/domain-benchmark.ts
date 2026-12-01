@@ -60,6 +60,8 @@ export { domainIntelligenceBar, FAMILY_ROUTING_PRIOR_SOURCE };
 /** Domains orchestration reads. Image generation is separate from visual understanding. */
 export const ORCHESTRATION_TASK_DOMAINS = [
   "coding",
+  "computer-use",
+  "research",
   "image-generation",
   "writing",
   "visual",
@@ -126,6 +128,8 @@ export type BotKnowledgeSnapshot = {
 
 const DOMAIN_SHORT: Record<TaskDomain, string> = {
   coding: "Coding",
+  "computer-use": "Computer",
+  research: "Research",
   "image-generation": "Image",
   writing: "Writing",
   visual: "Visual",
@@ -250,7 +254,7 @@ function planFieldsForModel(
     callable: Boolean(call?.canCall),
     callableLabel: call ? botKnowledgeCallableCaption(call) : "Not callable",
     planLine: call ? formatPlanLine(call) : "plan leftover not loaded yet",
-    planVisibleLine: call ? formatPlanLineVisible(call, vendorPlan, input.spentPercent) : "plan not loaded",
+    planVisibleLine: call ? formatPlanLineVisible(call, vendorPlan, input.spentPercent, input.now ?? Date.now()) : "plan not loaded",
   };
 }
 

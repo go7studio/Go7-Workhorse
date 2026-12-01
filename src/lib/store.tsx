@@ -3649,12 +3649,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         });
         return;
       }
+      // Auto picks the effort with the model: a quick task at low, a deep
+      // one at high. Keeping the person's old effort here left Auto choosing
+      // half of what it was asked to choose.
       if (decision) {
         const baseSession = session;
         const materializeRouted = (decision: NonNullable<ReturnType<typeof chooseRoutingDecision>>): Session => {
-          // Auto picks the effort with the model: a quick task at low, a deep
-          // one at high. Keeping the person's old effort here left Auto choosing
-          // half of what it was asked to choose.
           const routed = applySessionModelChange(baseSession, {
             provider: decision.provider,
             model: decision.model,

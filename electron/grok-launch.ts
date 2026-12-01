@@ -4,6 +4,7 @@ import { WORKHORSE_SESSION_RULES, sessionRulesFor, type DeskRole } from "../src/
 import type { ComputerSeat } from "../src/lib/computer-seat";
 import type { EffortLevel, McpServerConfig, PermissionMode, SandboxProfile } from "../src/lib/types";
 import { APP_VERSION } from "../src/lib/app-info";
+import { normalizeModelId } from "../src/lib/models";
 
 export { WORKHORSE_SESSION_RULES };
 
@@ -138,7 +139,7 @@ export function workhorseMcpScript(script: string): string {
   return script;
 }
 
-export function workhorseMcpServer(fromSessionId?: string): GrokMcpServer | null {
+export function workhorseMcpServer(fromSessionId?: string, options?: { name?: string }): GrokMcpServer | null {
   const scriptEnv = process.env.WORKHORSE_MCP_SCRIPT?.trim();
   const url = process.env.WORKHORSE_BRIDGE_URL?.trim();
   const token = process.env.WORKHORSE_BRIDGE_TOKEN?.trim();
@@ -155,14 +156,16 @@ export function workhorseMcpServer(fromSessionId?: string): GrokMcpServer | null
     WORKHORSE_BRIDGE_URL: url,
     WORKHORSE_BRIDGE_TOKEN: token,
     WORKHORSE_STATE_PATH: statePath,
+    WORKHORSE_MCP_PROFILE: "desk",
   };
   if (fromSessionId?.trim()) env.WORKHORSE_FROM_SESSION = fromSessionId.trim();
   if (resolved.runAsNode || isElectronAppCommand(resolved.command)) {
     env.ELECTRON_RUN_AS_NODE = "1";
   }
+  const serverName = options?.name?.trim() || "workhorse";
   return {
     type: "stdio",
-    name: "workhorse",
+    name: serverName,
     command: resolved.command,
     args: [script],
     env: toAcpMcpEnv(env),
@@ -206,7 +209,7 @@ const DEFAULT_EFFORT = "medium";
 
 export function resolveGrokModel(model: string | null | undefined): string {
   const trimmed = model?.trim();
-  return trimmed || DEFAULT_MODEL;
+  return normalizeModelId("grok", trimmed || DEFAULT_MODEL);
 }
 
 /** "500k", "500000", and "0.5m" are the same size. Anything else is not a size. */
@@ -296,7 +299,11 @@ export function mergeMcpServers(user: McpServerConfig[] | undefined, extra: Grok
       env: toAcpMcpEnv(item.env) ?? [],
     });
   }
-  if (extra && !servers.some((item) => item.name === extra.name)) servers.push(extra);
+  if (extra) {
+    const filtered = servers.filter((item) => item.name !== extra.name);
+    filtered.push(extra);
+    return filtered;
+  }
   return servers;
 }
 
@@ -319,7 +326,11 @@ export function buildGrokLaunchSpec(input: GrokLaunchInput): GrokLaunchSpec {
   const meta: GrokSessionMeta = { rules: sessionRulesFor(input.role, "grok"), goalMode: true };
   if (alwaysApprove) meta.yoloMode = true;
   else if (input.mode === "plan") meta.planMode = true;
-  const builtIn = workhorseMcpServer(input.sessionId);
+  // Grok's ~/.grok/config.toml often holds `[mcp_servers.workhorse]` from Link
+  // (`enabled = false`, `WORKHORSE_MCP_PROFILE=external-runtime`), which causes
+  // Grok CLI to drop an ACP server also named "workhorse". Using `workhorse_desk`
+  // avoids that collision while matching `MCPTool(workhorse_*)` allowlists.
+  const builtIn = workhorseMcpServer(input.sessionId, { name: "workhorse_desk" });
   const mcpServers = mergeMcpServers(input.mcpServers, builtIn);
   const contextWindow =
     typeof input.contextWindow === "number" && Number.isFinite(input.contextWindow) && input.contextWindow > 0

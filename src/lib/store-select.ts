@@ -262,6 +262,7 @@ export type SessionPaneDesk = {
   folderExists: Store["folderExists"];
   setChatPreset: Store["setChatPreset"];
   retainChatPreview: Store["retainChatPreview"];
+  summarizeLineup: Store["summarizeLineup"];
   stopVendorTask: Store["stopVendorTask"];
   dismissVendorTask: Store["dismissVendorTask"];
 };
@@ -276,6 +277,7 @@ export function selectSessionPaneDesk(store: Store): SessionPaneDesk {
     folderExists: store.folderExists,
     setChatPreset: store.setChatPreset,
     retainChatPreview: store.retainChatPreview,
+    summarizeLineup: store.summarizeLineup,
     stopVendorTask: store.stopVendorTask,
     dismissVendorTask: store.dismissVendorTask,
   };
@@ -297,6 +299,7 @@ export function sameSessionPaneDesk(left: SessionPaneDesk, right: SessionPaneDes
     left.folderExists === right.folderExists &&
     left.setChatPreset === right.setChatPreset &&
     left.retainChatPreview === right.retainChatPreview &&
+    left.summarizeLineup === right.summarizeLineup &&
     left.stopVendorTask === right.stopVendorTask &&
     left.dismissVendorTask === right.dismissVendorTask
   );

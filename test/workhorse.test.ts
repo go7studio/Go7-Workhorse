@@ -3565,6 +3565,10 @@ test("session setup is a compact right-side model and access inspector", () => {
   const setupCss = deskCss();
   assert.match(setupCss, /container-name:\s*session/);
   assert.match(setupCss, /width:\s*min\(720px/);
+  assert.match(setupCss, /height:\s*min\(640px,\s*calc\(100% - 120px\)\)/);
+  assert.match(setupCss, /grid-template-rows:\s*minmax\(0,\s*1fr\)\s+auto/);
+  assert.match(setupCss, /\.setup-model-well \{[^}]*overflow-y:\s*scroll/);
+  assert.match(setup, /setup-model-well/);
   assert.match(setupCss, /setup-top-grid/);
   assert.match(setupCss, /right:\s*clamp/);
   assert.doesNotMatch(setup, /setup-resize/);

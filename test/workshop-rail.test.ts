@@ -19,7 +19,8 @@ import {
 } from "../src/lib/workshop-pack";
 import { PaintCard, PaintWidget } from "../src/ui/workshop-paint";
 import { BROWSER_PANE, evenPaneWidth } from "../src/lib/pane";
-import { closeBrowserPage, closeBrowserPages, openBrowserPage, openNewBrowserTab, selectBrowserPage } from "../src/ui/pane-browser";
+import { ActivityHeaderFace, activityHeaderLit, finishActivityHeaderClose, pressActivityHeader } from "../src/ui/ActivityPanel";
+import { browserDebugSnap, browserHeaderClass, browserHeaderPressed, closeBrowser, closeBrowserPage, closeBrowserPages, openBrowserPage, openNewBrowserTab, pressHeaderBrowser, selectBrowserPage } from "../src/ui/pane-browser";
 import { WorkshopRail } from "../src/ui/WorkshopRail";
 import { clipLog, feedAge, feedTone, flagWords, joinParts, primaryStatus, probeRows } from "../src/ui/workshop-live";
 
@@ -383,13 +384,77 @@ test("empty / all-Off rail is hidden until a pack is On", () => {
   assert.doesNotMatch(html, /workshop-manage-sheet/);
 });
 
-test("the Browser button opens its pages when no pack is On", () => {
+test("Activity and Browser header controls open and light on the first action and close on the second", () => {
   const pane = readFileSync(path.join(ROOT, "src", "ui", "SessionPane.tsx"), "utf8");
-  const fn = pane.slice(pane.indexOf("const openBrowser"), pane.indexOf("const toggleWorkshopPane"));
-  assert.doesNotMatch(fn, /if \(!browser\.host\) return/);
-  assert.match(fn, /openBrowserPage\(\{ id: "start", title: "New tab" \}\)/);
-  openBrowserPage({ id: "start", title: "New tab" });
+  const browserSrc = readFileSync(path.join(ROOT, "src", "ui", "pane-browser.ts"), "utf8");
+  const openFn = pane.slice(pane.indexOf("const openBrowser"), pane.indexOf("const toggleBrowser"));
+  assert.ok(openFn.includes("const openBrowser"));
+  assert.doesNotMatch(openFn, /if \(!browser\.host\) return/);
+  assert.match(openFn, /pressHeaderBrowser\(\)/);
+  const pressFn = browserSrc.slice(
+    browserSrc.indexOf("export function pressHeaderBrowser"),
+    browserSrc.indexOf("export function selectBrowserPage"),
+  );
+  assert.match(pressFn, /openBrowserPage\(\{ id: "start", title: "New tab" \}\)/);
+  assert.match(pressFn, /closeBrowser\(\)/);
+  assert.match(pane, /const browserOpen = browser\.pages\.length > 0 \|\| browser\.workshop;/);
+  assert.match(pane, /const toggleBrowser = \(\) => \{\s*if \(browserOpen\) closeBrowser\(\);\s*else openBrowser\(\);\s*\};/);
+  assert.match(pane, /className=\{browserHeaderClass\(browserOpen\)\}/);
+  assert.match(pane, /aria-pressed=\{browserOpen\}/);
+  assert.match(pane, /onClick=\{toggleBrowser\}/);
+  assert.doesNotMatch(pane, /aria-pressed=\{browser\.host\}/);
+  assert.match(pane, /pressActivityHeader\(\{ open: activityOpen, closing: activityOut \}/);
+  assert.match(pane, /finishActivityHeaderClose\(\{ open: activityOpen, closing: activityOut \}\)/);
+  assert.match(pane, /<ActivityHeaderButton open=\{activityOpen && !activityOut\} onToggle=\{toggleActivity\} \/>/);
+
+  const activityFace = (open: boolean) => render(createElement(ActivityHeaderFace, {
+    open,
+    count: 0,
+    urgent: false,
+    onToggle: () => {},
+  }));
+  let activity = { open: false, closing: false };
+  assert.equal(activityHeaderLit(activity), false);
+  assert.match(activityFace(false), /aria-pressed="false"/);
+  assert.match(activityFace(false), /title="Open activity"/);
+  assert.doesNotMatch(activityFace(false), /active-kind/);
+  activity = pressActivityHeader(activity, true);
+  assert.equal(activity.open, true);
+  assert.equal(activityHeaderLit(activity), true);
+  assert.match(activityFace(true), /aria-pressed="true"/);
+  assert.match(activityFace(true), /active-kind/);
+  assert.match(activityFace(true), /title="Close activity"/);
+  activity = pressActivityHeader(activity, true);
+  assert.deepEqual(activity, { open: false, closing: false });
+  assert.equal(activityHeaderLit(activity), false);
+  assert.match(activityFace(false), /aria-pressed="false"/);
+  assert.doesNotMatch(activityFace(false), /active-kind/);
+
+  let animated = pressActivityHeader({ open: false, closing: false }, false);
+  assert.equal(activityHeaderLit(animated), true);
+  animated = pressActivityHeader(animated, false);
+  assert.equal(activityHeaderLit(animated), false);
+  assert.equal(animated.closing, true);
+  animated = finishActivityHeaderClose(animated);
+  assert.deepEqual(animated, { open: false, closing: false });
+
+  const browserFace = (pressed: boolean) => render(createElement("button", {
+    className: browserHeaderClass(pressed),
+    type: "button",
+    "aria-pressed": pressed,
+  }, "Browser"));
+
+  closeBrowser();
   try {
+    assert.equal(browserHeaderPressed(), false);
+    assert.equal(render(createElement(WorkshopRail)), "");
+    assert.match(browserFace(false), /aria-pressed="false"/);
+    assert.doesNotMatch(browserFace(false), /active-kind/);
+
+    assert.equal(pressHeaderBrowser(), true);
+    assert.equal(browserHeaderPressed(), true);
+    assert.match(browserFace(true), /aria-pressed="true"/);
+    assert.match(browserFace(true), /active-kind/);
     const html = render(createElement(WorkshopRail));
     assert.match(html, /aria-label="Browser"/);
     assert.match(html, /Resize browser/);
@@ -402,8 +467,24 @@ test("the Browser button opens its pages when no pack is On", () => {
     assert.match(html, />Workshop</);
     assert.doesNotMatch(html, /Turn on/);
     assert.doesNotMatch(html, /Workshop rail/);
+
+    assert.equal(pressHeaderBrowser(), false);
+    assert.equal(browserHeaderPressed(), false);
+    assert.equal(browserDebugSnap().workshop, false);
+    assert.deepEqual(browserDebugSnap().pages, []);
+    assert.equal(render(createElement(WorkshopRail)), "");
+    assert.match(browserFace(false), /aria-pressed="false"/);
+    assert.doesNotMatch(browserFace(false), /active-kind/);
+
+    assert.equal(pressHeaderBrowser(), true);
+    selectBrowserPage("workshop");
+    assert.equal(browserDebugSnap().workshop, true);
+    assert.equal(pressHeaderBrowser(), false);
+    assert.equal(browserDebugSnap().workshop, false);
+    assert.deepEqual(browserDebugSnap().pages, []);
+    assert.equal(render(createElement(WorkshopRail)), "");
   } finally {
-    closeBrowserPage("start");
+    closeBrowser();
   }
 });
 

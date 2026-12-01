@@ -74,6 +74,13 @@ function loadTable(file: string, readFile: (file: string) => string): Record<str
   return tableOf(readDocument(file, readFile));
 }
 
+function isWorkhorseLinkServer(server: McpServerConfig): boolean {
+  const profile = server.env?.WORKHORSE_MCP_PROFILE?.trim().toLowerCase();
+  if (profile === "external-runtime" || profile === "link") return true;
+  if (server.name === "workhorse" && server.args.some((arg) => /workhorse-mcp/i.test(arg))) return true;
+  return false;
+}
+
 /**
  * Read Cursor's user mcp.json and, when the chat has a folder, that folder's
  * `.cursor/mcp.json`. Then Claude's user config and a project `.mcp.json`.
@@ -106,6 +113,7 @@ export function loadCursorMcpHandoff(cwd: string, io: CursorMcpIo = {}): CursorM
   const seen = new Set<string>();
   const take = (rows: McpServerConfig[], origin: ForeignMcpOrigin) => {
     for (const server of rows) {
+      if (isWorkhorseLinkServer(server)) continue;
       if (seen.has(server.name)) continue;
       seen.add(server.name);
       origins[server.name] = origin;

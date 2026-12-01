@@ -212,10 +212,32 @@ const GROK_RETIRED_MODEL_ALIASES: Record<string, string> = {
   "grok-build": "grok-4.7",
 };
 
+/**
+ * Grok's model cache lists a Fast spelling beside the real model
+ * (`grok-4.7-build-fast`, shown as "Grok 4.7 Fast"). That id does not
+ * launch. Fast is the reply toggle, which sets the session config option.
+ */
+export function isGrokFastVariant(modelId: string, name?: string, description?: string): boolean {
+  const id = modelId.trim().toLowerCase();
+  if (/-build-fast$/.test(id)) return true;
+  if (name && /^grok\b/i.test(name.trim()) && /\sfast$/i.test(name.trim())) return true;
+  if (description && /^fast variant\b/i.test(description.trim())) return true;
+  return false;
+}
+
+/** The model id under a Fast spelling, such as grok-4.7-build-fast → grok-4.7. */
+export function grokModelWithoutFast(modelId: string): string {
+  const id = modelId.trim();
+  return id.replace(/-build-fast$/i, "");
+}
+
 /** Canonicalize retired or invalid model-shaped aliases at the persistence boundary. */
 export function normalizeModelId(provider: ProviderId, modelId: string): string {
   const id = modelId.trim();
-  if (provider === "grok") return GROK_RETIRED_MODEL_ALIASES[id.toLowerCase()] ?? id;
+  if (provider === "grok") {
+    const base = grokModelWithoutFast(id).toLowerCase();
+    return GROK_RETIRED_MODEL_ALIASES[base] ?? (base === id.toLowerCase() ? id : base);
+  }
   if (provider === "cursor") return CURSOR_MODEL_ALIASES[id.toLowerCase()] ?? id;
   return id;
 }
@@ -267,6 +289,7 @@ export function modelsFor(provider: ProviderId): ModelInfo[] {
     for (const model of filtered) if (!byId.has(model.id)) byId.set(model.id, model);
     return [...byId.values()];
   }
+  if (provider === "grok") return filtered.filter((model) => !isGrokFastVariant(model.id, model.name));
   if (provider !== "cursor") return filtered;
   return filtered.map((model) => {
     const name = cursorModelDisplayName(model.id, model.name);

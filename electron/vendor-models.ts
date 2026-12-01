@@ -7,6 +7,7 @@ import {
   advertisedCodexWindow,
   CODEX_EFFORTS,
   EFFORTS,
+  isGrokFastVariant,
   MODEL_CATALOG,
   normalizeModelId,
   parseEffort,
@@ -282,6 +283,10 @@ export function parseGrokModelsCache(raw: string): ModelInfo[] {
           ? (infoSource as Record<string, unknown>)
           : {};
     const rawId = String(info.id ?? info.model ?? wrapped.slug ?? wrapped.id ?? "").trim();
+    const description = typeof info.description === "string" ? info.description : "";
+    const listedName = typeof info.name === "string" ? info.name : undefined;
+    // Fast is the reply toggle, not a model the picker can call.
+    if (isGrokFastVariant(rawId, listedName, description)) continue;
     const id = normalizeModelId("grok", rawId);
     if (!id || seen.has(id)) continue;
     if (info.hidden === true) continue;

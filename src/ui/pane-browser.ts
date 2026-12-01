@@ -87,6 +87,29 @@ export function closeBrowser() {
   }
 }
 
+/** Header light: pages or Workshop are on screen. */
+export function browserHeaderPressed(): boolean {
+  return snap.pages.length > 0 || snap.workshop;
+}
+
+/** Lit header control. Same class the session header applies while the pane is open. */
+export function browserHeaderClass(open: boolean): string {
+  return `tiny${open ? " active-kind" : ""}`;
+}
+
+/**
+ * Header Browser control.
+ * The first call opens the New tab pane. The next call clears pages and Workshop.
+ */
+export function pressHeaderBrowser(): boolean {
+  if (browserHeaderPressed()) {
+    closeBrowser();
+    return false;
+  }
+  openBrowserPage({ id: "start", title: "New tab" });
+  return true;
+}
+
 export function selectBrowserPage(id: string) {
   if (id === "workshop") {
     replace({ ...snap, workshop: true, activeId: "workshop", expandTick: snap.expandTick + 1 });

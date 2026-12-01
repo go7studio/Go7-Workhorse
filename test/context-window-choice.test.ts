@@ -43,12 +43,10 @@ const GROK_CACHE = JSON.stringify({
 test("a Grok cache row keeps both windows and the larger one as the default", () => {
   const models = parseGrokModelsCache(GROK_CACHE);
   const full = models.find((model) => model.id === "grok-4.7");
-  const fast = models.find((model) => model.id === "grok-4.7-build-fast");
   const single = models.find((model) => model.id === "grok-4.5");
+  assert.equal(models.some((model) => model.id === "grok-4.7-build-fast" || model.name === "Grok 4.7 Fast"), false);
   assert.equal(full?.contextWindow, 500_000);
   assert.deepEqual(full?.contextWindows, [256_000, 500_000]);
-  assert.deepEqual(fast?.contextWindows, [256_000, 500_000]);
-  assert.equal(fast?.contextWindow, 500_000);
   assert.equal(single?.contextWindow, 256_000);
   assert.equal(single?.contextWindows, undefined);
 });

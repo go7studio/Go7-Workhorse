@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { resolveCursorModel } from "../electron/cursor-launch";
 import { buildGrokLaunchSpec } from "../electron/grok-launch";
 import { rememberCursorBases, type CursorCatalogRow } from "../src/lib/cursor-catalog";
-import { supportsFastMode } from "../src/lib/models";
+import { applyVendorCatalog, modelsForPicker, normalizeModelId, resetVendorCatalog, supportsFastMode } from "../src/lib/models";
+import { parseGrokModelsCache } from "../electron/vendor-models";
 import {
   applySessionModelChange,
   formatChatSidebar,
@@ -125,6 +126,8 @@ test("Grok launch spec carries Fast so ACP can set the config option", () => {
     fastMode: true,
   });
   assert.equal(on.fastMode, true);
+  assert.equal(on.model, "grok-4.7");
+  assert.equal(on.argv.includes("grok-4.7-build-fast"), false);
   const off = buildGrokLaunchSpec({
     model: "grok-4.7",
     effort: "high",
@@ -132,6 +135,54 @@ test("Grok launch spec carries Fast so ACP can set the config option", () => {
     mode: "ask",
   });
   assert.equal(off.fastMode, undefined);
+});
+
+test("Grok 4.7 Fast is not a model; Fast is the reply toggle", () => {
+  assert.equal(normalizeModelId("grok", "grok-4.7-build-fast"), "grok-4.7");
+  const listed = parseGrokModelsCache(
+    JSON.stringify({
+      models: {
+        "grok-4.7-build-fast": {
+          info: {
+            id: "grok-4.7-build-fast",
+            name: "Grok 4.7 Fast",
+            description: "Fast variant. 2x the price.",
+            context_window: 256000,
+          },
+        },
+        "grok-4.7": { info: { id: "grok-4.7", name: "Grok 4.7", context_window: 256000 } },
+      },
+    }),
+  );
+  assert.deepEqual(listed.map((model) => model.id), ["grok-4.7"]);
+  const saved = normalizeSession({ id: "sess_fast_model", provider: "grok", model: "grok-4.7-build-fast" });
+  assert.equal(saved?.model, "grok-4.7");
+  const launched = buildGrokLaunchSpec({
+    model: "grok-4.7-build-fast",
+    effort: "high",
+    cwd: ROOT,
+    mode: "ask",
+    fastMode: true,
+  });
+  assert.equal(launched.model, "grok-4.7");
+  assert.equal(launched.fastMode, true);
+  assert.ok(launched.argv.includes("--model"));
+  assert.equal(launched.argv[launched.argv.indexOf("--model") + 1], "grok-4.7");
+  try {
+    applyVendorCatalog({
+      grok: [
+        ...listed,
+        { id: "grok-4.7-build-fast", name: "Grok 4.7 Fast", effort: true, contextWindow: 256_000 },
+        { id: "grok-4.6", name: "Grok 4.6", effort: true, contextWindow: 500_000 },
+      ],
+    });
+    assert.deepEqual(
+      modelsForPicker("grok").map((model) => model.name),
+      ["Grok 4.7", "Grok 4.6"],
+    );
+  } finally {
+    resetVendorCatalog();
+  }
 });
 
 test("spawn reuse cancels and clears the vendor session when the brain changes", () => {

@@ -8,6 +8,13 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.7](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.6...v0.8.7) (2026-12-01)
+
+
+### Features
+
+* tuck helper copy into info tips, keep Grok Fast as toggle, pin macos-15 CI, and inline handoffs ([#443](https://github.com/go7studio/Go7-Workhorse/issues/443)) ([e9e1eb0](https://github.com/go7studio/Go7-Workhorse/commit/e9e1eb06451870071289fa21d05ae40238010e7a))
+
 ## [0.8.6](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.5...v0.8.6) (2026-12-01)
 
 

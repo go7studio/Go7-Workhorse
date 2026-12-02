@@ -5,7 +5,7 @@ const CHROMIUM_CACHE_DIRS = ["Cache", "Code Cache", "GPUCache", "DawnGraphiteCac
 const CODE_CACHE = "Code Cache";
 const CACHE_VERSION_FILE = ".workhorse-cache-version";
 const PENDING_UPDATE = /^pending-update-.*\.(exe|vbs|dmg)$/i;
-const STATE_TEMP = /^workhorse-state\.json(\.bak)?\.(tmp|replace)-/;
+const STATE_TEMP = /\.json(\.bak)?\.(tmp|replace)-/;
 /**
  * A `.replace-` file is not litter while a save is mid-rename: it *is* the live
  * state, parked for the instant it takes the new file to land. A second launch

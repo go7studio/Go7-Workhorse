@@ -894,6 +894,45 @@ export function decodeSse(buffer: string): { events: string[]; rest: string } {
   return { events, rest };
 }
 
+export const CUSTOM_PROBE_TIMEOUT_MS = 15_000;
+export const CUSTOM_MODEL_TEST_TIMEOUT_MS = 30_000;
+export const CUSTOM_STREAM_IDLE_TIMEOUT_MS = 120_000;
+
+function withTimeoutSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+  const timer = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timer]) : timer;
+}
+
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason || "Aborted")));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason || "Aborted")));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+function formatTimeoutLabel(ms: number): string {
+  return ms >= 1000 ? `${Math.max(1, Math.round(ms / 1000))}s` : `${ms}ms`;
+}
+
+function isTimeoutError(error: unknown): boolean {
+  return error instanceof Error && (error.name === "TimeoutError" || /timed out/i.test(error.message));
+}
+
 export async function streamCustomHttp(
   config: CustomHttpConfig,
   input: {
@@ -902,6 +941,7 @@ export async function streamCustomHttp(
     effort?: EffortLevel | string | null;
     maxTokens?: number;
     signal?: AbortSignal;
+    idleTimeoutMs?: number;
     tools?: CustomHttpTool[];
     role?: import("../src/lib/workhorse-rules").DeskRole;
     sessionUser?: string;
@@ -930,183 +970,243 @@ export async function streamCustomHttp(
     ...customHttpIdentityHeaders(baseUrl),
   };
 
+  const idleTimeoutMs = input.idleTimeoutMs ?? CUSTOM_STREAM_IDLE_TIMEOUT_MS;
+
   const run = async (
     payload: Record<string, unknown>,
     attempt = 0,
   ): Promise<{ text: string; thought?: string; thinking?: CustomThinkingBlock[]; usage?: CustomHttpUsage; toolUses?: CustomToolUse[]; stopReason?: string }> => {
-    const response = await fetchWithinOrigin(fetchImpl, url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-      signal: input.signal,
+    const attemptController = new AbortController();
+    let onCallerAbort: (() => void) | undefined;
+    if (input.signal) {
+      if (input.signal.aborted) {
+        attemptController.abort(input.signal.reason);
+      } else {
+        onCallerAbort = () => attemptController.abort(input.signal?.reason);
+        input.signal.addEventListener("abort", onCallerAbort, { once: true });
+      }
+    }
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    const clearIdle = () => {
+      if (idleTimer !== undefined) {
+        clearTimeout(idleTimer);
+        idleTimer = undefined;
+      }
+    };
+    const timeoutLabel = formatTimeoutLabel(idleTimeoutMs);
+    const resetIdle = () => {
+      clearIdle();
+      if (idleTimeoutMs > 0 && Number.isFinite(idleTimeoutMs)) {
+        idleTimer = setTimeout(() => {
+          const err = new Error(`Custom model stream timed out after ${timeoutLabel} with no data.`);
+          err.name = "TimeoutError";
+          attemptController.abort(err);
+          void activeReader?.cancel().catch(() => undefined);
+        }, idleTimeoutMs);
+      }
+    };
+    let failOnAbort: (() => void) | undefined;
+    const abortedPromise = new Promise<never>((_resolve, reject) => {
+      failOnAbort = () => {
+        const reason = attemptController.signal.reason;
+        reject(reason instanceof Error ? reason : new Error(String(reason || "Aborted")));
+      };
+      if (attemptController.signal.aborted) {
+        failOnAbort();
+        return;
+      }
+      attemptController.signal.addEventListener("abort", failOnAbort, { once: true });
     });
-    /*
-     * A host that says "at capacity, try again shortly" is asking for a wait,
-     * not reporting a failure. A self-hosted box has a fixed number of slots —
-     * the DGX gateway holds a semaphore of eight — so a wave of workers landing
-     * together makes the last of them collide with the first. Every one of
-     * those became a dead worker, because any non-2xx was thrown.
-     *
-     * The host stays the authority on its own occupancy. Mirroring its count
-     * here would be a second copy of a number that moves for reasons this
-     * process cannot see: other people, other tools, a restart, a model being
-     * swapped out. So this only waits when asked to, and only for a bounded
-     * while. If the slots are still full after that, the message keeps its 429
-     * so it reads as a rate limit rather than a fault.
-     */
-    if (response.status === 429 && attempt < BUSY_WAITS_MS.length) {
-      await response.body?.cancel().catch(() => {});
-      const asked = retryAfterMs(response.headers.get("retry-after"));
-      await waitForCapacity(asked ?? BUSY_WAITS_MS[attempt], input.signal);
-      return run(payload, attempt + 1);
-    }
-    if (!response.ok) {
-      const detail = (await response.text().catch(() => "")).slice(0, 400);
-      throw new Error(customHttpErrorMessage(response.status, detail));
-    }
-    if (!response.body) throw new Error("Custom model returned no body");
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let rest = "";
-    let raw = "";
-    let emitted = "";
-    let emittedThought = "";
-    let reasoning = "";
-    let usage: CustomHttpUsage | undefined;
-    const toolUses: CustomToolUse[] = [];
-    let stopReason: string | undefined;
-    const pending: AnthropicStreamState = { json: "" };
-    const openAiPending: OpenAiToolCallState = new Map();
-    const remember = (tool?: CustomToolUse) => {
-      if (!tool) return;
-      if (toolUses.some((item) => item.id === tool.id && item.name === tool.name)) return;
-      toolUses.push(tool);
-      handlers.onToolUse?.(tool);
-    };
-    const emitThought = (chunk: string) => {
-      reasoning += chunk;
-      handlers.onThought?.(chunk);
-    };
-    const sink: CustomHttpHandlers = {
-      onChunk: (chunk) => {
-        raw += chunk;
-        const split = peelThinkTags(holdUnfinishedToolcall(raw));
-        if (split.thought.startsWith(emittedThought)) {
-          const add = split.thought.slice(emittedThought.length);
-          if (add) emitThought(add);
-          emittedThought = split.thought;
-        } else if (split.thought) {
-          emitThought(split.thought);
-          emittedThought = split.thought;
-        }
-        const clean = sanitizeCustomReply(split.body);
-        if (clean.startsWith(emitted)) {
-          const delta = clean.slice(emitted.length);
-          if (delta) handlers.onChunk?.(delta);
-          emitted = clean;
-        } else if (clean) {
-          emitted = clean;
-        }
-      },
-      onThought: emitThought,
-      onUsage: (next) => {
-        usage = mergeCustomUsageSnapshot(usage, next);
-      },
-      onToolUse: remember,
-    };
-    const ingest = (parsed: unknown): boolean => {
-      const failed = customStreamError(parsed);
-      // An error event mid-stream is the host's own words too, and it can quote
-      // the key back just as a rejected body does.
-      if (failed) throw new Error(redactSecrets(failed));
-      const next =
-        api === "openai-completions"
-          ? applyOpenAiChunk(parsed, sink, openAiPending)
-          : applyAnthropicEvent(parsed, sink, pending);
-      if (next.usage) usage = mergeCustomUsageSnapshot(usage, next.usage);
-      if (next.tool) remember(next.tool);
-      if (next.stopReason) stopReason = next.stopReason;
-      return api === "anthropic-messages" && "stop" in next && next.stop === true;
-    };
-    let streamComplete = false;
-    readStream: while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      rest += decoder.decode(value, { stream: true });
-      const decoded = decodeSse(rest);
-      rest = decoded.rest;
-      for (const data of decoded.events) {
-        if (data === "[DONE]") {
-          streamComplete = true;
-          break readStream;
-        }
-        try {
-          if (ingest(JSON.parse(data))) {
+    abortedPromise.catch(() => undefined);
+
+    try {
+      resetIdle();
+      const response = await Promise.race([
+        fetchWithinOrigin(fetchImpl, url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+          signal: attemptController.signal,
+        }),
+        abortedPromise,
+      ]);
+      /*
+       * A host that says "at capacity, try again shortly" is asking for a wait,
+       * not reporting a failure. A self-hosted box has a fixed number of slots —
+       * the DGX gateway holds a semaphore of eight — so a wave of workers landing
+       * together makes the last of them collide with the first. Every one of
+       * those became a dead worker, because any non-2xx was thrown.
+       *
+       * The host stays the authority on its own occupancy. Mirroring its count
+       * here would be a second copy of a number that moves for reasons this
+       * process cannot see: other people, other tools, a restart, a model being
+       * swapped out. So this only waits when asked to, and only for a bounded
+       * while. If the slots are still full after that, the message keeps its 429
+       * so it reads as a rate limit rather than a fault.
+       */
+      if (response.status === 429 && attempt < BUSY_WAITS_MS.length) {
+        clearIdle();
+        await response.body?.cancel().catch(() => {});
+        const asked = retryAfterMs(response.headers.get("retry-after"));
+        await waitForCapacity(asked ?? BUSY_WAITS_MS[attempt], input.signal);
+        return run(payload, attempt + 1);
+      }
+      if (!response.ok) {
+        const detail = (await response.text().catch(() => "")).slice(0, 400);
+        throw new Error(customHttpErrorMessage(response.status, detail));
+      }
+      if (!response.body) throw new Error("Custom model returned no body");
+      const reader = response.body.getReader();
+      activeReader = reader;
+      resetIdle();
+      const decoder = new TextDecoder();
+      let rest = "";
+      let raw = "";
+      let emitted = "";
+      let emittedThought = "";
+      let reasoning = "";
+      let usage: CustomHttpUsage | undefined;
+      const toolUses: CustomToolUse[] = [];
+      let stopReason: string | undefined;
+      const pending: AnthropicStreamState = { json: "" };
+      const openAiPending: OpenAiToolCallState = new Map();
+      const remember = (tool?: CustomToolUse) => {
+        if (!tool) return;
+        if (toolUses.some((item) => item.id === tool.id && item.name === tool.name)) return;
+        toolUses.push(tool);
+        handlers.onToolUse?.(tool);
+      };
+      const emitThought = (chunk: string) => {
+        reasoning += chunk;
+        handlers.onThought?.(chunk);
+      };
+      const sink: CustomHttpHandlers = {
+        onChunk: (chunk) => {
+          raw += chunk;
+          const split = peelThinkTags(holdUnfinishedToolcall(raw));
+          if (split.thought.startsWith(emittedThought)) {
+            const add = split.thought.slice(emittedThought.length);
+            if (add) emitThought(add);
+            emittedThought = split.thought;
+          } else if (split.thought) {
+            emitThought(split.thought);
+            emittedThought = split.thought;
+          }
+          const clean = sanitizeCustomReply(split.body);
+          if (clean.startsWith(emitted)) {
+            const delta = clean.slice(emitted.length);
+            if (delta) handlers.onChunk?.(delta);
+            emitted = clean;
+          } else if (clean) {
+            emitted = clean;
+          }
+        },
+        onThought: emitThought,
+        onUsage: (next) => {
+          usage = mergeCustomUsageSnapshot(usage, next);
+        },
+        onToolUse: remember,
+      };
+      const ingest = (parsed: unknown): boolean => {
+        const failed = customStreamError(parsed);
+        // An error event mid-stream is the host's own words too, and it can quote
+        // the key back just as a rejected body does.
+        if (failed) throw new Error(redactSecrets(failed));
+        const next =
+          api === "openai-completions"
+            ? applyOpenAiChunk(parsed, sink, openAiPending)
+            : applyAnthropicEvent(parsed, sink, pending);
+        if (next.usage) usage = mergeCustomUsageSnapshot(usage, next.usage);
+        if (next.tool) remember(next.tool);
+        if (next.stopReason) stopReason = next.stopReason;
+        return api === "anthropic-messages" && "stop" in next && next.stop === true;
+      };
+      let streamComplete = false;
+      readStream: while (true) {
+        const { done, value } = await Promise.race([reader.read(), abortedPromise]);
+        if (done) break;
+        resetIdle();
+        rest += decoder.decode(value, { stream: true });
+        const decoded = decodeSse(rest);
+        rest = decoded.rest;
+        for (const data of decoded.events) {
+          if (data === "[DONE]") {
             streamComplete = true;
             break readStream;
           }
-        } catch (error) {
-          if (error instanceof SyntaxError) continue;
-          throw error;
-        }
-      }
-    }
-    if (streamComplete) await reader.cancel().catch(() => undefined);
-    rest += decoder.decode();
-    if (!streamComplete && rest.trim()) {
-      const tail = decodeSse(rest.endsWith("\n\n") || rest.endsWith("\r\n\r\n") ? rest : `${rest}\n\n`);
-      for (const data of tail.events) {
-        if (data === "[DONE]") break;
-        try {
-          if (ingest(JSON.parse(data))) break;
-        } catch (error) {
-          if (error instanceof SyntaxError) continue;
-          throw error;
-        }
-      }
-    }
-    if (openAiPending.size) {
-      for (const tool of flushOpenAiToolCalls(openAiPending, sink)) remember(tool);
-    }
-    if (pending.name) {
-      remember({
-        id: pending.id || `tool_${pending.name}`,
-        name: pending.name,
-        input: (() => {
           try {
-            const parsed = pending.json ? (JSON.parse(pending.json) as unknown) : {};
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? (parsed as Record<string, unknown>)
-              : {};
-          } catch {
-            return {};
+            if (ingest(JSON.parse(data))) {
+              streamComplete = true;
+              break readStream;
+            }
+          } catch (error) {
+            if (error instanceof SyntaxError) continue;
+            throw error;
           }
-        })(),
-      });
+        }
+      }
+      if (streamComplete) await reader.cancel().catch(() => undefined);
+      rest += decoder.decode();
+      if (!streamComplete && rest.trim()) {
+        const tail = decodeSse(rest.endsWith("\n\n") || rest.endsWith("\r\n\r\n") ? rest : `${rest}\n\n`);
+        for (const data of tail.events) {
+          if (data === "[DONE]") break;
+          try {
+            if (ingest(JSON.parse(data))) break;
+          } catch (error) {
+            if (error instanceof SyntaxError) continue;
+            throw error;
+          }
+        }
+      }
+      if (openAiPending.size) {
+        for (const tool of flushOpenAiToolCalls(openAiPending, sink)) remember(tool);
+      }
+      if (pending.name) {
+        remember({
+          id: pending.id || `tool_${pending.name}`,
+          name: pending.name,
+          input: (() => {
+            try {
+              const parsed = pending.json ? (JSON.parse(pending.json) as unknown) : {};
+              return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                ? (parsed as Record<string, unknown>)
+                : {};
+            } catch {
+              return {};
+            }
+          })(),
+        });
+      }
+      const leftover = parseLeftoverToolCalls(raw);
+      for (const tool of leftover) remember(tool);
+      const text = sanitizeCustomReply(raw);
+      if (text.startsWith(emitted)) {
+        const delta = text.slice(emitted.length);
+        if (delta) handlers.onChunk?.(delta);
+      }
+      if (usage) handlers.onUsage?.(usage);
+      return {
+        text,
+        ...(reasoning ? { thought: reasoning } : {}),
+        ...(pending.blocks?.length ? { thinking: pending.blocks } : {}),
+        usage,
+        toolUses,
+        stopReason,
+      };
+    } finally {
+      clearIdle();
+      if (onCallerAbort && input.signal) input.signal.removeEventListener("abort", onCallerAbort);
+      if (failOnAbort) attemptController.signal.removeEventListener("abort", failOnAbort);
     }
-    const leftover = parseLeftoverToolCalls(raw);
-    for (const tool of leftover) remember(tool);
-    const text = sanitizeCustomReply(raw);
-    if (text.startsWith(emitted)) {
-      const delta = text.slice(emitted.length);
-      if (delta) handlers.onChunk?.(delta);
-    }
-    if (usage) handlers.onUsage?.(usage);
-    return {
-      text,
-      ...(reasoning ? { thought: reasoning } : {}),
-      ...(pending.blocks?.length ? { thinking: pending.blocks } : {}),
-      usage,
-      toolUses,
-      stopReason,
-    };
   };
 
   try {
     return await run(body);
   } catch (error) {
     const message = grokBotShimDownMessage(config.baseUrl, error);
-    if (api === "anthropic-messages" && body.thinking && /thinking|400|invalid/i.test(message)) {
+    if (api === "anthropic-messages" && body.thinking && !isTimeoutError(error) && /thinking|400|invalid/i.test(message)) {
       const retry = { ...body };
       delete retry.thinking;
       return run(retry);
@@ -1215,19 +1315,26 @@ async function fetchListedContext(
   apiKey: string,
   model: string,
   fetchImpl: typeof fetch,
+  timeoutMs = CUSTOM_PROBE_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<number | undefined> {
+  const abortSignal = withTimeoutSignal(timeoutMs, signal);
   try {
-    const response = await fetchWithinOrigin(fetchImpl, modelsUrl(baseUrl), {
-      method: "GET",
-      headers: {
-        accept: "application/json",
-        authorization: `Bearer ${apiKey}`,
-        "x-api-key": apiKey,
-        ...customHttpIdentityHeaders(baseUrl),
-      },
-    });
+    const response = await raceAbort(
+      fetchWithinOrigin(fetchImpl, modelsUrl(baseUrl), {
+        method: "GET",
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${apiKey}`,
+          "x-api-key": apiKey,
+          ...customHttpIdentityHeaders(baseUrl),
+        },
+        signal: abortSignal,
+      }),
+      abortSignal,
+    );
     if (!response.ok) return undefined;
-    const parsed: unknown = await response.json();
+    const parsed: unknown = await raceAbort(response.json(), abortSignal);
     return contextFromModelList(parsed, model);
   } catch {
     return undefined;
@@ -1285,6 +1392,7 @@ export async function testCustomModel(
   config: CustomHttpConfig,
   fetchImpl: typeof fetch = fetch,
   clock: () => number = () => Date.now(),
+  options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<CustomModelTestResult> {
   const model = config.model.trim();
   const baseUrl = config.baseUrl.trim();
@@ -1310,10 +1418,20 @@ export async function testCustomModel(
     "anthropic-version": "2023-06-01",
     ...customHttpIdentityHeaders(baseUrl),
   };
+  const timeoutMs = options?.timeoutMs ?? CUSTOM_MODEL_TEST_TIMEOUT_MS;
+  const abortSignal = withTimeoutSignal(timeoutMs, options?.signal);
   const startedAt = clock();
   try {
-    const response = await fetchWithinOrigin(fetchImpl, url, { method: "POST", headers, body: JSON.stringify(body) });
-    const text = await response.text();
+    const response = await raceAbort(
+      fetchWithinOrigin(fetchImpl, url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: abortSignal,
+      }),
+      abortSignal,
+    );
+    const text = await raceAbort(response.text(), abortSignal);
     const latencyMs = Math.max(0, Math.round(clock() - startedAt));
     if (!response.ok) {
       return { ok: false, model, latencyMs, message: customHttpErrorMessage(response.status, text) };
@@ -1347,10 +1465,19 @@ export async function testCustomModel(
       ...(usage ? { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens } : {}),
     };
   } catch (error) {
+    const latencyMs = Math.max(0, Math.round(clock() - startedAt));
+    if (!options?.signal?.aborted && isTimeoutError(error)) {
+      return {
+        ok: false,
+        model,
+        latencyMs,
+        message: `Timed out waiting for ${model} after ${formatTimeoutLabel(timeoutMs)}.`,
+      };
+    }
     return {
       ok: false,
       model,
-      latencyMs: Math.max(0, Math.round(clock() - startedAt)),
+      latencyMs,
       // A transport fault can name the URL it tried, and some hosts take the key
       // in a query string. Same rule as a rejected body: nothing key-shaped
       // leaves here.
@@ -1362,6 +1489,7 @@ export async function testCustomModel(
 export async function probeCustomHttp(
   config: CustomHttpConfig,
   fetchImpl: typeof fetch = fetch,
+  options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<CustomProbeResult> {
   const model = config.model.trim();
   const baseUrl = config.baseUrl.trim();
@@ -1379,6 +1507,8 @@ export async function probeCustomHttp(
     "anthropic-version": "2023-06-01",
     ...customHttpIdentityHeaders(baseUrl),
   };
+  const timeoutMs = options?.timeoutMs ?? CUSTOM_PROBE_TIMEOUT_MS;
+  const abortSignal = withTimeoutSignal(timeoutMs, options?.signal);
   try {
     const body =
       api === "openai-completions"
@@ -1394,8 +1524,16 @@ export async function probeCustomHttp(
             stream: false,
             messages: [{ role: "user", content: "Reply with the single word pong." }],
           };
-    const response = await fetchWithinOrigin(fetchImpl, url, { method: "POST", headers, body: JSON.stringify(body) });
-    const text = await response.text();
+    const response = await raceAbort(
+      fetchWithinOrigin(fetchImpl, url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: abortSignal,
+      }),
+      abortSignal,
+    );
+    const text = await raceAbort(response.text(), abortSignal);
     if (!response.ok) {
       // The probe is how a key is first tried, so a host that repeats the key
       // in its 401 does it here first — and a desk bot's setup hands this
@@ -1417,7 +1555,7 @@ export async function probeCustomHttp(
           ? nested.context_window
           : undefined;
     if (!listed) {
-      listed = await fetchListedContext(baseUrl, apiKey, model, fetchImpl);
+      listed = await fetchListedContext(baseUrl, apiKey, model, fetchImpl, timeoutMs, options?.signal);
     }
     const contextWindow = listed && listed > 0 ? Math.round(listed) : undefined;
     return {
@@ -1428,6 +1566,14 @@ export async function probeCustomHttp(
       api,
     };
   } catch (error) {
+    if (!options?.signal?.aborted && isTimeoutError(error)) {
+      return {
+        ok: false,
+        message: `Timed out reaching ${model} after ${formatTimeoutLabel(timeoutMs)}.`,
+        api,
+        model,
+      };
+    }
     return { ok: false, message: redactSecrets(grokBotShimDownMessage(baseUrl, error)), api, model };
   }
 }

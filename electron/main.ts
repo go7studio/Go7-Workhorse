@@ -331,17 +331,10 @@ if (!isMcpHelper) {
 function bootDetail(): string {
   const stateFile = path.join(app.getPath("userData"), "workhorse-state.json");
   let stateBytes = 0;
-  let sessions = -1;
   try {
     stateBytes = fs.statSync(stateFile).size;
   } catch {
     /* first launch */
-  }
-  try {
-    const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8")) as { sessions?: unknown };
-    sessions = Array.isArray(parsed.sessions) ? parsed.sessions.length : -1;
-  } catch {
-    /* unreadable or absent; -1 says "could not tell", which is itself the news */
   }
   const worktrees = measureWorktreeStore(path.join(app.getPath("userData"), "worktrees"));
   return [
@@ -351,7 +344,6 @@ function bootDetail(): string {
     `electron=${process.versions.electron ?? "none"}`,
     `userData=${app.getPath("userData")}`,
     `state_bytes=${stateBytes}`,
-    `sessions=${sessions}`,
     `worktrees=${worktrees.trees}`,
     memoryDetail(),
     `path=${process.env.PATH ?? ""}`,
@@ -600,12 +592,38 @@ function readState(): Persistable {
   return readStateWithSource().state;
 }
 
+let liveSettings: Settings = normalizeSettings({});
+let liveSettingsLoaded = false;
+
+/** The desk the last save folded onto. Idle chats stay these objects, so a later hot tick does not clone them. */
+let residentDesk: Persistable | null = null;
+const hotDeskMemory: HotDeskMemory = createHotDeskMemory();
+
+function currentDeskState(): Persistable {
+  if (!residentDesk) {
+    residentDesk = readState();
+    if (!liveSettingsLoaded) {
+      liveSettings = normalizeSettings(residentDesk.settings);
+      liveSettingsLoaded = true;
+    }
+  }
+  return residentDesk;
+}
+
+function currentSettings(): Settings {
+  if (!liveSettingsLoaded) {
+    liveSettings = normalizeSettings(currentDeskState().settings);
+    liveSettingsLoaded = true;
+  }
+  return liveSettings;
+}
+
 /** Cursor mcp.json rows, with placeholders turned into real paths, for agents that do not expand them. */
 function withCursorMcpHandoff<T extends { cwd: string; mcpServers?: McpServerConfig[] }>(
   vendor: HandoffVendor,
   input: T,
 ): T & { suppressCursorMcpImport: boolean } {
-  const claimed = normalizeSettings(readState().settings).mcpServers.map((server) => server.name);
+  const claimed = currentSettings().mcpServers.map((server) => server.name);
   return applyCursorMcpHandoff(vendor, input, claimed);
 }
 
@@ -764,10 +782,6 @@ let lastStateFsyncAt = 0;
  * after a newer one, and a burst of saves cannot pile whole desks up in memory
  * (see `createSaveQueue`). The handler returns without holding the IPC.
  */
-/** The desk the last save folded onto. Idle chats stay these objects, so a later hot tick does not clone them. */
-let residentDesk: Persistable | null = null;
-const hotDeskMemory: HotDeskMemory = createHotDeskMemory();
-
 const stateSaves = createSaveQueue<Persistable>((state) => writeState(state), {
   // An empty snapshot never takes a richer one's place in the queue, for the
   // reason writeState refuses to put one on disk over a richer file.
@@ -1223,7 +1237,6 @@ app.whenReady().then(async () => {
     return;
   }
 
-  let liveSettings: Settings = normalizeSettings({});
   let liveTheme: import("../src/lib/types").Theme = "system";
   const inboundFile = learningInboundPath(app.getPath("userData"));
   const inboundIo = {
@@ -1294,6 +1307,7 @@ app.whenReady().then(async () => {
   });
   attachLearningIpc(ipcMain, learningService, (settings) => {
     liveSettings = settings;
+    liveSettingsLoaded = true;
   });
   const broadcastWorkshopChanged = () => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -1382,7 +1396,7 @@ app.whenReady().then(async () => {
   void learningService.recover().catch((error) => console.warn("Learning recover failed", error));
   debugStartup("learning ready");
   const peerBusy = new Set<string>();
-  const readViewerState = () => residentDesk ?? readState();
+  const readViewerState = () => currentDeskState();
   const viewerHost = createViewerHost({
     userData: app.getPath("userData"),
     readState: readViewerState,
@@ -2241,7 +2255,14 @@ app.whenReady().then(async () => {
   ipcMain.handle("state:load", () => {
     const load = readStateWithSource();
     const loaded = load.state;
+    residentDesk = loaded;
+    liveSettings = normalizeSettings(loaded.settings);
+    liveSettingsLoaded = true;
     const sessions = Array.isArray(loaded.sessions) ? loaded.sessions : [];
+    mainLog.record(
+      "state:load",
+      `sessions=${sessions.length} source=${load.source ? path.basename(load.source) : "none"} recovered=${load.recovered}`,
+    );
     const liveSessionIds = sessions
       .map((session) =>
         session && typeof session === "object" && typeof (session as { id?: unknown }).id === "string"
@@ -2324,6 +2345,7 @@ app.whenReady().then(async () => {
       const nextSettings = normalizeSettings((state as { settings?: unknown }).settings);
       const workshopChanged = JSON.stringify(liveSettings.workshop) !== JSON.stringify(nextSettings.workshop);
       liveSettings = nextSettings;
+      liveSettingsLoaded = true;
       // A deleted connection leaves nothing behind in this process either.
       forgetCustomCatalogsExcept(nextSettings.customBots.map((bot) => bot.id));
       if (workshopChanged) {
@@ -2380,6 +2402,7 @@ app.whenReady().then(async () => {
     );
     if (!reconfirmIds.length) return [];
     liveSettings = { ...liveSettings, workshop: settings };
+    liveSettingsLoaded = true;
     return reconfirmIds;
   };
   const workshopId = (input: unknown): string =>
@@ -2772,7 +2795,7 @@ app.whenReady().then(async () => {
   const collectDiagnostics = async () => {
     const runtimes = (await detectAgentRuntimes()).statuses;
     return buildSupportReport({
-    state: readState(),
+    state: currentDeskState(),
     version: APP_VERSION,
     userData: app.getPath("userData"),
     encryptionAvailable: !useVolatileCredentials() && safeStorage.isEncryptionAvailable(),
@@ -2976,14 +2999,19 @@ app.whenReady().then(async () => {
   ipcMain.handle("mcp:probe", async (_event, serverName: unknown) => {
     const name = typeof serverName === "string" ? serverName.trim() : "";
     if (!name) return { ok: false, message: "Choose a saved MCP server.", tools: [] };
-    const saved = normalizeSettings(readState().settings).mcpServers.find((server) => server.name === name);
+    const saved = currentSettings().mcpServers.find((server) => server.name === name);
     if (!saved) return { ok: false, message: "Save this MCP server before testing it.", tools: [] };
     return probeMcpServer(saved);
   });
   ipcMain.handle("apiTools:test", async (_event, rawTool: unknown) => {
     const normalized = normalizeApiTool(rawTool);
     if (!normalized) return { ok: false, message: "Enter a valid API tool name, HTTPS/local URL, and action." };
-    const saved = (normalizeSettings(readState().settings).apiTools ?? []).find((item) => item.id === normalized.id);
+    const savedFromDesk = residentDesk
+      ? (normalizeSettings(residentDesk.settings).apiTools ?? []).find((item) => item.id === normalized.id)
+      : undefined;
+    const saved = savedFromDesk?.credentialId
+      ? savedFromDesk
+      : (currentSettings().apiTools ?? []).find((item) => item.id === normalized.id);
     const tool: ApiToolConfig =
       normalized.apiKey?.trim() || !saved?.credentialId
         ? normalized

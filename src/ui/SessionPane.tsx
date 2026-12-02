@@ -55,7 +55,9 @@ const WorkshopPanel = lazy(() =>
   import("./WorkshopPanel").then((mod) => ({ default: mod.WorkshopPanel })),
 );
 import { browserHeaderClass, closeBrowser, closeBrowserPage, closeBrowserPages, openBrowserPage, pressHeaderBrowser, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
-import { ViewerPanel } from "./ViewerPanel";
+const ViewerPanel = lazy(() =>
+  import("./ViewerPanel").then((mod) => ({ default: mod.ViewerPanel })),
+);
 import { TurnReceipt } from "./TurnReceipt";
 import { pinNoticesDock } from "../lib/session-dock";
 import { presetOn } from "../lib/environment-presets";
@@ -1181,6 +1183,33 @@ export function SessionPane() {
         : null}
       {previewInBrowser && browser.activeId === "preview" && browser.slot
         ? createPortal(
+            <Suspense fallback={null}>
+              <ViewerPanel
+                sessionId={session.id}
+                asset={
+                  viewer.asset &&
+                  hiddenPreview &&
+                  samePreviewPath(hiddenPreview.path, viewer.asset.path) &&
+                  viewer.asset.loadedAt === hiddenPreview.loadedAt
+                    ? null
+                    : viewer.asset
+                }
+                annotations={viewer.annotations}
+                onAnnotation={viewer.addAnnotation}
+                onSendMarks={sendMarksToChat}
+                onClearMarks={viewer.clearMarks}
+                onOpenFile={() => { desk.retainChatPreview(sessionId); void viewer.openFile(); }}
+                onClose={viewer.close}
+                onStatus={viewer.onStatus}
+                canMark={viewer.ready}
+              />
+            </Suspense>,
+            browser.slot,
+          )
+        : null}
+      {viewerOpen && !previewInBrowser ? (
+        <aside className="session-viewer" aria-label="3D preview">
+          <Suspense fallback={null}>
             <ViewerPanel
               sessionId={session.id}
               asset={
@@ -1199,31 +1228,8 @@ export function SessionPane() {
               onClose={viewer.close}
               onStatus={viewer.onStatus}
               canMark={viewer.ready}
-            />,
-            browser.slot,
-          )
-        : null}
-      {viewerOpen && !previewInBrowser ? (
-        <aside className="session-viewer" aria-label="3D preview">
-          <ViewerPanel
-            sessionId={session.id}
-            asset={
-              viewer.asset &&
-              hiddenPreview &&
-              samePreviewPath(hiddenPreview.path, viewer.asset.path) &&
-              viewer.asset.loadedAt === hiddenPreview.loadedAt
-                ? null
-                : viewer.asset
-            }
-            annotations={viewer.annotations}
-            onAnnotation={viewer.addAnnotation}
-            onSendMarks={sendMarksToChat}
-            onClearMarks={viewer.clearMarks}
-            onOpenFile={() => { desk.retainChatPreview(sessionId); void viewer.openFile(); }}
-            onClose={viewer.close}
-            onStatus={viewer.onStatus}
-            canMark={viewer.ready}
-          />
+            />
+          </Suspense>
           {viewer.error ? <p role="alert">{viewer.error}</p> : null}
         </aside>
       ) : null}

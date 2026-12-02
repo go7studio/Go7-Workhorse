@@ -29,15 +29,20 @@ export function migrateState(raw: PersistableState): PersistableState {
   return { ...next, stateVersion: CURRENT_STATE_VERSION };
 }
 
-export function atomicWriteJson(file: string, value: unknown, mode?: number, options?: { fsync?: boolean }) {
+export function atomicWriteTextSync(file: string, text: string, mode?: number, options?: { fsync?: boolean }) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const handle = fs.openSync(temp, "wx", mode);
   try {
-    fs.writeFileSync(handle, JSON.stringify(value), "utf8");
-    if (options?.fsync !== false) fs.fsyncSync(handle);
-  } finally {
-    fs.closeSync(handle);
+    try {
+      fs.writeFileSync(handle, text, "utf8");
+      if (options?.fsync !== false) fs.fsyncSync(handle);
+    } finally {
+      fs.closeSync(handle);
+    }
+  } catch (error) {
+    try { fs.unlinkSync(temp); } catch { /* best effort */ }
+    throw error;
   }
   try {
     fs.renameSync(temp, file);
@@ -55,6 +60,10 @@ export function atomicWriteJson(file: string, value: unknown, mode?: number, opt
       throw error;
     }
   }
+}
+
+export function atomicWriteJson(file: string, value: unknown, mode?: number, options?: { fsync?: boolean }) {
+  atomicWriteTextSync(file, JSON.stringify(value), mode, options);
 }
 
 /**
@@ -142,10 +151,15 @@ export async function atomicWriteTextAsync(
   const parts = typeof text === "string" ? [text] : text;
   const handle = await fs.promises.open(temp, "wx", mode);
   try {
-    await writeUtf8Chunks(handle, parts);
-    if (options?.fsync !== false) await handle.sync();
-  } finally {
-    await handle.close();
+    try {
+      await writeUtf8Chunks(handle, parts);
+      if (options?.fsync !== false) await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    try { await fs.promises.unlink(temp); } catch { /* best effort */ }
+    throw error;
   }
   try {
     await fs.promises.rename(temp, file);

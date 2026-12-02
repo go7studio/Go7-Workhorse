@@ -1190,14 +1190,17 @@ test("each event kind the audit asked for writes one line", () => {
 test("the boot line carries what a dead launch needs, and no content", () => {
   const main = source("electron", "main.ts");
   const boot = main.slice(main.indexOf("function bootDetail"), main.indexOf("mainLog.record(\"startup\""));
-  for (const field of ["version=", "pid=", "userData=", "state_bytes=", "sessions=", "worktrees=", "path="]) {
+  for (const field of ["version=", "pid=", "userData=", "state_bytes=", "worktrees=", "path="]) {
     assert.ok(boot.includes(field), `the boot line must carry ${field}`);
   }
   assert.ok(boot.includes("memoryDetail()"), "rss at boot");
+  assert.doesNotMatch(boot, /readFileSync|JSON\.parse/, "bootDetail must not parse the desk file before state:load");
   // Timings, counts, sizes and identifiers. Never a title, never a prompt.
   for (const forbidden of ["prompt", "title", "composer", "\\.text"]) {
     assert.doesNotMatch(boot, new RegExp(forbidden), `the boot line must not touch ${forbidden}`);
   }
+  const stateLoad = main.slice(main.indexOf('ipcMain.handle("state:load"'), main.indexOf('ipcMain.handle("state:save"'));
+  assert.match(stateLoad, /mainLog\.record\(\s*"state:load",\s*`sessions=\$\{sessions\.length\}/);
 });
 
 test("a fault line carries the stack, folded, and never the thrown value", () => {

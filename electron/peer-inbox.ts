@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ChatImage, MissionIteration, WorkerHandoff, WorkerSeed } from "../src/lib/types";
-import { atomicWriteJson } from "./state-persistence";
+import { atomicWriteJson, atomicWriteTextSync } from "./state-persistence";
 
 export type PeerAction =
   | "list"
@@ -275,7 +275,7 @@ function defaultBridgeRecordIo(): BridgeRecordIo {
     mkdirSync: (dir) => {
       ensureInbox(dir);
     },
-    writeFileSync: (file, data, mode) => fs.writeFileSync(file, data, { encoding: "utf8", mode }),
+    writeFileSync: (file, data, mode) => atomicWriteTextSync(file, data, mode, { fsync: false }),
     chmodSync: (file, mode) => fs.chmodSync(file, mode),
   };
 }
@@ -444,6 +444,10 @@ export function watchPeerInbox(
       names = fs.readdirSync(inbox);
     } catch {
       return;
+    }
+    const present = new Set(names);
+    for (const prev of seen) {
+      if (!present.has(prev)) seen.delete(prev);
     }
     for (const name of names) {
       if (!name.endsWith(".req.json") || seen.has(name)) continue;

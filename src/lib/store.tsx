@@ -24,7 +24,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { claudeAuthFailure } from "./claude-auth-failure";
-import { StoreContext, StoreRuntimeContext, useStore } from "./store-context";
+import { StoreContext, StoreRuntimeContext, useStoreSelector } from "./store-context";
 export { useStore, useStoreReader, useStoreSelector } from "./store-context";
 import { commandContinuesToVendor, commandsForSession, matchCommand } from "./commands";
 import {
@@ -460,6 +460,7 @@ import {
   occupancyFromUsage,
   rangeStart,
   rehomeCustomUsage,
+  rollupAgedUsage,
   settleTurnUsage,
   usageHasBilledTokens,
   usageHomeForReport,
@@ -1119,6 +1120,7 @@ function hydrate(value: unknown, liveRunIds?: ReadonlySet<string>): AppState {
       sessions[index] = { ...sessions[index]!, status: "idle" };
     }
   }
+  const compactUsage = rollupAgedUsage(usage, settings.retentionDays);
   const leases = hydrateInterruptedPathLeases(record.leases, sessions);
   return {
     ...EMPTY,
@@ -1150,7 +1152,7 @@ function hydrate(value: unknown, liveRunIds?: ReadonlySet<string>): AppState {
     watchPermits: normalizeWatchPermits((record as { watchPermits?: unknown }).watchPermits),
     watchDayMarks: normalizeWatchDayMarks((record as { watchDayMarks?: unknown }).watchDayMarks),
     deskPlans: (record as { deskPlans?: AppState["deskPlans"] }).deskPlans,
-    usage,
+    usage: compactUsage,
     usageRange:
       record.usageRange === "today" || record.usageRange === "week" || record.usageRange === "all"
         ? record.usageRange
@@ -1432,6 +1434,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const persistDirtySince = useRef<number | null>(null);
   /** Object identity of each listed chat in the last payload that left this window. */
   const persistSentRefs = useRef(new Map<string, AppState["sessions"][number]>());
+  /** Object identity of the usage array in the last payload that left this window. */
+  const persistSentUsageRef = useRef<AppState["usage"] | undefined>(undefined);
   /** Chats whose sidecar this desk has already asked for. One ask per chat per launch, hit or miss. */
   const transcriptAsked = useRef<Set<string>>(new Set());
   const draftPersistTimer = useRef<number | null>(null);
@@ -1810,13 +1814,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         sessions: saved,
         activeSessionId,
         sent: persistSentRefs.current,
+        sentUsage: persistSentUsageRef.current,
         busy,
       });
       persistSentRefs.current = payload.sent;
+      persistSentUsageRef.current = payload.sentUsage;
       void window.workhorse
         ?.saveState(payload.body)
         .then((outcome) => {
-          if (outcome?.reset) persistSentRefs.current = new Map();
+          if (outcome?.reset) {
+            persistSentRefs.current = new Map();
+            persistSentUsageRef.current = undefined;
+          }
           if (!lateAckPending.current.size) return;
           // Only a save that landed may acknowledge. Main coalesces saves under
           // load, refuses an empty snapshot over a richer file, and swallows a
@@ -2523,6 +2532,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ? next.activeSessionId
         : null;
     persistSentRefs.current = new Map(saved.map((session) => [session.id, session]));
+    persistSentUsageRef.current = next.usage;
     void window.workhorse
       .saveState({
         ...next,
@@ -2530,7 +2540,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         activeSessionId,
       })
       .then((outcome) => {
-        if (outcome?.reset) persistSentRefs.current = new Map();
+        if (outcome?.reset) {
+          persistSentRefs.current = new Map();
+          persistSentUsageRef.current = undefined;
+        }
       })
       .catch(() => undefined);
   }, []);
@@ -11661,24 +11674,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 }
 
+const EMPTY_SESSIONS: Session[] = [];
+
+function sameSessionList(left: Session[], right: Session[]): boolean {
+  return left.length === right.length && left.every((session, index) => session === right[index]);
+}
+
 export function useActiveProject() {
-  const store = useStore();
-  return store.projects.find((project) => project.id === store.activeProjectId) ?? null;
+  return useStoreSelector((store) => store.projects.find((project) => project.id === store.activeProjectId) ?? null);
 }
 
 export function useActiveSession() {
-  const store = useStore();
-  return store.sessions.find((session) => session.id === store.activeSessionId) ?? null;
+  return useStoreSelector((store) => store.sessions.find((session) => session.id === store.activeSessionId) ?? null);
 }
 
 export function useProjectSessions(projectId: string | null, archived = false) {
-  const store = useStore();
-  if (!projectId) return [];
-  return store.sessions.filter((session) => sidebarKeepsChat(session, { projectId, archived }));
+  return useStoreSelector(
+    (store) => (projectId ? store.sessions.filter((session) => sidebarKeepsChat(session, { projectId, archived })) : EMPTY_SESSIONS),
+    sameSessionList,
+  );
 }
 
 /** Chats with no project. Same rule as the project list — see sidebarKeepsChat. */
 export function useLooseSessions(archived = false) {
-  const store = useStore();
-  return store.sessions.filter((session) => sidebarKeepsChat(session, { projectId: null, archived }));
+  return useStoreSelector(
+    (store) => store.sessions.filter((session) => sidebarKeepsChat(session, { projectId: null, archived })),
+    sameSessionList,
+  );
 }

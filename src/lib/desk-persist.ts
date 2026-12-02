@@ -127,8 +127,9 @@ export function hotSavePayload(input: {
   sessions: readonly DeskSession[];
   activeSessionId: string | null;
   sent: ReadonlyMap<string, DeskSession>;
+  sentUsage?: AppState["usage"];
   busy: boolean;
-}): { body: Record<string, unknown>; sent: Map<string, DeskSession>; hot: boolean } {
+}): { body: Record<string, unknown>; sent: Map<string, DeskSession>; sentUsage: AppState["usage"]; hot: boolean } {
   // The store still says whether a chat is running. A partial list no longer
   // waits for that: main folds it either way.
   void input.busy;
@@ -141,5 +142,8 @@ export function hotSavePayload(input: {
     activeSessionId: input.activeSessionId,
   };
   if (hot) body.sessionOrder = input.sessions.map((session) => session.id);
-  return { body, sent, hot };
+  if (hot && input.sentUsage !== undefined && input.sentUsage === input.state.usage) {
+    delete body.usage;
+  }
+  return { body, sent, sentUsage: input.state.usage, hot };
 }

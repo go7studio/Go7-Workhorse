@@ -326,6 +326,29 @@ export function safeLocalPath(input: unknown, io: LocalPathIo = {}): string | nu
   return localEntry(input, io)?.resolved ?? null;
 }
 
+const BLOCKED_OPEN_EXT =
+  /\.(app|exe|com|bat|cmd|command|sh|bash|zsh|msi|msix|vbs|vbe|js|jse|wsf|wsh|ps1|psm1|scr|pif|cpl|hta|jar|pkg|dmg|workflow|action|lnk|url|desktop)$/i;
+
+/**
+ * A local file or folder from an inline chat mention that may be handed to the OS.
+ * Rejects network shares before any stat, refuses symlinks, and blocks executable/script types.
+ */
+export function openableLocalFilePath(input: unknown, io: LocalPathIo = {}): string | null {
+  if (typeof input !== "string") return null;
+  const normalized = normalizeLocalFileHref(input);
+  if (!normalized || isNetworkPath(normalized)) return null;
+  const entry = localEntry(normalized, io);
+  if (!entry) return null;
+  try {
+    if ((io.lstatSync ?? fs.lstatSync)(entry.resolved).isSymbolicLink?.()) return null;
+  } catch {
+    return null;
+  }
+  if (!entry.file) return entry.resolved;
+  if (BLOCKED_OPEN_EXT.test(entry.resolved)) return null;
+  return entry.resolved;
+}
+
 /**
  * A gallery row's path when Open may hand it to the operating system, or null.
  *

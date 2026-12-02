@@ -7,6 +7,7 @@ export type FileOpenApi = {
   provider: ProviderId;
   nearby: string;
   open: (file: ProjectEdit) => void;
+  attach?: (filePath: string, folder?: string) => void;
 };
 
 const FileOpenContext = createContext<FileOpenApi | null>(null);
@@ -16,12 +17,14 @@ export function FileOpenProvider({
   provider,
   nearby = "",
   onOpen,
+  onAttach,
   children,
 }: {
   roots: string[];
   provider: ProviderId;
   nearby?: string;
   onOpen: (file: ProjectEdit) => void;
+  onAttach?: (resolvedPath: string) => void;
   children: ReactNode;
 }) {
   const open = (file: ProjectEdit) => {
@@ -41,7 +44,21 @@ export function FileOpenProvider({
       });
     });
   };
-  return <FileOpenContext.Provider value={{ roots, provider, nearby, open }}>{children}</FileOpenContext.Provider>;
+  const attach = onAttach
+    ? (filePath: string, folder = "") => {
+        const cited = harvestFilePath(filePath, nearby, undefined, roots);
+        const searchFolder = folder || fileFolderFromPath(cited, roots);
+        const request = window.workhorse?.resolveFile?.(cited, editSearchRoots(roots, searchFolder));
+        if (!request) {
+          onAttach(cited);
+          return;
+        }
+        void request.then((resolved) => {
+          onAttach(resolved || cited);
+        });
+      }
+    : undefined;
+  return <FileOpenContext.Provider value={{ roots, provider, nearby, open, attach }}>{children}</FileOpenContext.Provider>;
 }
 
 export function useFileOpen(): FileOpenApi | null {

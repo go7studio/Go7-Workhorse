@@ -251,12 +251,16 @@ export function SessionPane() {
   const [activityOpen, setActivityOpen] = useState(false);
   const [activityOut, setActivityOut] = useState(false);
   const [activityWidth, setActivityWidth] = useState(() => ACTIVITY_PANE.fallback);
-  const [chatStage, setChatStage] = useState<{ id: number; text: string } | null>(null);
+  const [chatStage, setChatStage] = useState<{ id: number; text?: string; attachPaths?: string[] } | null>(null);
   const stageSeq = useRef(0);
 
   const sendMarksToChat = useCallback((text: string) => {
     stageSeq.current += 1;
     setChatStage({ id: stageSeq.current, text });
+  }, []);
+  const attachFileToChat = useCallback((filePath: string) => {
+    stageSeq.current += 1;
+    setChatStage({ id: stageSeq.current, attachPaths: [filePath] });
   }, []);
   const [hiddenByChat, setHiddenByChat] = useState<Record<string, string[]>>({});
   const [stats, setStats] = useState<Record<string, { added: number; deleted: number }>>({});
@@ -841,6 +845,7 @@ export function SessionPane() {
       roots={fileRoots}
       provider={session.provider}
       nearby={nearby}
+      onAttach={attachFileToChat}
       onOpen={(file) => {
         const known = edits.find((item) => sameEditPath(item.path, file.path));
         const next = known ? { ...file, kind: file.kind ?? known.kind } : file;

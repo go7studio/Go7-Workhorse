@@ -481,6 +481,7 @@ type WorkhorseBridge = {
   endWindowDrag?: () => void;
   deskOpenLocalPath?: (path: string, kind?: "image" | "video") => Promise<boolean>;
   deskRevealLocalPath?: (path: string) => Promise<boolean>;
+  deskOpenLocalFile?: (path: string) => Promise<boolean>;
   runVerifyCommand?: (input: { command: string; cwd: string; timeoutMs?: number }) => Promise<{
     ok: boolean;
     exitCode: number | null;

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { useStore } from "../lib/store";
+import { useStoreSelector } from "../lib/store";
+import { samePlaceInProjectDesk, selectPlaceInProjectDesk } from "../lib/store-select";
 import type { Session } from "../lib/types";
 
 export function PlaceInProject({ session }: { session: Session }) {
-  const store = useStore();
+  const { projects, openSheet, moveSession } = useStoreSelector(selectPlaceInProjectDesk, samePlaceInProjectDesk);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
@@ -19,8 +20,8 @@ export function PlaceInProject({ session }: { session: Session }) {
   return (
     <div className="place-project" ref={root}>
       <span>This chat isn’t in a project.</span>
-      {store.projects.length === 0 ? (
-        <button type="button" onClick={() => store.openSheet("project")}>
+      {projects.length === 0 ? (
+        <button type="button" onClick={() => openSheet("project")}>
           Create a project
         </button>
       ) : (
@@ -30,13 +31,13 @@ export function PlaceInProject({ session }: { session: Session }) {
           </button>
           {open && (
             <div className="place-menu" role="menu">
-              {store.projects.map((project) => (
+              {projects.map((project) => (
                 <button
                   key={project.id}
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    store.moveSession(session.id, project.id);
+                    moveSession(session.id, project.id);
                     setOpen(false);
                   }}
                 >

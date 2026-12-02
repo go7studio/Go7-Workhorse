@@ -2641,3 +2641,119 @@ export function normalizeUsage(raw: unknown): UsageEvent[] {
   }
   return collapseStackedCustomTurns(collapseInflatedUsage(events)).map((event) => repairSummedPromptTurn(event));
 }
+
+function hashRollupKey(key: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < key.length; i += 1) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/**
+ * Roll up usage events older than `retentionDays` into one daily bucket per
+ * (UTC day, provider, model, project, customBotId, lane, source, crew).
+ * Keeps recent events verbatim and returns the original array reference when
+ * nothing needed collapsing.
+ */
+export function rollupAgedUsage(events: UsageEvent[], retentionDays: number, now = Date.now()): UsageEvent[] {
+  if (!Number.isFinite(retentionDays) || retentionDays <= 0 || events.length <= 1) return events;
+  const cutoff = now - Math.floor(retentionDays) * 24 * 60 * 60 * 1000;
+  const recent: UsageEvent[] = [];
+  const aged: UsageEvent[] = [];
+  for (const event of events) {
+    if (usageTimestamp(event.at, now) >= cutoff) recent.push(event);
+    else aged.push(event);
+  }
+  if (aged.length <= 1) return events;
+
+  const buckets = new Map<string, UsageEvent[]>();
+  for (const event of aged) {
+    const ts = usageTimestamp(event.at, now);
+    const day = new Date(ts).toISOString().slice(0, 10);
+    const key = [
+      day,
+      event.provider,
+      event.model,
+      event.projectId ?? "",
+      event.customBotId ?? "",
+      event.lane ?? "",
+      event.source ?? "",
+      event.crewId ?? "",
+      event.deskId ?? "",
+      event.humanId ?? "",
+    ].join("\0");
+    const list = buckets.get(key);
+    if (list) list.push(event);
+    else buckets.set(key, [event]);
+  }
+
+  let collapsedAny = false;
+  for (const group of buckets.values()) {
+    if (group.length > 1) {
+      collapsedAny = true;
+      break;
+    }
+  }
+  if (!collapsedAny) return events;
+
+  const rolledAged: UsageEvent[] = [];
+  for (const [key, group] of buckets.entries()) {
+    if (group.length === 1) {
+      rolledAged.push(group[0]!);
+      continue;
+    }
+    const first = group[0]!;
+    const day = new Date(usageTimestamp(first.at, now)).toISOString().slice(0, 10);
+    let maxAt = usageTimestamp(first.at, now);
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let cacheReadTokens = 0;
+    let cacheWriteTokens = 0;
+    let costUsd = 0;
+    let hasCost = false;
+    let sharedSessionId: string | undefined = first.sessionId;
+    let sessionMixed = false;
+
+    for (const item of group) {
+      const ts = usageTimestamp(item.at, now);
+      if (ts > maxAt) maxAt = ts;
+      inputTokens += item.inputTokens;
+      outputTokens += item.outputTokens;
+      cacheReadTokens += item.cacheReadTokens;
+      cacheWriteTokens += item.cacheWriteTokens;
+      if (typeof item.costUsd === "number" && Number.isFinite(item.costUsd)) {
+        costUsd += item.costUsd;
+        hasCost = true;
+      }
+      if (!sessionMixed && item.sessionId !== sharedSessionId) {
+        sessionMixed = true;
+        sharedSessionId = undefined;
+      }
+    }
+
+    rolledAged.push({
+      id: `use_rollup_${day}_${first.provider}_${hashRollupKey(key)}`,
+      at: maxAt,
+      provider: first.provider,
+      model: first.model,
+      ...(first.projectId ? { projectId: first.projectId } : {}),
+      ...(!sessionMixed && sharedSessionId ? { sessionId: sharedSessionId } : {}),
+      ...(first.customBotId ? { customBotId: first.customBotId } : {}),
+      ...(first.lane ? { lane: first.lane } : {}),
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      ...(hasCost ? { costUsd } : {}),
+      ...(first.source ? { source: first.source } : {}),
+      ...(first.crewId ? { crewId: first.crewId } : {}),
+      ...(first.deskId ? { deskId: first.deskId } : {}),
+      ...(first.humanId ? { humanId: first.humanId } : {}),
+    });
+  }
+
+  rolledAged.sort((left, right) => right.at - left.at);
+  return [...recent, ...rolledAged];
+}

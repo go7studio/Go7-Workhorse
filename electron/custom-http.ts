@@ -2,6 +2,7 @@ import { peelAskMarkup, peelThinkTags } from "../src/lib/markdown";
 import type { ChatImage, EffortLevel, ModelInputCapabilities } from "../src/lib/types";
 import { grokBotSessionUser } from "../src/lib/grok-bot-shim";
 import { attachmentPromptBlock, isPicture } from "../src/lib/images";
+import { splitCachedPreface } from "../src/lib/context-preface";
 import { inferCustomApi, type CustomApiKind } from "./custom-login";
 import { contextFromModelList, knownContextWindow as catalogContextWindow } from "../src/lib/provider-catalog";
 import fs from "node:fs";
@@ -456,16 +457,18 @@ export function buildAnthropicBody(input: {
     messages,
     tools: anthropicCachedTools(customHttpTools(input.tools, { role: input.role })),
   };
-  if (input.preface?.trim()) {
+  const preface = splitCachedPreface(input.preface);
+  if (preface.stable || preface.live) {
     /*
-     * The system block is the same core on every request in a chat, and only
-     * the messages after it move. Anthropic publishes caching on this block,
-     * so it is marked in the shape they document: a text block carrying
-     * cache_control. A host that does not honour it reads a plain text block
-     * and loses nothing. Chat Completions has no such marker to send, so the
-     * OpenAI body below keeps a plain system message.
+     * The rules are the same on every request in a chat. Anthropic caches a
+     * prefix up to cache_control, so that mark sits on the stable block only.
+     * The live desk map is a second block and can change without busting the
+     * rules. A host that ignores the mark reads ordinary text blocks.
      */
-    body.system = [{ type: "text", text: input.preface.trim(), cache_control: { type: "ephemeral" } }];
+    const system: Array<{ type: "text"; text: string; cache_control?: { type: "ephemeral" } }> = [];
+    if (preface.stable) system.push({ type: "text", text: preface.stable, cache_control: { type: "ephemeral" } });
+    if (preface.live) system.push({ type: "text", text: preface.live });
+    body.system = system;
   }
   if (thinking) body.thinking = thinking;
   return body;
@@ -484,7 +487,12 @@ export function buildOpenAiBody(input: {
   user?: string;
 }): Record<string, unknown> {
   const messages: Record<string, unknown>[] = [];
-  if (input.preface?.trim()) messages.push({ role: "system", content: input.preface.trim() });
+  const preface = splitCachedPreface(input.preface);
+  // Two system messages keep the rules byte-stable. A host that prefix-caches
+  // can reuse them when only the live desk map changed. No cache_control field:
+  // Chat Completions has nowhere to put that mark.
+  if (preface.stable) messages.push({ role: "system", content: preface.stable });
+  if (preface.live) messages.push({ role: "system", content: preface.live });
   for (const item of input.messages) {
     if (item.role === "assistant") {
       const row: Record<string, unknown> = { role: "assistant", content: item.text || "" };

@@ -897,10 +897,62 @@ export function decodeSse(buffer: string): { events: string[]; rest: string } {
 export const CUSTOM_PROBE_TIMEOUT_MS = 15_000;
 export const CUSTOM_MODEL_TEST_TIMEOUT_MS = 30_000;
 export const CUSTOM_STREAM_IDLE_TIMEOUT_MS = 120_000;
+export const CUSTOM_LOCAL_LOAD_TIMEOUT_MS = 240_000;
 
-function withTimeoutSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
-  const timer = AbortSignal.timeout(timeoutMs);
-  return signal ? AbortSignal.any([signal, timer]) : timer;
+export function isPrivateOrTailnetHost(baseUrl: string): boolean {
+  let host: string;
+  try {
+    host = new URL(baseUrl).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  } catch {
+    return false;
+  }
+  if (!host) return false;
+  if (host === "localhost" || host === "::1" || host === "0.0.0.0") return true;
+  if (host.endsWith(".ts.net") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".lan")) {
+    return true;
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4) return false;
+  const octets = ipv4.slice(1).map(Number);
+  if (octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+  const [a, b] = octets;
+  if (a === 127 || a === 10) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  // Tailscale CGNAT (RFC 6598: 100.64.0.0/10)
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+function withTimeoutScope(
+  timeoutMs: number,
+  label: string,
+  external?: AbortSignal,
+): { signal: AbortSignal; dispose: () => void } {
+  const controller = new AbortController();
+  const onExternal = () => controller.abort(external?.reason);
+  if (external) {
+    if (external.aborted) {
+      controller.abort(external.reason);
+      return { signal: controller.signal, dispose: () => {} };
+    }
+    external.addEventListener("abort", onExternal, { once: true });
+  }
+  const timer =
+    timeoutMs > 0 && Number.isFinite(timeoutMs)
+      ? setTimeout(() => {
+          const err = new Error(`${label} timed out after ${formatTimeoutLabel(timeoutMs)}.`);
+          err.name = "TimeoutError";
+          controller.abort(err);
+        }, timeoutMs)
+      : undefined;
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      if (timer !== undefined) clearTimeout(timer);
+      if (external) external.removeEventListener("abort", onExternal);
+    },
+  };
 }
 
 function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -1318,7 +1370,7 @@ async function fetchListedContext(
   timeoutMs = CUSTOM_PROBE_TIMEOUT_MS,
   signal?: AbortSignal,
 ): Promise<number | undefined> {
-  const abortSignal = withTimeoutSignal(timeoutMs, signal);
+  const timeout = withTimeoutScope(timeoutMs, `Model list for ${model}`, signal);
   try {
     const response = await raceAbort(
       fetchWithinOrigin(fetchImpl, modelsUrl(baseUrl), {
@@ -1329,15 +1381,17 @@ async function fetchListedContext(
           "x-api-key": apiKey,
           ...customHttpIdentityHeaders(baseUrl),
         },
-        signal: abortSignal,
+        signal: timeout.signal,
       }),
-      abortSignal,
+      timeout.signal,
     );
     if (!response.ok) return undefined;
-    const parsed: unknown = await raceAbort(response.json(), abortSignal);
+    const parsed: unknown = await raceAbort(response.json(), timeout.signal);
     return contextFromModelList(parsed, model);
   } catch {
     return undefined;
+  } finally {
+    timeout.dispose();
   }
 }
 
@@ -1418,8 +1472,9 @@ export async function testCustomModel(
     "anthropic-version": "2023-06-01",
     ...customHttpIdentityHeaders(baseUrl),
   };
-  const timeoutMs = options?.timeoutMs ?? CUSTOM_MODEL_TEST_TIMEOUT_MS;
-  const abortSignal = withTimeoutSignal(timeoutMs, options?.signal);
+  const timeoutMs =
+    options?.timeoutMs ?? (isPrivateOrTailnetHost(baseUrl) ? CUSTOM_LOCAL_LOAD_TIMEOUT_MS : CUSTOM_MODEL_TEST_TIMEOUT_MS);
+  const timeout = withTimeoutScope(timeoutMs, `Testing ${model}`, options?.signal);
   const startedAt = clock();
   try {
     const response = await raceAbort(
@@ -1427,11 +1482,11 @@ export async function testCustomModel(
         method: "POST",
         headers,
         body: JSON.stringify(body),
-        signal: abortSignal,
+        signal: timeout.signal,
       }),
-      abortSignal,
+      timeout.signal,
     );
-    const text = await raceAbort(response.text(), abortSignal);
+    const text = await raceAbort(response.text(), timeout.signal);
     const latencyMs = Math.max(0, Math.round(clock() - startedAt));
     if (!response.ok) {
       return { ok: false, model, latencyMs, message: customHttpErrorMessage(response.status, text) };
@@ -1483,6 +1538,8 @@ export async function testCustomModel(
       // leaves here.
       message: redactSecrets(grokBotShimDownMessage(baseUrl, error)).slice(0, 200),
     };
+  } finally {
+    timeout.dispose();
   }
 }
 
@@ -1507,8 +1564,9 @@ export async function probeCustomHttp(
     "anthropic-version": "2023-06-01",
     ...customHttpIdentityHeaders(baseUrl),
   };
-  const timeoutMs = options?.timeoutMs ?? CUSTOM_PROBE_TIMEOUT_MS;
-  const abortSignal = withTimeoutSignal(timeoutMs, options?.signal);
+  const timeoutMs =
+    options?.timeoutMs ?? (isPrivateOrTailnetHost(baseUrl) ? CUSTOM_LOCAL_LOAD_TIMEOUT_MS : CUSTOM_PROBE_TIMEOUT_MS);
+  const timeout = withTimeoutScope(timeoutMs, `Probing ${model}`, options?.signal);
   try {
     const body =
       api === "openai-completions"
@@ -1529,11 +1587,11 @@ export async function probeCustomHttp(
         method: "POST",
         headers,
         body: JSON.stringify(body),
-        signal: abortSignal,
+        signal: timeout.signal,
       }),
-      abortSignal,
+      timeout.signal,
     );
-    const text = await raceAbort(response.text(), abortSignal);
+    const text = await raceAbort(response.text(), timeout.signal);
     if (!response.ok) {
       // The probe is how a key is first tried, so a host that repeats the key
       // in its 401 does it here first — and a desk bot's setup hands this
@@ -1575,5 +1633,7 @@ export async function probeCustomHttp(
       };
     }
     return { ok: false, message: redactSecrets(grokBotShimDownMessage(baseUrl, error)), api, model };
+  } finally {
+    timeout.dispose();
   }
 }

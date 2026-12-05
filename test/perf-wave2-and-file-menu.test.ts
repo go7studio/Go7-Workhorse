@@ -55,13 +55,13 @@ function makeSession(overrides: Partial<Session> = {}): Session {
 }
 
 test("inline file menu: looksLikeInlineFilePath detects files and folders and rejects non-paths", () => {
-  assert.equal(looksLikeInlineFilePath("/Users/venomspike/.openclaw/workspace/reports/GEMINI-START.md"), true);
+  assert.equal(looksLikeInlineFilePath("/Users/alice/workspace/reports/GEMINI-START.md"), true);
   assert.equal(looksLikeInlineFilePath("C:\\work\\out.xlsx"), true);
   assert.equal(looksLikeInlineFilePath("evidence/revenue-batches/"), true);
   assert.equal(looksLikeInlineFilePath("opportunities.db"), true);
   assert.equal(looksLikeInlineFilePath("opportunities.xlsx"), true);
   assert.equal(looksLikeInlineFilePath("src/ui/SessionPane.tsx"), true);
-  assert.equal(looksLikeInlineFilePath("file:///Users/venomspike/report.pdf"), true);
+  assert.equal(looksLikeInlineFilePath("file:///Users/alice/report.pdf"), true);
 
   assert.equal(looksLikeInlineFilePath("https://example.com/a.md"), false);
   assert.equal(looksLikeInlineFilePath("console.log"), false);

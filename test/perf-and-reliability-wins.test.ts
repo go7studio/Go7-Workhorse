@@ -4,7 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { probeCustomHttp, streamCustomHttp, testCustomModel } from "../electron/custom-http";
+import {
+  isPrivateOrTailnetHost,
+  probeCustomHttp,
+  streamCustomHttp,
+  testCustomModel,
+} from "../electron/custom-http";
+import { draftFromProvider, findProvider, knownContextWindow } from "../src/lib/provider-catalog";
 import { GrokAgent } from "../electron/grok-agent";
 import type { GrokLaunchSpec } from "../electron/grok-launch";
 import { watchPeerInbox, writeBridgeRecord } from "../electron/peer-inbox";
@@ -334,4 +340,61 @@ test("R4: writeBridgeRecord writes atomically and watchPeerInbox prunes removed 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("DGX Spark on-demand router support: keepalive comments, SSE error events, private timeouts, and catalog", async () => {
+  assert.equal(isPrivateOrTailnetHost("https://go7-dgx-spark.taila81b51.ts.net/v1"), true);
+  assert.equal(isPrivateOrTailnetHost("http://127.0.0.1:8788/v1"), true);
+  assert.equal(isPrivateOrTailnetHost("http://192.168.1.205:8796/v1"), true);
+  assert.equal(isPrivateOrTailnetHost("http://100.100.1.2/v1"), true);
+  assert.equal(isPrivateOrTailnetHost("https://api.openai.com/v1"), false);
+  assert.equal(isPrivateOrTailnetHost("https://openrouter.ai/api/v1"), false);
+  assert.equal(isPrivateOrTailnetHost("not-a-url"), false);
+
+  assert.equal(knownContextWindow("deepseek-v4-flash-0731"), 524_288);
+  assert.equal(draftFromProvider(findProvider("dgx-spark")!).model, "qwen3.8-27b");
+
+  // SSE comment keepalives keep a cold-swapping stream alive past idleTimeoutMs
+  // without polluting the streamed reply.
+  const keepaliveFetch: typeof fetch = async () => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        setTimeout(() => {
+          controller.enqueue(encoder.encode(": loading deepseek-v4-flash-0731\n\n"));
+        }, 25);
+        setTimeout(() => {
+          controller.enqueue(encoder.encode(": loading deepseek-v4-flash-0731\n\n"));
+        }, 55);
+        setTimeout(() => {
+          controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"Ready"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
+          controller.close();
+        }, 85);
+      },
+    });
+    return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+  };
+  const coldResult = await streamCustomHttp(
+    CUSTOM_CONFIG,
+    { messages: [{ role: "user", text: "hi" }], idleTimeoutMs: 50 },
+    {},
+    keepaliveFetch,
+  );
+  assert.equal(coldResult.text, "Ready");
+
+  const sseErrorFetch: typeof fetch = async () => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(": loading deepseek-v4-flash-0731\n\n"));
+        controller.enqueue(encoder.encode('data: {"error":{"type":"render_busy","message":"Spark is rendering."}}\n\n'));
+        controller.close();
+      },
+    });
+    return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+  };
+  await assert.rejects(
+    () => streamCustomHttp(CUSTOM_CONFIG, { messages: [{ role: "user", text: "hi" }], idleTimeoutMs: 200 }, {}, sseErrorFetch),
+    /Spark is rendering/,
+  );
 });

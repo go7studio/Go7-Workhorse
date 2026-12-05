@@ -8,6 +8,13 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.9](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.8...v0.8.9) (2026-12-05)
+
+
+### Features
+
+* desk perf & reliability wins, inline file menu, and Spark router cold-load support ([#447](https://github.com/go7studio/Go7-Workhorse/issues/447)) ([225bb84](https://github.com/go7studio/Go7-Workhorse/commit/225bb84e5102f150c3cbe7785c2002e7c3f649f7))
+
 ## [0.8.8](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.7...v0.8.8) (2026-12-01)
 
 

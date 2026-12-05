@@ -1,4 +1,4 @@
-import { app, BrowserWindow, crashReporter, dialog, ipcMain, nativeImage, nativeTheme, protocol, safeStorage, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, crashReporter, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, protocol, safeStorage, session, shell, systemPreferences } from "electron";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -62,7 +62,7 @@ import {
 import { listWindowsMics, pauseMacDictation, startMacDictation, stopMacDictation } from "./mac-dictation";
 import { LocalCapabilityHostClient } from "./local-capability-host";
 
-import { displaySrcForHref, mediaByteRange, mediaContentType, openableHtmlPath, openableMediaPath, resolveMediaProtocolFile, safeLocalPath } from "./media-src";
+import { displaySrcForHref, mediaByteRange, mediaContentType, openableHtmlPath, openableLocalFilePath, openableMediaPath, resolveMediaProtocolFile, safeLocalPath } from "./media-src";
 import { extractAudioWaveforms, probeMediaFile } from "./media-bridge";
 import { watchViewerFolder } from "./viewer-watch";
 import { createViewerHost, viewerSession, resolveViewerWatchFolder } from "./viewer-host";
@@ -114,7 +114,7 @@ import {
   stopProcessGroup,
   stopTrackedProcessGroups,
 } from "./process-registry";
-import { clearPerfCause, setPerfCause, stallThresholdMs, startPerfHeartbeat } from "./perf-heartbeat";
+import { clearPerfCause, setPerfBackgrounded, setPerfCause, stallThresholdMs, startPerfHeartbeat, withPerfCause } from "./perf-heartbeat";
 import { offloadStateTranscripts, readTranscriptSidecar, repairRetiredSidecars, transcriptSidecarPath } from "./transcript-store";
 import { createHotDeskMemory, mergeDeskSave, prepareDeskSaveText, type HotDeskMemory } from "./hot-desk-save";
 import { appendTeamEvents, readTeamJournal, readTeamPresence, teamDeviceId, writeTeamPresence } from "./team-journal";
@@ -331,17 +331,10 @@ if (!isMcpHelper) {
 function bootDetail(): string {
   const stateFile = path.join(app.getPath("userData"), "workhorse-state.json");
   let stateBytes = 0;
-  let sessions = -1;
   try {
     stateBytes = fs.statSync(stateFile).size;
   } catch {
     /* first launch */
-  }
-  try {
-    const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8")) as { sessions?: unknown };
-    sessions = Array.isArray(parsed.sessions) ? parsed.sessions.length : -1;
-  } catch {
-    /* unreadable or absent; -1 says "could not tell", which is itself the news */
   }
   const worktrees = measureWorktreeStore(path.join(app.getPath("userData"), "worktrees"));
   return [
@@ -351,7 +344,6 @@ function bootDetail(): string {
     `electron=${process.versions.electron ?? "none"}`,
     `userData=${app.getPath("userData")}`,
     `state_bytes=${stateBytes}`,
-    `sessions=${sessions}`,
     `worktrees=${worktrees.trees}`,
     memoryDetail(),
     `path=${process.env.PATH ?? ""}`,
@@ -600,12 +592,38 @@ function readState(): Persistable {
   return readStateWithSource().state;
 }
 
+let liveSettings: Settings = normalizeSettings({});
+let liveSettingsLoaded = false;
+
+/** The desk the last save folded onto. Idle chats stay these objects, so a later hot tick does not clone them. */
+let residentDesk: Persistable | null = null;
+const hotDeskMemory: HotDeskMemory = createHotDeskMemory();
+
+function currentDeskState(): Persistable {
+  if (!residentDesk) {
+    residentDesk = readState();
+    if (!liveSettingsLoaded) {
+      liveSettings = normalizeSettings(residentDesk.settings);
+      liveSettingsLoaded = true;
+    }
+  }
+  return residentDesk;
+}
+
+function currentSettings(): Settings {
+  if (!liveSettingsLoaded) {
+    liveSettings = normalizeSettings(currentDeskState().settings);
+    liveSettingsLoaded = true;
+  }
+  return liveSettings;
+}
+
 /** Cursor mcp.json rows, with placeholders turned into real paths, for agents that do not expand them. */
 function withCursorMcpHandoff<T extends { cwd: string; mcpServers?: McpServerConfig[] }>(
   vendor: HandoffVendor,
   input: T,
 ): T & { suppressCursorMcpImport: boolean } {
-  const claimed = normalizeSettings(readState().settings).mcpServers.map((server) => server.name);
+  const claimed = currentSettings().mcpServers.map((server) => server.name);
   return applyCursorMcpHandoff(vendor, input, claimed);
 }
 
@@ -764,10 +782,6 @@ let lastStateFsyncAt = 0;
  * after a newer one, and a burst of saves cannot pile whole desks up in memory
  * (see `createSaveQueue`). The handler returns without holding the IPC.
  */
-/** The desk the last save folded onto. Idle chats stay these objects, so a later hot tick does not clone them. */
-let residentDesk: Persistable | null = null;
-const hotDeskMemory: HotDeskMemory = createHotDeskMemory();
-
 const stateSaves = createSaveQueue<Persistable>((state) => writeState(state), {
   // An empty snapshot never takes a richer one's place in the queue, for the
   // reason writeState refuses to put one on disk over a richer file.
@@ -942,7 +956,7 @@ function scheduleHousekeeping(sessions: readonly unknown[]) {
   housekeepingScheduled = true;
   const timer = setTimeout(() => {
     try {
-      runHousekeeping(latestSavedSessions ?? sessions);
+      withPerfCause("housekeeping", () => runHousekeeping(latestSavedSessions ?? sessions));
     } catch (error) {
       mainLog.record("housekeeping", `failed ${faultDetail(error)}`);
     }
@@ -1049,6 +1063,19 @@ function isInstalledDevExe(): boolean {
   return path.win32.basename(path.win32.dirname(process.execPath)) === "Go7 Workhorse Dev";
 }
 
+let systemSuspended = false;
+
+function syncPerfBackgrounded(): void {
+  setPerfBackgrounded(
+    systemSuspended ||
+      !deskWindow ||
+      deskWindow.isDestroyed() ||
+      !deskWindow.isVisible() ||
+      deskWindow.isMinimized() ||
+      !deskWindow.isFocused(),
+  );
+}
+
 function createWindow() {
   const dark = nativeTheme.shouldUseDarkColors;
   const development = isInstalledDevExe();
@@ -1085,7 +1112,14 @@ function createWindow() {
   });
   win.once("ready-to-show", () => {
     win.show();
+    syncPerfBackgrounded();
   });
+  win.on("focus", syncPerfBackgrounded);
+  win.on("blur", syncPerfBackgrounded);
+  win.on("show", syncPerfBackgrounded);
+  win.on("hide", syncPerfBackgrounded);
+  win.on("minimize", syncPerfBackgrounded);
+  win.on("restore", syncPerfBackgrounded);
 
   /*
    * A renderer or a helper dying takes the desk's surface with it and leaves
@@ -1098,6 +1132,7 @@ function createWindow() {
   });
   win.on("closed", () => {
     if (deskWindow === win) deskWindow = null;
+    syncPerfBackgrounded();
     mainLog.record("window", "destroyed");
   });
   deskWindow = win;
@@ -1182,6 +1217,22 @@ app.whenReady().then(async () => {
     );
   });
   startMemoryLog(mainLog);
+  powerMonitor.on("suspend", () => {
+    systemSuspended = true;
+    syncPerfBackgrounded();
+  });
+  powerMonitor.on("resume", () => {
+    systemSuspended = false;
+    syncPerfBackgrounded();
+  });
+  powerMonitor.on("lock-screen", () => {
+    systemSuspended = true;
+    syncPerfBackgrounded();
+  });
+  powerMonitor.on("unlock-screen", () => {
+    systemSuspended = false;
+    syncPerfBackgrounded();
+  });
   protocol.handle("workhorse-media", handleMediaProtocol);
   claimLinkedFolders();
   fileInstances = boundInstances(readStringMapFile(fileInstancesPath()));
@@ -1223,7 +1274,6 @@ app.whenReady().then(async () => {
     return;
   }
 
-  let liveSettings: Settings = normalizeSettings({});
   let liveTheme: import("../src/lib/types").Theme = "system";
   const inboundFile = learningInboundPath(app.getPath("userData"));
   const inboundIo = {
@@ -1294,6 +1344,7 @@ app.whenReady().then(async () => {
   });
   attachLearningIpc(ipcMain, learningService, (settings) => {
     liveSettings = settings;
+    liveSettingsLoaded = true;
   });
   const broadcastWorkshopChanged = () => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -1382,7 +1433,7 @@ app.whenReady().then(async () => {
   void learningService.recover().catch((error) => console.warn("Learning recover failed", error));
   debugStartup("learning ready");
   const peerBusy = new Set<string>();
-  const readViewerState = () => residentDesk ?? readState();
+  const readViewerState = () => currentDeskState();
   const viewerHost = createViewerHost({
     userData: app.getPath("userData"),
     readState: readViewerState,
@@ -1858,7 +1909,7 @@ app.whenReady().then(async () => {
     });
   });
 
-  ipcMain.handle("drop:list", (_event, paths: unknown) => listDropFiles(paths));
+  ipcMain.handle("drop:list", (_event, paths: unknown) => withPerfCause("drop:list", () => listDropFiles(paths)));
 
   ipcMain.handle("file:pick", async () => {
     const result = await dialog.showOpenDialog({
@@ -2063,11 +2114,13 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("project:file-diff", (_event, filePath: string, roots: string[] = [], created = false) => {
     if (typeof filePath !== "string" || !filePath.trim()) return null;
-    return readFileDiff(filePath, Array.isArray(roots) ? roots.filter((item) => typeof item === "string") : [], {
-      created: created === true,
-      instances: fileInstances,
-      recordInstance: false,
-    });
+    return withPerfCause("project:diff", () =>
+      readFileDiff(filePath, Array.isArray(roots) ? roots.filter((item) => typeof item === "string") : [], {
+        created: created === true,
+        instances: fileInstances,
+        recordInstance: false,
+      }),
+    );
   });
 
   ipcMain.handle("project:record-write", (_event, filePath: string, roots: string[] = []) => {
@@ -2083,7 +2136,9 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("project:read-file", (_event, filePath: string, roots: string[] = []) => {
     if (typeof filePath !== "string" || !filePath.trim()) return null;
-    return readSourceText(filePath, Array.isArray(roots) ? roots.filter((item) => typeof item === "string") : []);
+    return withPerfCause("project:read", () =>
+      readSourceText(filePath, Array.isArray(roots) ? roots.filter((item) => typeof item === "string") : []),
+    );
   });
 
   ipcMain.handle("project:git-head", (_event, cwd: unknown) =>
@@ -2091,9 +2146,11 @@ app.whenReady().then(async () => {
   );
 
   ipcMain.handle("project:git-changes", (_event, cwd: unknown, baseRef: unknown) =>
-    listGitChanges(
-      typeof cwd === "string" ? resolveSessionCwd(cwd) : "",
-      typeof baseRef === "string" ? baseRef : undefined,
+    withPerfCause("project:diff", () =>
+      listGitChanges(
+        typeof cwd === "string" ? resolveSessionCwd(cwd) : "",
+        typeof baseRef === "string" ? baseRef : undefined,
+      ),
     ),
   );
 
@@ -2194,7 +2251,7 @@ app.whenReady().then(async () => {
     const files = Array.isArray(paths) ? paths.filter((item) => typeof item === "string") : [];
     const folders = Array.isArray(roots) ? roots.filter((item) => typeof item === "string") : [];
     const created = Array.isArray(createdPaths) ? createdPaths.filter((item) => typeof item === "string") : [];
-    return readEditStatsAsync(files, folders, { instances: fileInstances }, created);
+    return withPerfCause("project:diff", () => readEditStatsAsync(files, folders, { instances: fileInstances }, created));
   });
 
   // What a finished worker left in its folder. Read-only, and only the desk's
@@ -2235,13 +2292,22 @@ app.whenReady().then(async () => {
    */
   ipcMain.handle("transcript:load", (_event, sessionId: unknown) => {
     if (typeof sessionId !== "string" || !sessionId.trim()) return null;
-    return readTranscriptSidecar(transcriptSidecarPath(app.getPath("userData"), sessionId));
+    return withPerfCause("transcript:load", () =>
+      readTranscriptSidecar(transcriptSidecarPath(app.getPath("userData"), sessionId)),
+    );
   });
 
   ipcMain.handle("state:load", () => {
     const load = readStateWithSource();
     const loaded = load.state;
+    residentDesk = loaded;
+    liveSettings = normalizeSettings(loaded.settings);
+    liveSettingsLoaded = true;
     const sessions = Array.isArray(loaded.sessions) ? loaded.sessions : [];
+    mainLog.record(
+      "state:load",
+      `sessions=${sessions.length} source=${load.source ? path.basename(load.source) : "none"} recovered=${load.recovered}`,
+    );
     const liveSessionIds = sessions
       .map((session) =>
         session && typeof session === "object" && typeof (session as { id?: unknown }).id === "string"
@@ -2324,6 +2390,7 @@ app.whenReady().then(async () => {
       const nextSettings = normalizeSettings((state as { settings?: unknown }).settings);
       const workshopChanged = JSON.stringify(liveSettings.workshop) !== JSON.stringify(nextSettings.workshop);
       liveSettings = nextSettings;
+      liveSettingsLoaded = true;
       // A deleted connection leaves nothing behind in this process either.
       forgetCustomCatalogsExcept(nextSettings.customBots.map((bot) => bot.id));
       if (workshopChanged) {
@@ -2347,7 +2414,7 @@ app.whenReady().then(async () => {
   ipcMain.handle("state:save-drafts", (event, drafts: unknown) => {
     if (!fromDesk(event)) return;
     if (!drafts || typeof drafts !== "object" || Array.isArray(drafts)) return;
-    writeComposerDraftFile(statePath(), drafts);
+    withPerfCause("drafts:save", () => writeComposerDraftFile(statePath(), drafts));
   });
   // The event name is fixed here, not passed in: the renderer supplies the
   // detail and nothing else, so no caller can invent a log event. The detail is
@@ -2380,6 +2447,7 @@ app.whenReady().then(async () => {
     );
     if (!reconfirmIds.length) return [];
     liveSettings = { ...liveSettings, workshop: settings };
+    liveSettingsLoaded = true;
     return reconfirmIds;
   };
   const workshopId = (input: unknown): string =>
@@ -2637,6 +2705,17 @@ app.whenReady().then(async () => {
     shell.showItemInFolder(target);
     return true;
   });
+  ipcMain.handle("desk:open-local-file", async (event, input: unknown) => {
+    if (!fromDesk(event)) return false;
+    const target = openableLocalFilePath(input);
+    if (!target) {
+      const local = safeLocalPath(input);
+      if (local) shell.showItemInFolder(local);
+      return false;
+    }
+    const err = await shell.openPath(target);
+    return !err;
+  });
   // A chat link to a local .html/.htm page opens in the OS handler. Pictures
   // and videos stay on desk:open-local-path. A share is refused before any stat.
   ipcMain.handle("desk:open-local-html", async (_event, input: unknown) => {
@@ -2771,12 +2850,7 @@ app.whenReady().then(async () => {
   );
   const collectDiagnostics = async () => {
     const runtimes = (await detectAgentRuntimes()).statuses;
-    return buildSupportReport({
-    state: readState(),
-    version: APP_VERSION,
-    userData: app.getPath("userData"),
-    encryptionAvailable: !useVolatileCredentials() && safeStorage.isEncryptionAvailable(),
-    detections: {
+    const detections = {
       grok: await detectGrokLogin(),
       codex: await detectCodexLogin(),
       claude: await detectClaudeLoginAsync(),
@@ -2784,8 +2858,16 @@ app.whenReady().then(async () => {
       gemini: { connected: false, binary: null },
       openclaw: { connected: runtimes.some((item) => item.runtimeId === "openclaw" && item.reachable), binary: runtimes.find((item) => item.runtimeId === "openclaw")?.binaryPath },
       hermes: { connected: runtimes.some((item) => item.runtimeId === "hermes" && item.reachable), binary: runtimes.find((item) => item.runtimeId === "hermes")?.binaryPath },
-    },
-    });
+    };
+    return withPerfCause("diagnostics", () =>
+      buildSupportReport({
+        state: currentDeskState(),
+        version: APP_VERSION,
+        userData: app.getPath("userData"),
+        encryptionAvailable: !useVolatileCredentials() && safeStorage.isEncryptionAvailable(),
+        detections,
+      }),
+    );
   };
   ipcMain.handle("diagnostics:collect", () => collectDiagnostics());
   ipcMain.handle("diagnostics:export", async () => {
@@ -2976,14 +3058,19 @@ app.whenReady().then(async () => {
   ipcMain.handle("mcp:probe", async (_event, serverName: unknown) => {
     const name = typeof serverName === "string" ? serverName.trim() : "";
     if (!name) return { ok: false, message: "Choose a saved MCP server.", tools: [] };
-    const saved = normalizeSettings(readState().settings).mcpServers.find((server) => server.name === name);
+    const saved = currentSettings().mcpServers.find((server) => server.name === name);
     if (!saved) return { ok: false, message: "Save this MCP server before testing it.", tools: [] };
     return probeMcpServer(saved);
   });
   ipcMain.handle("apiTools:test", async (_event, rawTool: unknown) => {
     const normalized = normalizeApiTool(rawTool);
     if (!normalized) return { ok: false, message: "Enter a valid API tool name, HTTPS/local URL, and action." };
-    const saved = (normalizeSettings(readState().settings).apiTools ?? []).find((item) => item.id === normalized.id);
+    const savedFromDesk = residentDesk
+      ? (normalizeSettings(residentDesk.settings).apiTools ?? []).find((item) => item.id === normalized.id)
+      : undefined;
+    const saved = savedFromDesk?.credentialId
+      ? savedFromDesk
+      : (currentSettings().apiTools ?? []).find((item) => item.id === normalized.id);
     const tool: ApiToolConfig =
       normalized.apiKey?.trim() || !saved?.credentialId
         ? normalized

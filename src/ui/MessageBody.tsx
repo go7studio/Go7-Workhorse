@@ -3,7 +3,8 @@ import { isLocalHtmlHref, parseChatMarkdown, parseInline, type Inline } from "..
 import { isPassThroughImageHref, mdImageInitialSrc } from "../lib/media-display";
 import { safeExternalUrl } from "../lib/open-external";
 import { copyText } from "../lib/copy-text";
-import { harvestFilePath } from "../lib/project-edits";
+import { FILE_CONTEXT_MENU_EVENT, looksLikeInlineFilePath, type FileContextMenuRequest } from "../lib/edit-menu";
+import { fileFolderFromPath, harvestFilePath } from "../lib/project-edits";
 import { editFromMention, isOpenableSource, useFileOpen } from "./FileOpen";
 import type { ChatImage } from "../lib/types";
 import { chatClip, chatPhoto, sendMediaNote, usePhotoEdit } from "./PhotoEdit";
@@ -174,9 +175,32 @@ function Inlines({
   const fileOpen = useFileOpen();
   const openSource = (value: string) => {
     if (!fileOpen || !isOpenableSource(value)) return false;
-    const path = harvestFilePath(value, nearby);
+    const path = harvestFilePath(value, nearby, undefined, fileOpen.roots);
     fileOpen.open(editFromMention(path, fileOpen.provider, fileOpen.roots));
     return true;
+  };
+  const openFileMenu = (event: MouseEvent, rawValue: string, openable: boolean) => {
+    if (!fileOpen) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const cited = harvestFilePath(rawValue, nearby, undefined, fileOpen.roots);
+    const folder = fileFolderFromPath(cited, fileOpen.roots);
+    window.dispatchEvent(
+      new CustomEvent<FileContextMenuRequest>(FILE_CONTEXT_MENU_EVENT, {
+        detail: {
+          x: event.clientX,
+          y: event.clientY,
+          rawPath: cited,
+          roots: fileOpen.roots,
+          folder,
+          openable,
+          isHtml: isLocalHtmlHref(rawValue),
+          pageSelected: window.getSelection()?.toString() ?? "",
+          onOpen: openable ? () => fileOpen.open(editFromMention(cited, fileOpen.provider, fileOpen.roots)) : undefined,
+          onAttach: fileOpen.attach ? () => fileOpen.attach!(cited, folder) : undefined,
+        },
+      }),
+    );
   };
   const onLink = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
     event.preventDefault();
@@ -209,9 +233,21 @@ function Inlines({
                 type="button"
                 title={`Open ${part.text}`}
                 onClick={() => openSource(part.text)}
+                onContextMenu={(event) => openFileMenu(event, part.text, true)}
               >
                 {part.text}
               </button>
+            );
+          }
+          if (fileOpen && looksLikeInlineFilePath(part.text)) {
+            return (
+              <code
+                key={index}
+                title={`Right-click for file actions (${part.text})`}
+                onContextMenu={(event) => openFileMenu(event, part.text, false)}
+              >
+                {part.text}
+              </code>
             );
           }
           return <code key={index}>{part.text}</code>;
@@ -233,6 +269,7 @@ function Inlines({
           );
         }
         if (part.type === "link") {
+          const localLink = Boolean(fileOpen && !safeExternalUrl(part.href) && looksLikeInlineFilePath(part.href));
           return (
             <a
               key={index}
@@ -240,6 +277,11 @@ function Inlines({
               target="_blank"
               rel="noreferrer"
               onClick={(event) => onLink(event, part.href)}
+              onContextMenu={
+                localLink
+                  ? (event) => openFileMenu(event, part.href, isOpenableSource(part.href))
+                  : undefined
+              }
             >
               {part.children && part.children.length > 0 ? (
                 part.children.map((label, at) => {

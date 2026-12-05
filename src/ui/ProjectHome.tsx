@@ -11,16 +11,25 @@ import {
   startEditStatsHarvest,
   type ProjectEdit,
 } from "../lib/project-edits";
-import { useActiveProject, useStore, volatileFolderPath } from "../lib/store";
+import { useStoreSelector, volatileFolderPath } from "../lib/store";
+import { sameProjectHomeDesk, selectProjectHomeDesk } from "../lib/store-select";
 import { EditedList } from "./EditedList";
 import { FileViewer } from "./FileViewer";
 import { SplitHandle } from "./SplitHandle";
 import { TeamBlock } from "./TeamBlock";
 
 export function ProjectHome() {
-  const project = useActiveProject();
-  const store = useStore();
-  const { linkFolder, unlinkFolder, removeReference, openSheet } = store;
+  const {
+    project,
+    sessions,
+    missingFolderPaths,
+    linkFolder,
+    unlinkFolder,
+    removeReference,
+    openSheet,
+    deleteProject,
+    archiveProject,
+  } = useStoreSelector(selectProjectHomeDesk, sameProjectHomeDesk);
   const [open, setOpen] = useState<ProjectEdit | null>(null);
   const [fileOut, setFileOut] = useState(false);
   const [deleteAsk, setDeleteAsk] = useState(false);
@@ -32,14 +41,14 @@ export function ProjectHome() {
   const fetchedStats = useRef<Record<string, string>>({});
   const roots = useMemo(() => project?.folders.map((folder) => folder.path) ?? [], [project]);
   const writesKey = useMemo(
-    () => (project && editsIdle ? projectWritesKey(store.sessions, project.id) : ""),
-    [project?.id, store.sessions, editsIdle],
+    () => (project && editsIdle ? projectWritesKey(sessions, project.id) : ""),
+    [project?.id, sessions, editsIdle],
   );
   const changes = useMemo(
     () =>
       project && editsIdle
         ? projectFileChanges(
-            store.sessions.filter((session) => session.projectId === project.id),
+            sessions.filter((session) => session.projectId === project.id),
             roots,
           )
         : { created: [], edited: [] },
@@ -133,7 +142,7 @@ export function ProjectHome() {
                   className="tiny"
                   type="button"
                   onClick={() => {
-                    store.deleteProject(project.id, "keep");
+                    deleteProject(project.id, "keep");
                     setDeleteAsk(false);
                   }}
                 >
@@ -143,7 +152,7 @@ export function ProjectHome() {
                   className="tiny danger"
                   type="button"
                   onClick={() => {
-                    store.deleteProject(project.id, "remove");
+                    deleteProject(project.id, "remove");
                     setDeleteAsk(false);
                   }}
                 >
@@ -158,7 +167,7 @@ export function ProjectHome() {
                 <button
                   className="tiny"
                   type="button"
-                  onClick={() => store.archiveProject(project.id, !project.archivedAt)}
+                  onClick={() => archiveProject(project.id, !project.archivedAt)}
                 >
                   {project.archivedAt ? "Unarchive" : "Archive"}
                 </button>
@@ -193,7 +202,7 @@ export function ProjectHome() {
                  * them as if they were fine. A person cannot fix what they are
                  * not shown.
                  */
-                const gone = store.missingFolderPaths.has(folder.path);
+                const gone = missingFolderPaths.has(folder.path);
                 const temporary = !gone && volatileFolderPath(folder.path);
                 return (
                   <li key={folder.id} className="chip">

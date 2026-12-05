@@ -515,6 +515,9 @@ function ensureMacHelper(): ChildProcessWithoutNullStreams {
   macBuffer = "";
   const child = spawn("swift", ["-e", MAC_INPUT_HELPER], { stdio: ["pipe", "pipe", "pipe"] });
   macHelper = child;
+  child.stdin.on("error", () => {
+    if (macHelper === child) macHelper = null;
+  });
   child.once("exit", () => {
     if (macHelper === child) macHelper = null;
   });
@@ -540,6 +543,7 @@ export function askMacHelper(line: string): Promise<string> {
         const cleanup = () => {
           if (timer) clearTimeout(timer);
           child.off("error", fail);
+          child.stdin.off("error", fail);
           child.off("exit", onExit);
           child.stdout.off("data", onData);
         };
@@ -573,6 +577,7 @@ export function askMacHelper(line: string): Promise<string> {
           fail(new Error("Computer helper timed out."));
         }, MAC_HELPER_TIMEOUT_MS);
         child.once("error", fail);
+        child.stdin.once("error", fail);
         child.once("exit", onExit);
         child.stdout.on("data", onData);
         child.stdin.write(`${line}\n`, (error) => {

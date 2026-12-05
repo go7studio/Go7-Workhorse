@@ -74,10 +74,13 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   Kimi Code, Gemini API, Anthropic, Grok Bot, and DGX Spark.
 - Presets group as subscription plans, gateway credits or BYOK,
   direct API billing, and on this Mac.
-- **DGX Spark** is a local OpenAI-compatible bot on `127.0.0.1:8788`. NVIDIA
-  Sync is SSH: local-forward that port, paste the owner bearer, then Test API
-  collects `/v1/models` so Qwen (and anything else the box is serving) can be
-  ticked. The Spark gateway itself stays loopback-only.
+- **DGX Spark** is a local OpenAI-compatible bot on `127.0.0.1:8788` (or a
+  Tailscale endpoint on the same router). NVIDIA Sync is SSH: local-forward
+  that port, paste the owner bearer, then Test API collects `/v1/models` so
+  Qwen, `deepseek-v4-flash-0731`, and other deployed models can be ticked. The
+  Spark gateway itself stays loopback/tailnet-only, and Workhorse extends
+  probe/test timeouts on local, LAN, and tailnet hosts while honoring SSE
+  keepalive heartbeats during on-demand cold swaps.
 - One custom connection approves several models. Chats and Auto use that list;
   Usage keeps one ring with separate model rows.
 - Leftover pings only official key-only JSON meters: MiniMax, Synthetic,
@@ -233,6 +236,11 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   - **Text and code** txt, md, html, css, json, xml, svg, csv, tsv, ts, tsx, js,
     py, rs, go, java, rb, php, c, cpp, cs, sql, yml, toml, sh, and the rest
   - **Folders** dropped whole, with dotfiles and build output skipped
+- **Inline file context menu** Right-clicking a file or folder path inside a
+  message offers **Attach as context**, **Open in Workhorse** (when supported),
+  **Open in default app** (or **Open in browser** for `.html` files), OS reveal
+  (**Show in Finder** / **Show in Explorer** / **Show in Files**), **Copy
+  path**, and **Copy**.
 - A chat reads media the agent wrote, so a generated image shows in the
   transcript, not a path.
 - **Multimodal video and audio harness bridge** Attached videos and unmarked

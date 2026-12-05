@@ -21,7 +21,7 @@ import path from "node:path";
  * not to zero — so one surprising row is a hint, and a pattern is evidence.
  */
 
-export type HeartbeatEntry = { t: number; gapMs: number; cause: string; bytes?: number };
+export type HeartbeatEntry = { t: number; gapMs: number; cause: string; bytes?: number; bg?: boolean };
 
 const TRACE_FLAG = "--workhorse-perf-trace";
 const MAX_TRACE_BYTES = 1024 * 1024;
@@ -49,6 +49,24 @@ let currentBytes: number | undefined;
 let lastClearedCause = "";
 let lastClearedBytes: number | undefined;
 let lastClearedAt = 0;
+let deskBackgrounded = false;
+
+export function setPerfBackgrounded(backgrounded: boolean): void {
+  deskBackgrounded = backgrounded;
+}
+
+export function isPerfBackgrounded(): boolean {
+  return deskBackgrounded;
+}
+
+export function withPerfCause<T>(cause: string, fn: () => T, bytes?: number): T {
+  setPerfCause(cause, bytes);
+  try {
+    return fn();
+  } finally {
+    clearPerfCause();
+  }
+}
 
 /** Runtime-gated, so the shipped build carries it and measures itself — a dev-only fork measures a build nobody runs. */
 export function perfTraceEnabled(env: NodeJS.ProcessEnv = process.env, argv: string[] = process.argv): boolean {
@@ -128,6 +146,7 @@ export function appendHeartbeatEntry(file: string, entry: HeartbeatEntry, maxByt
     }
     const row: HeartbeatEntry = { t: entry.t, gapMs: entry.gapMs, cause: entry.cause };
     if (typeof entry.bytes === "number") row.bytes = entry.bytes;
+    if (entry.bg === true) row.bg = true;
     fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
   } catch {
     /* a trace that cannot be written must never break the desk */
@@ -157,7 +176,15 @@ export function recordHeartbeatTick(
     // stall began — took full blame for it. Review proved the misattribution
     // with an innocent state:read blamed for an untagged block after it.
     const dueAt = now - gapMs;
-    appendHeartbeatEntry(file, { t: now, gapMs, cause: causeForGap(dueAt), bytes: bytesForGap(dueAt) });
+    const rawCause = causeForGap(dueAt);
+    const cause = rawCause === "unknown" && deskBackgrounded ? "background" : rawCause;
+    appendHeartbeatEntry(file, {
+      t: now,
+      gapMs,
+      cause,
+      bytes: bytesForGap(dueAt),
+      ...(deskBackgrounded && rawCause !== "unknown" ? { bg: true } : {}),
+    });
   }
   return now;
 }

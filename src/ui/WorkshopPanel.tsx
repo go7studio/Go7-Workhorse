@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { PackListing } from "../lib/workshop-pack";
-import { useStore } from "../lib/store";
+import { useStoreSelector } from "../lib/store";
+import { sameWorkshopPanelDesk, selectWorkshopPanelDesk } from "../lib/store-select";
 import { Chip, PaintCard } from "./workshop-paint";
 import { feedAge, feedTone, primaryStatus, useWorkshopLive } from "./workshop-live";
 import { WorkshopBlock } from "./WorkshopBlock";
@@ -18,7 +19,10 @@ export function WorkshopPanel({
   enabledIds: string[];
   onClose: () => void;
 }) {
-  const store = useStore();
+  const { settingsWorkshop, sessions, setSessionWorkshopPacks, updateWorkshop } = useStoreSelector(
+    selectWorkshopPanelDesk,
+    sameWorkshopPanelDesk,
+  );
   const { packs: live } = useWorkshopLive();
   const [installed, setInstalled] = useState<PackListing[]>([]);
   const [listed, setListed] = useState(false);
@@ -44,22 +48,22 @@ export function WorkshopPanel({
     const known = new Set(installed.map((pack) => pack.id));
     const next = enabledIds.filter((id) => known.has(id));
     if (next.length === enabledIds.length) return;
-    store.setSessionWorkshopPacks(sessionId, next);
-  }, [listed, installed, enabledIds, sessionId, store]);
+    setSessionWorkshopPacks(sessionId, next);
+  }, [listed, installed, enabledIds, sessionId, setSessionWorkshopPacks]);
 
   const turnOff = (id: string) => {
-    store.setSessionWorkshopPacks(
+    setSessionWorkshopPacks(
       sessionId,
       enabledIds.filter((item) => item !== id),
     );
-    const still = store.sessions.some(
+    const still = sessions.some(
       (session) => session.id !== sessionId && (session.workshopPacks ?? []).includes(id),
     );
     if (still) return;
-    const packs = store.settings.workshop.packs.map((pack) =>
+    const packs = settingsWorkshop.packs.map((pack) =>
       pack.id === id ? { ...pack, on: false, sources: [] as string[] } : pack,
     );
-    void store.updateWorkshop({ packs }).then(() => {
+    void updateWorkshop({ packs }).then(() => {
       if (!packs.some((pack) => pack.on)) void window.workhorse?.workshopCloseBreakout?.();
     });
   };

@@ -1,3 +1,5 @@
+import { isCitedAbsolutePath, looksLikeSourceFile, stripPathSizeSuffix } from "./project-edits";
+
 export type EditFieldState = {
   value: string;
   selectionStart: number;
@@ -110,4 +112,85 @@ export function isTextEditElement(el: Element | null): el is HTMLInputElement | 
   if (!(el instanceof HTMLInputElement)) return false;
   const type = (el.type || "text").toLowerCase();
   return !["button", "submit", "reset", "checkbox", "radio", "file", "color", "range", "hidden", "image"].includes(type);
+}
+
+export type FileMenuAction = "attach" | "openWorkhorse" | "openDefault" | "reveal" | "copyPath" | "copySelection";
+
+export type FileMenuItem = {
+  id: FileMenuAction;
+  label: string;
+  shortcut?: string;
+  separatorBefore?: boolean;
+};
+
+export type FileContextTarget = {
+  rawPath: string;
+  roots: string[];
+  folder: string;
+  openable: boolean;
+  isHtml?: boolean;
+  pageSelected: string;
+  onOpen?: () => void;
+  onAttach?: () => void;
+};
+
+export const FILE_CONTEXT_MENU_EVENT = "workhorse-file-context-menu";
+
+export type FileContextMenuRequest = FileContextTarget & { x: number; y: number };
+
+export function editMenuIsWindows(platform: string): boolean {
+  return /^Win/i.test(platform);
+}
+
+export function revealInOsLabel(platform: string): string {
+  if (editMenuIsMac(platform)) return "Show in Finder";
+  if (editMenuIsWindows(platform)) return "Show in Explorer";
+  return "Show in Files";
+}
+
+export function buildFileMenuItems(options: {
+  canAttach: boolean;
+  canOpenInWorkhorse: boolean;
+  isHtml?: boolean;
+  hasSelection: boolean;
+  platform: string;
+}): FileMenuItem[] {
+  const items: FileMenuItem[] = [];
+  if (options.canAttach) items.push({ id: "attach", label: "Attach as context" });
+  if (options.canOpenInWorkhorse) items.push({ id: "openWorkhorse", label: "Open in Workhorse" });
+  items.push({ id: "openDefault", label: options.isHtml ? "Open in browser" : "Open in default app" });
+  items.push({ id: "reveal", label: revealInOsLabel(options.platform) });
+  items.push({ id: "copyPath", label: "Copy path" });
+  if (options.hasSelection) {
+    items.push({
+      id: "copySelection",
+      label: "Copy",
+      shortcut: editMenuShortcut("copy", editMenuIsMac(options.platform)),
+      separatorBefore: true,
+    });
+  }
+  return items;
+}
+
+const STANDALONE_FILE_EXT =
+  /\.(db|sqlite|sqlite3|xlsx|xls|csv|tsv|pdf|docx|doc|pptx|ppt|zip|tar|gz|tgz|7z|rar|png|jpg|jpeg|webp|gif|svg|ico|mp4|mov|webm|mkv|mp3|wav|m4a|flac|ogg|glb|gltf|obj|fbx|blend|parquet|feather|arrow|pkl|pt|pth|onnx|safetensors|rtf|pages|numbers|key|psd|ai|fig|sketch|apk|ipa|wasm)$/i;
+
+const SHELL_OPERATORS = /[|;&<>$()]/;
+
+/** True for inline code or local links that name a file or folder path rather than an expression or URL. */
+export function looksLikeInlineFilePath(value: string): boolean {
+  const cleaned = stripPathSizeSuffix(value.trim().replace(/^[`'"]+|[`'"]+$/g, ""));
+  if (!cleaned || /[\r\n]/.test(cleaned)) return false;
+  if (/^(?:https?|mailto):/i.test(cleaned)) return false;
+  const text = cleaned.replace(/^file:\/\//i, "");
+  if (!text || SHELL_OPERATORS.test(text)) return false;
+  const citedAbs = isCitedAbsolutePath(text);
+  if (!citedAbs && /\s/.test(text)) return false;
+  if (looksLikeSourceFile(text)) return true;
+  if (citedAbs) return true;
+  if ((text.includes("/") || text.includes("\\")) && /[A-Za-z]/.test(text)) {
+    const parts = text.split(/[\\/]/).filter(Boolean);
+    if (parts.length >= 2 || /[\\/]$/.test(text)) return true;
+  }
+  return STANDALONE_FILE_EXT.test(text);
 }

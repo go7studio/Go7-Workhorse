@@ -1,7 +1,8 @@
 import { crewWorkers } from "./crew-tray";
 import { sortActivityWorkers } from "./orchestration-ui";
+import { projectWritesKey } from "./project-edits";
 import type { Store } from "./store";
-import type { PlanStep, Session } from "./types";
+import type { PlanStep, Project, Session } from "./types";
 
 /**
  * Desk slices for the surfaces that sit beside a running chat.
@@ -700,5 +701,227 @@ export function sameActivityPanelDesk(left: ActivityPanelDesk, right: ActivityPa
     left.approvals.every((req, i) => req === right.approvals[i]) &&
     left.approvalTargets.length === right.approvalTargets.length &&
     left.approvalTargets.every((target, i) => target === right.approvalTargets[i])
+  );
+}
+
+export type PlaceInProjectDesk = {
+  projects: Store["projects"];
+  openSheet: Store["openSheet"];
+  moveSession: Store["moveSession"];
+};
+
+export function selectPlaceInProjectDesk(store: Store): PlaceInProjectDesk {
+  return {
+    projects: store.projects,
+    openSheet: store.openSheet,
+    moveSession: store.moveSession,
+  };
+}
+
+export function samePlaceInProjectDesk(left: PlaceInProjectDesk, right: PlaceInProjectDesk): boolean {
+  if (left === right) return true;
+  return (
+    left.projects === right.projects &&
+    left.openSheet === right.openSheet &&
+    left.moveSession === right.moveSession
+  );
+}
+
+export type WorkshopPanelDesk = {
+  settingsWorkshop: Store["settings"]["workshop"];
+  workshopPackKey: string;
+  sessions: Store["sessions"];
+  setSessionWorkshopPacks: Store["setSessionWorkshopPacks"];
+  updateWorkshop: Store["updateWorkshop"];
+};
+
+export function selectWorkshopPanelDesk(store: Store): WorkshopPanelDesk {
+  const workshopPackKey = store.sessions
+    .filter((session) => (session.workshopPacks?.length ?? 0) > 0)
+    .map((session) => `${session.id}:${(session.workshopPacks ?? []).join(",")}`)
+    .join("|");
+  return {
+    settingsWorkshop: store.settings.workshop,
+    workshopPackKey,
+    sessions: store.sessions,
+    setSessionWorkshopPacks: store.setSessionWorkshopPacks,
+    updateWorkshop: store.updateWorkshop,
+  };
+}
+
+export function sameWorkshopPanelDesk(left: WorkshopPanelDesk, right: WorkshopPanelDesk): boolean {
+  if (left === right) return true;
+  return (
+    left.settingsWorkshop === right.settingsWorkshop &&
+    left.workshopPackKey === right.workshopPackKey &&
+    left.setSessionWorkshopPacks === right.setSessionWorkshopPacks &&
+    left.updateWorkshop === right.updateWorkshop
+  );
+}
+
+export type SessionSetupDesk = {
+  session: Session | null;
+  settings: Store["settings"];
+  projects: Store["projects"];
+  usage: Store["usage"];
+  grokPlan: Store["grokPlan"];
+  codexPlan: Store["codexPlan"];
+  claudePlan: Store["claudePlan"];
+  cursorPlan: Store["cursorPlan"];
+  geminiPlan: Store["geminiPlan"];
+  customPlans: Store["customPlans"];
+  folderExists: Store["folderExists"];
+  setMode: Store["setMode"];
+  setSandbox: Store["setSandbox"];
+  setComputer: Store["setComputer"];
+  setSessionEffort: Store["setSessionEffort"];
+  setSessionFastMode: Store["setSessionFastMode"];
+  setSessionContextWindow: Store["setSessionContextWindow"];
+  setSessionEnvironment: Store["setSessionEnvironment"];
+  setSessionModel: Store["setSessionModel"];
+  setSessionRoutingMode: Store["setSessionRoutingMode"];
+  openSettings: Store["openSettings"];
+  refreshGrokPlan: Store["refreshGrokPlan"];
+  refreshCodexPlan: Store["refreshCodexPlan"];
+  refreshClaudePlan: Store["refreshClaudePlan"];
+  refreshCursorPlan: Store["refreshCursorPlan"];
+  refreshGeminiPlan: Store["refreshGeminiPlan"];
+  refreshCustomPlans: Store["refreshCustomPlans"];
+  setChatPreset: Store["setChatPreset"];
+};
+
+export function selectSessionSetupDesk(store: Store): SessionSetupDesk {
+  return {
+    session: activeDeskSession(store),
+    settings: store.settings,
+    projects: store.projects,
+    usage: store.usage,
+    grokPlan: store.grokPlan,
+    codexPlan: store.codexPlan,
+    claudePlan: store.claudePlan,
+    cursorPlan: store.cursorPlan,
+    geminiPlan: store.geminiPlan,
+    customPlans: store.customPlans,
+    folderExists: store.folderExists,
+    setMode: store.setMode,
+    setSandbox: store.setSandbox,
+    setComputer: store.setComputer,
+    setSessionEffort: store.setSessionEffort,
+    setSessionFastMode: store.setSessionFastMode,
+    setSessionContextWindow: store.setSessionContextWindow,
+    setSessionEnvironment: store.setSessionEnvironment,
+    setSessionModel: store.setSessionModel,
+    setSessionRoutingMode: store.setSessionRoutingMode,
+    openSettings: store.openSettings,
+    refreshGrokPlan: store.refreshGrokPlan,
+    refreshCodexPlan: store.refreshCodexPlan,
+    refreshClaudePlan: store.refreshClaudePlan,
+    refreshCursorPlan: store.refreshCursorPlan,
+    refreshGeminiPlan: store.refreshGeminiPlan,
+    refreshCustomPlans: store.refreshCustomPlans,
+    setChatPreset: store.setChatPreset,
+  };
+}
+
+export function sameSessionSetupSession(left: Session | null, right: Session | null): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.id === right.id &&
+    left.projectId === right.projectId &&
+    left.provider === right.provider &&
+    left.model === right.model &&
+    left.customBotId === right.customBotId &&
+    left.effort === right.effort &&
+    Boolean(left.fastMode) === Boolean(right.fastMode) &&
+    left.contextWindow === right.contextWindow &&
+    left.mode === right.mode &&
+    left.sandbox === right.sandbox &&
+    left.computer === right.computer &&
+    Boolean(left.computerHold) === Boolean(right.computerHold) &&
+    Boolean(left.hidden) === Boolean(right.hidden) &&
+    left.routingMode === right.routingMode &&
+    left.routingDecision === right.routingDecision &&
+    left.environment === right.environment &&
+    left.presets === right.presets &&
+    (left.folders ?? []).map((folder) => folder.path).join("\0") === (right.folders ?? []).map((folder) => folder.path).join("\0")
+  );
+}
+
+export function sameSessionSetupDesk(left: SessionSetupDesk, right: SessionSetupDesk): boolean {
+  if (left === right) return true;
+  return (
+    sameSessionSetupSession(left.session, right.session) &&
+    left.settings === right.settings &&
+    left.projects === right.projects &&
+    left.usage === right.usage &&
+    left.grokPlan === right.grokPlan &&
+    left.codexPlan === right.codexPlan &&
+    left.claudePlan === right.claudePlan &&
+    left.cursorPlan === right.cursorPlan &&
+    left.geminiPlan === right.geminiPlan &&
+    left.customPlans === right.customPlans &&
+    left.folderExists === right.folderExists &&
+    left.setMode === right.setMode &&
+    left.setSandbox === right.setSandbox &&
+    left.setComputer === right.setComputer &&
+    left.setSessionEffort === right.setSessionEffort &&
+    left.setSessionFastMode === right.setSessionFastMode &&
+    left.setSessionContextWindow === right.setSessionContextWindow &&
+    left.setSessionEnvironment === right.setSessionEnvironment &&
+    left.setSessionModel === right.setSessionModel &&
+    left.setSessionRoutingMode === right.setSessionRoutingMode &&
+    left.openSettings === right.openSettings &&
+    left.refreshGrokPlan === right.refreshGrokPlan &&
+    left.refreshCodexPlan === right.refreshCodexPlan &&
+    left.refreshClaudePlan === right.refreshClaudePlan &&
+    left.refreshCursorPlan === right.refreshCursorPlan &&
+    left.refreshGeminiPlan === right.refreshGeminiPlan &&
+    left.refreshCustomPlans === right.refreshCustomPlans &&
+    left.setChatPreset === right.setChatPreset
+  );
+}
+
+export type ProjectHomeDesk = {
+  project: Project | null;
+  sessions: Store["sessions"];
+  writesKey: string;
+  missingFolderPaths: Store["missingFolderPaths"];
+  linkFolder: Store["linkFolder"];
+  unlinkFolder: Store["unlinkFolder"];
+  removeReference: Store["removeReference"];
+  openSheet: Store["openSheet"];
+  deleteProject: Store["deleteProject"];
+  archiveProject: Store["archiveProject"];
+};
+
+export function selectProjectHomeDesk(store: Store): ProjectHomeDesk {
+  const project = store.projects.find((item) => item.id === store.activeProjectId) ?? null;
+  return {
+    project,
+    sessions: store.sessions,
+    writesKey: project ? projectWritesKey(store.sessions, project.id) : "",
+    missingFolderPaths: store.missingFolderPaths,
+    linkFolder: store.linkFolder,
+    unlinkFolder: store.unlinkFolder,
+    removeReference: store.removeReference,
+    openSheet: store.openSheet,
+    deleteProject: store.deleteProject,
+    archiveProject: store.archiveProject,
+  };
+}
+
+export function sameProjectHomeDesk(left: ProjectHomeDesk, right: ProjectHomeDesk): boolean {
+  if (left === right) return true;
+  return (
+    left.project === right.project &&
+    left.writesKey === right.writesKey &&
+    left.missingFolderPaths === right.missingFolderPaths &&
+    left.linkFolder === right.linkFolder &&
+    left.unlinkFolder === right.unlinkFolder &&
+    left.removeReference === right.removeReference &&
+    left.openSheet === right.openSheet &&
+    left.deleteProject === right.deleteProject &&
+    left.archiveProject === right.archiveProject
   );
 }

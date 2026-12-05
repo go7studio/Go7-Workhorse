@@ -1,10 +1,27 @@
 import { useState } from "react";
 import { copyText } from "../lib/copy-text";
-import { useStore, useStoreSelector, type Store } from "../lib/store";
+import { useStoreSelector, type Store } from "../lib/store";
 import { sharedCeilingUsd, whoIsInChat } from "../lib/team";
 import type { Project } from "../lib/types";
 
 const selectTeam = (store: Store) => store.team;
+
+type TeamBlockDesk = {
+  team: Store["team"];
+  localCompute: Store["settings"]["localCompute"];
+  workshopPacks: Store["settings"]["workshop"]["packs"];
+};
+
+const selectTeamBlockDesk = (store: Store): TeamBlockDesk => ({
+  team: store.team,
+  localCompute: store.settings.localCompute,
+  workshopPacks: store.settings.workshop.packs,
+});
+
+const sameTeamBlockDesk = (left: TeamBlockDesk, right: TeamBlockDesk): boolean =>
+  left.team === right.team &&
+  left.localCompute === right.localCompute &&
+  left.workshopPacks === right.workshopPacks;
 
 function money(value: number): string {
   return `$${value.toFixed(2)}`;
@@ -15,8 +32,7 @@ function money(value: number): string {
  * the teammates, the inbox owner, and the project's usage across every seat.
  */
 export function TeamBlock({ project }: { project: Project }) {
-  const store = useStore();
-  const { team } = store;
+  const { team, localCompute, workshopPacks } = useStoreSelector(selectTeamBlockDesk, sameTeamBlockDesk);
   const snap = team.snapshots[project.id];
   const [note, setNote] = useState("");
   const [handTo, setHandTo] = useState("");
@@ -54,8 +70,8 @@ export function TeamBlock({ project }: { project: Project }) {
   const others = (snap?.members ?? []).filter((seat) => seat !== snap?.inboxOwner);
   const offline = snap?.total.offline ?? [];
   const ownerAway = Boolean(snap?.inboxOwner && offline.includes(snap.inboxOwner));
-  const hosts = store.settings.localCompute?.hosts ?? [];
-  const sharable = store.settings.workshop.packs.filter((pack) => pack.on && hosts.some((host) => host.id === pack.hostId));
+  const hosts = localCompute?.hosts ?? [];
+  const sharable = workshopPacks.filter((pack) => pack.on && hosts.some((host) => host.id === pack.hostId));
 
   return (
     <div className="link-block">
@@ -230,7 +246,7 @@ export function TeamBlock({ project }: { project: Project }) {
 
 /** Join from a pasted locator, inside New project. */
 export function JoinTeamField({ onJoined }: { onJoined: () => void }) {
-  const { team } = useStore();
+  const team = useStoreSelector(selectTeam);
   const [text, setText] = useState("");
   const [note, setNote] = useState("");
   return (

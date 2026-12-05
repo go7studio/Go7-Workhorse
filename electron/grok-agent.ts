@@ -23,6 +23,8 @@ export { applyCompactUsage } from "../src/lib/grok-events";
 import { parseSubagentFinished, subagentUsageDraft } from "../src/lib/grok-events";
 import { parseVendorBackgroundTask, type VendorBackgroundTask } from "../src/lib/vendor-tasks";
 
+export const ACP_HANDSHAKE_TIMEOUT_MS = 30_000;
+
 export function cursorExtensionResult(method: string): { outcome: { outcome: string; reason?: string } } | null {
   if (method === "cursor/ask_question") return { outcome: { outcome: "skipped" } };
   if (method === "cursor/create_plan") return { outcome: { outcome: "rejected", reason: "Workhorse shows plans in the transcript" } };
@@ -1485,7 +1487,8 @@ export class GrokAgent {
     await this.applyAdvertisedContextWindow(this.sessionId, this.configOptions);
   }
 
-  async start(options?: { vendorSessionId?: string }): Promise<GrokStartResult> {
+  async start(options?: { vendorSessionId?: string; handshakeTimeoutMs?: number }): Promise<GrokStartResult> {
+    const handshakeTimeoutMs = options?.handshakeTimeoutMs ?? ACP_HANDSHAKE_TIMEOUT_MS;
     // Written down here rather than in each host's spawn function, so the four
     // ACP vendors record a launch the same way and a desk that dies without
     // stopping this group can still find it at the next boot.
@@ -1498,6 +1501,11 @@ export class GrokAgent {
       // the chat stayed open, and was pasted entire into the exit's error.
       this.stderr = `${this.stderr}${chunk}`.slice(-STDERR_TAIL_CHARS);
     });
+    child.stdin.on("error", (error) => {
+      if (this.closed) return;
+      this.closed = true;
+      this.failAll(error);
+    });
     child.on("error", (error) => {
       if (this.closed) return;
       this.closed = true;
@@ -1509,48 +1517,58 @@ export class GrokAgent {
       this.failAll(new Error(`${this.who} agent exited (${code ?? signal ?? "unknown"})${this.stderr.trim() ? `: ${this.stderr.trim()}` : ""}`));
     });
 
-    const initialize = await this.request("initialize", this.spec.initializeParams);
-    const wanted = options?.vendorSessionId?.trim();
-    if (wanted) {
-      let loaded: Record<string, unknown> | undefined;
-      try {
-        loaded = await this.request("session/load", {
-          sessionId: wanted,
-          cwd: this.spec.sessionParams.cwd,
-          mcpServers: this.spec.sessionParams.mcpServers,
-          ...(this.spec.sessionParams._meta ? { _meta: this.spec.sessionParams._meta } : {}),
-        });
-      } catch {
-        // missing or failed load → create a new vendor session
-      }
-      if (loaded) {
-        const sessionId = typeof loaded.sessionId === "string" && loaded.sessionId ? loaded.sessionId : wanted;
-        this.sessionId = sessionId;
-        this.opened = "session/load";
-        // A reopened chat keeps the effort, Fast, persona and model it picked.
-        // These ride on config options, which a load answers with just as a new
-        // session does, and only this call sets them: a desk restart used to put
-        // every loaded chat back on the vendor's default effort, and let a typed
-        // model the vendor refuses run on whatever it fell back to.
-        await this.applySessionConfig(sessionId, loaded);
-        return { initialize, sessionNew: loaded, sessionId, opened: "session/load" };
-      }
-    }
-    let sessionNew: Record<string, unknown>;
     try {
-      sessionNew = await this.request("session/new", this.spec.sessionParams);
+      const initialize = await this.request("initialize", this.spec.initializeParams, handshakeTimeoutMs);
+      const wanted = options?.vendorSessionId?.trim();
+      if (wanted) {
+        let loaded: Record<string, unknown> | undefined;
+        try {
+          loaded = await this.request(
+            "session/load",
+            {
+              sessionId: wanted,
+              cwd: this.spec.sessionParams.cwd,
+              mcpServers: this.spec.sessionParams.mcpServers,
+              ...(this.spec.sessionParams._meta ? { _meta: this.spec.sessionParams._meta } : {}),
+            },
+            handshakeTimeoutMs,
+          );
+        } catch (error) {
+          if (error instanceof Error && error.name === "TimeoutError") throw error;
+          // missing or failed load → create a new vendor session
+        }
+        if (loaded) {
+          const sessionId = typeof loaded.sessionId === "string" && loaded.sessionId ? loaded.sessionId : wanted;
+          this.sessionId = sessionId;
+          this.opened = "session/load";
+          // A reopened chat keeps the effort, Fast, persona and model it picked.
+          // These ride on config options, which a load answers with just as a new
+          // session does, and only this call sets them: a desk restart used to put
+          // every loaded chat back on the vendor's default effort, and let a typed
+          // model the vendor refuses run on whatever it fell back to.
+          await this.applySessionConfig(sessionId, loaded, handshakeTimeoutMs);
+          return { initialize, sessionNew: loaded, sessionId, opened: "session/load" };
+        }
+      }
+      let sessionNew: Record<string, unknown>;
+      try {
+        sessionNew = await this.request("session/new", this.spec.sessionParams, handshakeTimeoutMs);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!/invalid params/i.test(message) || this.spec.sessionParams.mcpServers.length === 0) throw error;
+        sessionNew = await this.request("session/new", { ...this.spec.sessionParams, mcpServers: [] }, handshakeTimeoutMs);
+      }
+      const sessionId = typeof sessionNew.sessionId === "string" ? sessionNew.sessionId : "";
+      if (!sessionId) throw new Error(`${this.who} agent session/new did not return a sessionId`);
+      this.sessionId = sessionId;
+      this.opened = "session/new";
+      this.promptAccepted = false;
+      await this.applySessionConfig(sessionId, sessionNew, handshakeTimeoutMs);
+      return { initialize, sessionNew, sessionId, opened: "session/new" };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!/invalid params/i.test(message) || this.spec.sessionParams.mcpServers.length === 0) throw error;
-      sessionNew = await this.request("session/new", { ...this.spec.sessionParams, mcpServers: [] });
+      this.dispose();
+      throw error;
     }
-    const sessionId = typeof sessionNew.sessionId === "string" ? sessionNew.sessionId : "";
-    if (!sessionId) throw new Error(`${this.who} agent session/new did not return a sessionId`);
-    this.sessionId = sessionId;
-    this.opened = "session/new";
-    this.promptAccepted = false;
-    await this.applySessionConfig(sessionId, sessionNew);
-    return { initialize, sessionNew, sessionId, opened: "session/new" };
   }
 
   /**
@@ -1562,7 +1580,7 @@ export class GrokAgent {
    * Cursor’s official ACP takes --model on argv and configId "model";
    * try the model option even when the child advertises no list.
    */
-  private async applySessionConfig(sessionId: string, sessionNew: Record<string, unknown>): Promise<void> {
+  private async applySessionConfig(sessionId: string, sessionNew: Record<string, unknown>, timeoutMs?: number): Promise<void> {
     const raw = sessionNew.configOptions;
     this.configOptions = raw;
     const isCursor = (this.spec.agentLabel ?? "").trim().toLowerCase() === "cursor";
@@ -1579,8 +1597,9 @@ export class GrokAgent {
     if (!Array.isArray(raw)) {
       if (!isCursor || !model) return;
       try {
-        await this.request("session/set_config_option", { sessionId, configId: "model", value: model });
-      } catch {
+        await this.request("session/set_config_option", { sessionId, configId: "model", value: model }, timeoutMs);
+      } catch (error) {
+        if (error instanceof Error && error.name === "TimeoutError") throw error;
         /* a preference is not a reason to lose the session */
       }
       return;
@@ -1593,8 +1612,9 @@ export class GrokAgent {
       if (!option) {
         if (isCursor && want.id === "model") {
           try {
-            await this.request("session/set_config_option", { sessionId, configId: want.id, value: want.value });
-          } catch {
+            await this.request("session/set_config_option", { sessionId, configId: want.id, value: want.value }, timeoutMs);
+          } catch (error) {
+            if (error instanceof Error && error.name === "TimeoutError") throw error;
             /* a preference is not a reason to lose the session */
           }
         }
@@ -1612,8 +1632,9 @@ export class GrokAgent {
       if (option.currentValue === want.value && !unlisted) continue;
       if (allowed.length > 0 && !allowed.includes(want.value) && !(isCursor && want.id === "model") && !unlisted) continue;
       try {
-        await this.request("session/set_config_option", { sessionId, configId: want.id, value: want.value });
+        await this.request("session/set_config_option", { sessionId, configId: want.id, value: want.value }, timeoutMs);
       } catch (error) {
+        if (error instanceof Error && error.name === "TimeoutError") throw error;
         // A typed model is put to the vendor here on purpose. The agent echoes
         // whatever it was launched with, so this call is the only place it
         // says no; run the turn anyway and it lands on some other model.
@@ -1621,7 +1642,7 @@ export class GrokAgent {
         /* a preference is not a reason to lose the session */
       }
     }
-    await this.applyAdvertisedContextWindow(sessionId, raw);
+    await this.applyAdvertisedContextWindow(sessionId, raw, timeoutMs);
   }
 
   /**
@@ -1630,7 +1651,7 @@ export class GrokAgent {
    * not picked gets the largest advertised size. Claude, Codex, and Cursor
    * never get this call.
    */
-  private async applyAdvertisedContextWindow(sessionId: string, raw: unknown): Promise<void> {
+  private async applyAdvertisedContextWindow(sessionId: string, raw: unknown, timeoutMs?: number): Promise<void> {
     if (!this.isGrok || !Array.isArray(raw)) return;
     const explicit = this.spec.contextWindow;
     const picked = typeof explicit === "number" && explicit > 0 ? Math.round(explicit) : undefined;
@@ -1653,9 +1674,10 @@ export class GrokAgent {
       return;
     }
     try {
-      await this.request("session/set_config_option", { sessionId, configId: option.id, value });
+      await this.request("session/set_config_option", { sessionId, configId: option.id, value }, timeoutMs);
       this.appliedContextWindow = wanted;
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.name === "TimeoutError") throw error;
       /* a preference is not a reason to lose the session */
     }
   }
@@ -1926,18 +1948,48 @@ export class GrokAgent {
     // The group, never the pid. `child.kill()` stopped the CLI and left every
     // shell the CLI had started running — that is how 28 spinners outlived
     // their worker by 71 minutes.
-    if (this.child) stopProcessGroup(this.child);
+    const child = this.child;
     this.child = null;
+    if (child) {
+      const killed = stopProcessGroup(child);
+      if (!killed && !child.killed && child.exitCode == null && child.signalCode == null) {
+        try {
+          child.kill?.();
+        } catch {
+          /* already gone */
+        }
+      }
+    }
   }
 
-  private request(method: string, params: unknown): Promise<Record<string, unknown>> {
+  private request(method: string, params: unknown, timeoutMs?: number): Promise<Record<string, unknown>> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       if (!this.child?.stdin.writable) {
         reject(new Error(`${this.who} agent stdin is closed`));
         return;
       }
-      this.pending.set(id, { resolve, reject });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const settle = (fn: () => void) => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        fn();
+      };
+      if (timeoutMs && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        const waitLabel = timeoutMs >= 1000 ? `${Math.max(1, Math.round(timeoutMs / 1000))}s` : `${timeoutMs}ms`;
+        timer = setTimeout(() => {
+          if (!this.pending.delete(id)) return;
+          const error = new Error(`${this.who} agent timed out during ${method} after ${waitLabel}`);
+          error.name = "TimeoutError";
+          reject(error);
+        }, timeoutMs);
+      }
+      this.pending.set(id, {
+        resolve: (value) => settle(() => resolve(value)),
+        reject: (error) => settle(() => reject(error)),
+      });
       this.write({ jsonrpc: "2.0", id, method, params });
     });
   }
@@ -1948,7 +2000,14 @@ export class GrokAgent {
 
   private write(message: object): void {
     if (!this.child?.stdin.writable) return;
-    this.child.stdin.write(`${JSON.stringify(message)}\n`);
+    try {
+      this.child.stdin.write(`${JSON.stringify(message)}\n`);
+    } catch (error) {
+      if (!this.closed) {
+        this.closed = true;
+        this.failAll(error instanceof Error ? error : new Error(String(error)));
+      }
+    }
   }
 
   private onStdout(chunk: Buffer | string): void {

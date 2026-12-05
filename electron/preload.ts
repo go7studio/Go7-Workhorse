@@ -418,6 +418,7 @@ contextBridge.exposeInMainWorld("workhorse", {
   deskOpenLocalPath: (path: string, kind?: "image" | "video") =>
     ipcRenderer.invoke("desk:open-local-path", path, kind) as Promise<boolean>,
   deskRevealLocalPath: (path: string) => ipcRenderer.invoke("desk:reveal-local-path", path) as Promise<boolean>,
+  deskOpenLocalFile: (path: string) => ipcRenderer.invoke("desk:open-local-file", path) as Promise<boolean>,
   localMediaCreate: (input: {
     hostId: string;
     capability: string;

@@ -10,7 +10,8 @@ import { vendorLeftoverBadge } from "../lib/orchestration-ui";
 import { hasAttachedLlm, vendorEnabled, vendorLabel, vendorTint } from "../lib/settings";
 import { BLENDER_PRESET, presetOn } from "../lib/environment-presets";
 import { sessionEnvironmentKind } from "../lib/session-environment";
-import { useActiveSession, useStore } from "../lib/store";
+import { useStoreSelector } from "../lib/store";
+import { sameSessionSetupDesk, selectSessionSetupDesk } from "../lib/store-select";
 import { leftoverForCard, setupPaintsTide, vendorTidePercent } from "../lib/usage";
 import type { EffortLevel, PermissionMode, ProviderId, SandboxProfile } from "../lib/types";
 import { computerChoiceForChat, computerModelIsAlways } from "../lib/computer-seat";
@@ -41,8 +42,8 @@ function modelMatchesQuery(haystacks: (string | undefined)[], needle: string): b
 }
 
 export function SessionSetup({ onClose }: { onClose: () => void }) {
-  const session = useActiveSession();
   const {
+    session,
     setMode,
     setSandbox,
     setComputer,
@@ -70,7 +71,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
     refreshCustomPlans,
     folderExists,
     setChatPreset,
-  } = useStore();
+  } = useStoreSelector(selectSessionSetupDesk, sameSessionSetupDesk);
   const root = useRef<HTMLDivElement>(null);
   const modelWellRef = useRef<HTMLDivElement>(null);
   const [environmentBusy, setEnvironmentBusy] = useState<"local" | "worktree" | null>(null);

@@ -174,7 +174,8 @@ export function mergeDeskSave(
     return { state, refuse: false };
   }
   if (incomingSessions && incomingSessions.length === order.length) {
-    const state = { ...incoming };
+    if (!previous && !("usage" in incoming)) return { state: incoming, refuse: true };
+    const state = previous ? { ...previous, ...incoming } : { ...incoming };
     delete state.sessionOrder;
     noteResidentDesk(state);
     return { state, refuse: false };

@@ -1,4 +1,4 @@
-import type { ChatMessage } from "./types";
+import type { ChatImage, ChatMessage } from "./types";
 
 /**
  * What a custom HTTP bot is told about the conversation so far.
@@ -47,9 +47,9 @@ export function customReplaySlice(messages: ChatMessage[], windowTokens?: number
 
 /**
  * Desk-authored lines that were never the model speaking. Replaying them
- * teaches a bot that it says "Stopped." when it has nothing to add.
+ * teaches a bot that it says "Stopped." or still sees an earlier error notice.
  */
-function isDeskNotice(text: string): boolean {
+export function isDeskNoticeText(text: string): boolean {
   const line = text.trim();
   return (
     line === "Stopped." ||
@@ -57,6 +57,34 @@ function isDeskNotice(text: string): boolean {
     /^Preview only\./.test(line) ||
     /^(Grok|Claude|Codex|Cursor|Custom) agent failed:/.test(line)
   );
+}
+
+export type SanitizedCustomHistoryMessage = {
+  role: "user" | "assistant";
+  text: string;
+  images?: ChatImage[];
+};
+
+export function sanitizeCustomHistoryMessages(
+  messages: readonly { role: string; text?: string; kind?: string; images?: ChatImage[] }[],
+): SanitizedCustomHistoryMessage[] {
+  const cleaned: SanitizedCustomHistoryMessage[] = [];
+  for (const message of messages) {
+    if (message.kind && message.kind !== "peer") continue;
+    if (message.role !== "user" && message.role !== "assistant") continue;
+    const text = (message.text ?? "").trim();
+    const images = message.images?.length ? message.images : undefined;
+    if (message.role === "assistant") {
+      if (!text || isDeskNoticeText(text)) continue;
+      cleaned.push({ role: "assistant", text, ...(images ? { images } : {}) });
+      continue;
+    }
+    if (!text && !images) continue;
+    cleaned.push({ role: "user", text, ...(images ? { images } : {}) });
+  }
+  while (cleaned.length > 0 && cleaned[cleaned.length - 1]!.role === "user") cleaned.pop();
+  while (cleaned.length > 0 && cleaned[0]!.role === "assistant") cleaned.shift();
+  return cleaned;
 }
 
 export function customChatHistory(
@@ -67,20 +95,10 @@ export function customChatHistory(
 
   // Only what was actually said. Peer user messages are real turns in the
   // target chat; tool, thought, compact, and subagent rows are desk records.
-  const spoken: CustomHistoryMessage[] = [];
-  for (const message of messages) {
-    if (message.kind && message.kind !== "peer") continue;
-    if (message.role !== "user" && message.role !== "assistant") continue;
-    const text = (message.text ?? "").trim();
-    if (!text) continue;
-    if (message.role === "assistant" && isDeskNotice(text)) continue;
-    spoken.push({ role: message.role, text });
-  }
-
-  // A trailing user turn with no answer is the turn being sent right now — it
-  // arrives as the prompt itself, so replaying it would ask the same thing
-  // twice. Dropping it is right whether or not the caller has appended it yet.
-  while (spoken.length > 0 && spoken[spoken.length - 1]!.role === "user") spoken.pop();
+  const spoken: CustomHistoryMessage[] = sanitizeCustomHistoryMessages(messages).map(({ role, text }) => ({
+    role,
+    text,
+  }));
 
   // Keep the most recent conversation that fits, oldest dropped first.
   let total = 0;

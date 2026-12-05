@@ -260,7 +260,10 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     api: "openai-completions",
     billing: "local",
     keyPrefixes: [],
-    models: [{ id: "qwen3.8-27b", name: "Qwen 3.8 27B", contextWindow: 262_144 }],
+    models: [
+      { id: "qwen3.8-27b", name: "Qwen 3.8 27B", contextWindow: 262_144 },
+      { id: "deepseek-v4-flash-0731", name: "DeepSeek V4 Flash (Abliterated)", contextWindow: 524_288 },
+    ],
   },
 ];
 

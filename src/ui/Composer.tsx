@@ -249,7 +249,7 @@ export const Composer = memo(function Composer({
   setupOpen?: boolean;
   onToggleSetup?: () => void;
   dropRoot?: RefObject<HTMLElement | null>;
-  stage?: { id: number; text: string } | null;
+  stage?: { id: number; text?: string; attachPaths?: string[] } | null;
 }) {
   const {
     session,
@@ -374,15 +374,30 @@ export const Composer = memo(function Composer({
   useEffect(() => {
     if (!stage || stagedId.current === stage.id) return;
     stagedId.current = stage.id;
-    setValue((current) => (current.trim() ? `${current.replace(/\s+$/, "")}\n\n${stage.text}` : stage.text));
-    const el = field.current;
-    el?.focus();
-    queueMicrotask(() => {
-      const node = field.current;
-      if (!node) return;
-      const end = node.value.length;
-      node.setSelectionRange(end, end);
-    });
+    const stageText = stage.text;
+    if (stageText) {
+      setValue((current) => (current.trim() ? `${current.replace(/\s+$/, "")}\n\n${stageText}` : stageText));
+      const el = field.current;
+      el?.focus();
+      queueMicrotask(() => {
+        const node = field.current;
+        if (!node) return;
+        const end = node.value.length;
+        node.setSelectionRange(end, end);
+      });
+    }
+    const attachPaths = stage.attachPaths?.filter((item) => item.trim());
+    if (attachPaths && attachPaths.length > 0) {
+      void droppedFromDiskPaths(attachPaths).then((dropped) => {
+        if (dropped.length > 0) {
+          void addFiles(dropped);
+        } else {
+          const fallback = attachPaths.join("\n");
+          setValue((current) => (current.trim() ? `${current.replace(/\s+$/, "")}\n\n${fallback}` : fallback));
+        }
+        field.current?.focus();
+      });
+    }
   }, [stage]);
 
   useEffect(() => {

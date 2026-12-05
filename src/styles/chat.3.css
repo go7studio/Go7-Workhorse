@@ -40,6 +40,12 @@
   color: var(--text-tertiary);
 }
 
+.edit-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+
 @keyframes rise {
   from {
     opacity: 0;

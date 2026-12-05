@@ -169,7 +169,7 @@ test("the missing-folder answer is something React can redraw on", () => {
 
 test("Project Home shows a linked folder that is not there", () => {
   const home = readFileSync(new URL("../src/ui/ProjectHome.tsx", import.meta.url), "utf8");
-  assert.match(home, /const gone = store\.missingFolderPaths\.has\(folder\.path\)/);
+  assert.match(home, /const gone = (?:store\.)?missingFolderPaths\.has\(folder\.path\)/);
   assert.match(home, /Not on disk\./, "a person cannot fix what they are not shown");
   assert.match(home, /const temporary = !gone && volatileFolderPath\(folder\.path\)/);
   assert.match(home, /Temporary folder\./);

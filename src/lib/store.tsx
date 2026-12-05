@@ -38,7 +38,7 @@ import {
 import { browserDebugSnap, openNewBrowserTab, requestBrowserAdd, type BrowserAdd } from "../ui/pane-browser";
 import { applyGoalIdleAndQueue, isWorkhorseGoalControl, isWorkhorseGoalIntent, parseGoalInput, parseGrokGoalLine } from "./goal";
 import { nextGoalForSend, planHaltForward, prepareVendorSend, shouldIgnoreRedirectedCancel, vendorTerminalAction } from "./vendor-send";
-import { customReplaySlice } from "./custom-history";
+import { customReplaySlice, sanitizeCustomHistoryMessages } from "./custom-history";
 import { uid } from "./id";
 import {
   archiveChat,
@@ -4137,14 +4137,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!custom.apiKey?.trim() || !custom.baseUrl?.trim()) {
             throw new Error("Create this bot in Settings first.");
           }
-          const prior = messagesForPortableReplay(working, session.contextCheckpoint).filter(
-            (message) => (message.role === "user" || message.role === "assistant") && !message.kind,
-          );
-          const history = (options?.replaceUserId ? prior.slice(0, -1) : prior).map((message) => ({
-            role: message.role as "user" | "assistant",
-            text: message.text,
-            images: message.images,
-          }));
+          const replay = messagesForPortableReplay(working, session.contextCheckpoint);
+          const prior = options?.replaceUserId ? replay.slice(0, -1) : replay;
+          const history = sanitizeCustomHistoryMessages(prior);
           const result = await window.workhorse.customPrompt({
             sessionId: session.id,
             projectId: session.projectId ?? undefined,

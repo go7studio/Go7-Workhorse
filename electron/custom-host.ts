@@ -1,5 +1,6 @@
 import type { ChatImage, CrewMode, EffortLevel, McpServerConfig, PermissionGrant, PermissionMode, SandboxProfile, SessionSecurityPolicy } from "../src/lib/types";
 import { buildPolicyContext } from "../src/lib/context-preface";
+import { isDeskNoticeText } from "../src/lib/custom-history";
 import {
   classifyElevationInput,
   elevationForBlock,
@@ -420,9 +421,18 @@ export class CustomSessionHost {
     emit: GrokEventSink,
     abort: AbortController,
   ): Promise<GrokPromptResult> {
-    const history = (input.history ?? [])
-      .filter((item) => item.role === "user" || item.role === "assistant")
-      .map((item) => hydrateHistoryMessage(item));
+    const filteredHistory: typeof input.history = [];
+    for (const item of input.history ?? []) {
+      if (item.role !== "user" && item.role !== "assistant") continue;
+      if (item.role === "assistant" && isDeskNoticeText(item.text ?? "")) {
+        // Drop the unpaired user prompt whose only reply was that desk notice.
+        const prev = filteredHistory[filteredHistory.length - 1];
+        if (prev?.role === "user") filteredHistory.pop();
+        continue;
+      }
+      filteredHistory.push(item);
+    }
+    const history = filteredHistory.map((item) => hydrateHistoryMessage(item));
     const priorUserTexts = history.filter((item) => item.role === "user").map((item) => item.text ?? "");
     let mode = input.mode ?? "ask";
     let sandbox = input.sandbox ?? "off";

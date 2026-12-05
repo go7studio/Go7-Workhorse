@@ -10,6 +10,8 @@ import {
   streamCustomHttp,
   testCustomModel,
 } from "../electron/custom-http";
+import { buildSessionPreface } from "../src/lib/context-preface";
+import { sanitizeCustomHistoryMessages } from "../src/lib/custom-history";
 import { draftFromProvider, findProvider, knownContextWindow } from "../src/lib/provider-catalog";
 import { GrokAgent } from "../electron/grok-agent";
 import type { GrokLaunchSpec } from "../electron/grok-launch";
@@ -397,4 +399,71 @@ test("DGX Spark on-demand router support: keepalive comments, SSE error events, 
     () => streamCustomHttp(CUSTOM_CONFIG, { messages: [{ role: "user", text: "hi" }], idleTimeoutMs: 200 }, {}, sseErrorFetch),
     /Spark is rendering/,
   );
+
+  const imgAttachment = { id: "img1", name: "shot.png", mimeType: "image/png", data: "AAAA" };
+  const sanitized = sanitizeCustomHistoryMessages([
+    { role: "user", text: "old failed prompt", images: [imgAttachment] },
+    {
+      role: "assistant",
+      text: 'Custom agent failed: Custom model HTTP 404: the model or the path was not found — {"error":{"type":"model_not_found"}}',
+    },
+    { role: "assistant", text: "Cursor agent failed: Authentication required" },
+    { role: "user", text: "valid question", images: [imgAttachment] },
+    { role: "assistant", text: "valid answer" },
+    { role: "user", text: "unanswered failed prompt" },
+    { role: "assistant", text: "Stopped." },
+    { role: "user", text: "current live prompt" },
+  ]);
+  assert.deepEqual(sanitized, [
+    { role: "user", text: "old failed prompt", images: [imgAttachment] },
+    { role: "user", text: "valid question", images: [imgAttachment] },
+    { role: "assistant", text: "valid answer" },
+  ]);
+
+  const httpPrefaceTurn1 = buildSessionPreface({
+    sessionId: "sess_test",
+    cwd: "",
+    folders: [],
+    references: [],
+    surface: "http",
+    mode: "always-approve",
+    sandbox: "off",
+    computer: "on",
+    desk: {
+      title: "Test Chat",
+      sidebar: "DGX Spark · High",
+      preview: "Custom agent failed: Custom model HTTP 404: model_not_found",
+    },
+  });
+  const httpPrefaceTurn2 = buildSessionPreface({
+    sessionId: "sess_test",
+    cwd: "",
+    folders: [],
+    references: [],
+    surface: "http",
+    mode: "always-approve",
+    sandbox: "off",
+    computer: "on",
+    desk: {
+      title: "Test Chat",
+      sidebar: "DGX Spark · High",
+      preview: "Completely different follow-up reply text",
+    },
+  });
+  assert.equal(httpPrefaceTurn1, httpPrefaceTurn2);
+  assert.equal(httpPrefaceTurn1.includes("Custom agent failed"), false);
+
+  const mcpPreface = buildSessionPreface({
+    sessionId: "sess_test",
+    cwd: "",
+    folders: [],
+    references: [],
+    surface: "mcp",
+    desk: {
+      title: "Test Chat",
+      sidebar: "Grok · High",
+      preview: "Latest reply snippet",
+    },
+  });
+  assert.match(mcpPreface, /Preview \(last message snippet\): Latest reply snippet/);
 });

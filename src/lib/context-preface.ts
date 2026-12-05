@@ -163,16 +163,17 @@ export function buildPolicyContext(
   return lines.join("\n");
 }
 
-export function buildDeskContext(desk: DeskContext): string {
+export function buildDeskContext(desk: DeskContext, options?: { includePreview?: boolean }): string {
   const title = desk.title.trim() || "New chat";
+  const includePreview = options?.includePreview !== false;
   const preview = collapsePreviewLabel(desk.preview) || "(empty)";
   const lines = ["This Workhorse chat:"];
   lines.push(`- Title: ${title}`);
   if (desk.projectName?.trim()) lines.push(`- Project: ${desk.projectName.trim()}`);
   lines.push(`- Sidebar subtitle (under the title): ${desk.sidebar.trim() || "(none)"}`);
-  lines.push(`- Preview (last message snippet): ${preview}`);
+  if (includePreview) lines.push(`- Preview (last message snippet): ${preview}`);
   if (desk.crew?.trim()) lines.push(`- ${desk.crew.trim()}`);
-  lines.push("If the user asks what the preview says, quote Preview. The sidebar subtitle is not the preview.");
+  if (includePreview) lines.push("If the user asks what the preview says, quote Preview. The sidebar subtitle is not the preview.");
   return lines.join("\n");
 }
 
@@ -185,7 +186,10 @@ export function capabilityFromPreface(preface: string | undefined): string {
 
 /** Current workspace and desk facts, without opening rules or replay history. */
 export function buildTurnContext(input: PrefaceInput): string {
-  return [buildVendorPreface(input), input.desk ? buildDeskContext(input.desk) : ""]
+  return [
+    buildVendorPreface(input),
+    input.desk ? buildDeskContext(input.desk, { includePreview: input.surface !== "http" }) : "",
+  ]
     .filter((item) => item.trim())
     .join("\n\n");
 }

@@ -95,7 +95,15 @@ foreach ($name in @('Segoe UI','Times New Roman','Arial','Calibri','Georgia')) {
   $n += 1
 }
 Draw-Card 'mix' 'Segoe UI' @($en[0], $ruLine) 36 $false
-$json = @{ cards = $manifest } | ConvertTo-Json -Compress -Depth 4
+$languages = @()
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $null = [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
+  $languages = @([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | ForEach-Object { [string]$_.LanguageTag })
+} catch {
+  $languages = @()
+}
+$json = @{ cards = $manifest; languages = $languages } | ConvertTo-Json -Compress -Depth 4
 [System.IO.File]::WriteAllText((Join-Path $Folder 'manifest.json'), $json, (New-Object System.Text.UTF8Encoding $false))
 `;
 
@@ -110,8 +118,15 @@ test("Windows OCR reads body fonts, dark type, and installed languages", { skip:
     });
     const manifest = JSON.parse(await readFile(path.join(folder, "manifest.json"), "utf8")) as {
       cards?: Array<{ id: string; font: string; dark: boolean; hard?: boolean; lines: string[] }> | { id: string; font: string; dark: boolean; hard?: boolean; lines: string[] };
+      languages?: string[] | string;
     };
     const cards = Array.isArray(manifest.cards) ? manifest.cards : manifest.cards ? [manifest.cards] : [];
+    const languages = Array.isArray(manifest.languages)
+      ? manifest.languages
+      : manifest.languages
+        ? [manifest.languages]
+        : [];
+    const russianInstalled = languages.some((tag) => /^ru(-|$)/i.test(String(tag)));
     assert.ok(cards.length >= 8, `expected the common fonts to be installed, drew ${cards.length}`);
     const items = [];
     for (const card of cards) {
@@ -126,7 +141,7 @@ test("Windows OCR reads body fonts, dark type, and installed languages", { skip:
       const needFox = lines.some((line) => /fox/i.test(line));
       // A two-script card keeps the Latin line. The Russian cards cover Cyrillic.
       // On one bitmap the Russian recognizer often redraws that line as Latin lookalikes.
-      const needRu = card.id !== "mix" && lines.some((line) => /лиса/.test(line));
+      const needRu = russianInstalled && card.id !== "mix" && lines.some((line) => /лиса/.test(line));
       const foxOk = !needFox || (/fox/i.test(text) && /jumps/i.test(text));
       const digitOk = !needFox || card.id.startsWith("x") || /14/.test(text);
       const ruOk = !needRu || /лис/.test(text);

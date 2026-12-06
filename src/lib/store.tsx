@@ -1509,6 +1509,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const grokChunkQueue = useRef<Record<string, string>>({});
   const grokChunkTextModes = useRef<Record<string, "delta" | undefined>>({});
   const grokThoughtQueue = useRef<Record<string, string>>({});
+  const grokThoughtTextModes = useRef<Record<string, "delta" | undefined>>({});
   const grokUsagePending = useRef<Record<string, UsageDraft[]>>({});
   const grokContextSeen = useRef<Record<string, number>>({});
   const turnIdleTimer = useRef<Record<string, number>>({});
@@ -4031,6 +4032,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         delete grokChunkTextModes.current[session.id];
         const thoughtQueued = grokThoughtQueue.current[session.id] ?? "";
         delete grokThoughtQueue.current[session.id];
+        const thoughtTextMode = grokThoughtTextModes.current[session.id];
+        delete grokThoughtTextModes.current[session.id];
         const live = latest.sessions.find((item) => item.id === session.id);
         const base = options?.replaceUserId ? working : (live?.messages ?? working);
         return {
@@ -4076,6 +4079,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                       },
                     ],
                     thoughtQueued,
+                    Date.now(),
+                    thoughtTextMode,
                   ),
                 }
               : item,
@@ -9092,6 +9097,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           chunkQueue: grokChunkQueue.current,
           chunkTextModes: grokChunkTextModes.current,
           thoughtQueue: grokThoughtQueue.current,
+          thoughtTextModes: grokThoughtTextModes.current,
           assistantIdFor: (sessionId, session) =>
             grokAssistantId.current[sessionId] ??
             [...session.messages].reverse().find((message) => message.role === "assistant")?.id,
@@ -9099,6 +9105,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         grokChunkQueue.current = drained.chunkQueue;
         grokChunkTextModes.current = drained.chunkTextModes;
         grokThoughtQueue.current = drained.thoughtQueue;
+        grokThoughtTextModes.current = drained.thoughtTextModes;
         return drained.changed ? { ...current, sessions: drained.sessions } : current;
       });
     };
@@ -9234,8 +9241,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (event.type === "thought") {
         if (!event.text) return;
         grokThoughtQueue.current[event.sessionId] = mergeThoughtText(
-          grokThoughtQueue.current[event.sessionId] ?? "", event.text,
+          grokThoughtQueue.current[event.sessionId] ?? "",
+          event.text,
+          event.textMode,
         );
+        grokThoughtTextModes.current[event.sessionId] = event.textMode;
         noteTrailingTurnActivity(event.sessionId);
         streamCommits.request();
         return;

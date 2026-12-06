@@ -55,6 +55,7 @@ export type StreamQueueDrain = {
   chunkQueue: Record<string, string>;
   chunkTextModes: Record<string, "delta" | undefined>;
   thoughtQueue: Record<string, string>;
+  thoughtTextModes: Record<string, "delta" | undefined>;
   changed: boolean;
 };
 
@@ -67,14 +68,16 @@ export function applyStreamQueues(input: {
   chunkQueue: Record<string, string>;
   chunkTextModes?: Record<string, "delta" | undefined>;
   thoughtQueue: Record<string, string>;
+  thoughtTextModes?: Record<string, "delta" | undefined>;
   assistantIdFor: (sessionId: string, session: Session) => string | undefined;
 }): StreamQueueDrain {
   const chunkQueue = { ...input.chunkQueue };
   const chunkTextModes = { ...input.chunkTextModes };
   const thoughtQueue = { ...input.thoughtQueue };
+  const thoughtTextModes = { ...input.thoughtTextModes };
   const sessionIds = new Set([...Object.keys(chunkQueue), ...Object.keys(thoughtQueue)]);
   if (sessionIds.size === 0) {
-    return { sessions: input.sessions, chunkQueue, chunkTextModes, thoughtQueue, changed: false };
+    return { sessions: input.sessions, chunkQueue, chunkTextModes, thoughtQueue, thoughtTextModes, changed: false };
   }
 
   let changed = false;
@@ -104,7 +107,9 @@ export function applyStreamQueues(input: {
     const thought = thoughtQueue[session.id];
     if (thought) {
       delete thoughtQueue[session.id];
-      messages = upsertThoughtMessage(messages, thought);
+      const thoughtTextMode = thoughtTextModes[session.id];
+      delete thoughtTextModes[session.id];
+      messages = upsertThoughtMessage(messages, thought, Date.now(), thoughtTextMode);
       touched = true;
     }
     if (!touched) return session;
@@ -112,5 +117,5 @@ export function applyStreamQueues(input: {
     return { ...session, messages };
   });
 
-  return { sessions, chunkQueue, chunkTextModes, thoughtQueue, changed };
+  return { sessions, chunkQueue, chunkTextModes, thoughtQueue, thoughtTextModes, changed };
 }

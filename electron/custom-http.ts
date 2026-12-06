@@ -586,14 +586,26 @@ export function buildOpenAiBody(input: {
       body.reasoning_effort = input.effort === "low" || input.effort === "medium" ? input.effort : "xhigh";
     }
   }
-  const deepSeek = /(?:^|\.)api\.deepseek\.com(?=\/|$)/i.test(input.baseUrl ?? "") || /^deepseek-v4-(?:pro|flash)$/i.test(input.model);
-  if (deepSeek) {
+  const deepSeekOfficial = /(?:^|\.)api\.deepseek\.com(?=\/|$)/i.test(input.baseUrl ?? "");
+  const deepSeek = deepSeekOfficial || /^deepseek-v4-(?:pro|flash)$/i.test(input.model);
+  const localDeepSeekV4 = !deepSeekOfficial && /^deepseek-v4-(?:pro|flash)-/i.test(input.model);
+  if (deepSeek || localDeepSeekV4) {
     if (input.effort === "off") {
       body.thinking = { type: "disabled" };
     } else {
       body.thinking = { type: "enabled" };
       body.reasoning_effort = ["high", "xhigh", "max", "ultra", "adaptive"].includes(String(input.effort)) ? "max" : "high";
     }
+  }
+  if (localDeepSeekV4) {
+    const direct = input.effort === "off";
+    body.temperature = direct ? 0.6 : 0.8;
+    body.top_p = 0.95;
+    body.min_p = 0.05;
+    body.presence_penalty = 0.15;
+    body.chat_template_kwargs = {
+      enable_thinking: !direct,
+    };
   }
   if (input.user) body.user = input.user;
   return body;
@@ -668,10 +680,14 @@ export function sanitizeCustomReply(text: string): string {
   next = next.replace(/[\u200B-\u200D\uFEFF]/g, "");
   next = next.replace(/<tool[_-]?call\b[^>]*>[\s\S]*?<\/tool[_-]?call>/gi, "");
   next = next.replace(/<tool[_-]?call\b[^>]*>[\s\S]*$/gi, "");
+  next = next.replace(/<｜DSML｜[^>]*>[\s\S]*?<\/｜DSML｜[^>]*>/gi, "");
+  next = next.replace(/<｜DSML｜[\s\S]*$/gi, "");
   next = next.replace(/```(?:json|xml)?\s*\{[\s\S]*?"name"\s*:\s*"(?:workhorse|list_dir|read_file|write_file|run_command)[^"]*"[\s\S]*?\}\s*```/gi, "");
   next = next.replace(/\{[^{}]*"name"\s*:\s*"(?:workhorse|list_dir|read_file|write_file|run_command)[^"]*"[^{}]*\}/gi, "");
   return next.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
+
+const PARTIAL_STREAM_TAGS = ["<think>", "</think>", "<tool_call>", "<tool-call>", "<ask>", "<｜dsml｜"];
 
 function holdUnfinishedToolcall(text: string): string {
   let next = text;
@@ -679,6 +695,18 @@ function holdUnfinishedToolcall(text: string): string {
   if (tool >= 0 && !/<\/tool[_-]?call>/i.test(next.slice(tool))) next = next.slice(0, tool);
   const ask = next.search(/<ask\b/i);
   if (ask >= 0 && !/<\/ask>/i.test(next.slice(ask))) next = next.slice(0, ask);
+  const dsml = next.search(/<｜DSML｜/i);
+  if (dsml >= 0 && !/<\/｜DSML｜/i.test(next.slice(dsml))) next = next.slice(0, dsml);
+  const lastOpen = next.lastIndexOf("<");
+  if (lastOpen >= 0) {
+    const tail = next.slice(lastOpen);
+    if (!tail.includes(">") && !tail.includes("\n")) {
+      const lower = tail.toLowerCase();
+      if (PARTIAL_STREAM_TAGS.some((tag) => tag.startsWith(lower))) {
+        next = next.slice(0, lastOpen);
+      }
+    }
+  }
   return next;
 }
 

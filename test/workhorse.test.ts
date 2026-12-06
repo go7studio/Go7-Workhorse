@@ -3550,7 +3550,7 @@ test("session setup is a compact right-side model and access inspector", () => {
   assert.doesNotMatch(setup, /Security boundaries/);
   assert.doesNotMatch(setup, /Outside workspace/);
   assert.match(setup, /aria-label="Vendor"/);
-  assert.match(setup, /defaultModel\(id\)/);
+  assert.match(setup, /setSessionVendor\(id\)/);
   assert.match(setup, /modelsForPicker\(session\.provider\)/);
   assert.doesNotMatch(
     readFileSync(path.join(ROOT, "src", "lib", "models.ts"), "utf8"),
@@ -3572,6 +3572,7 @@ test("session setup is a compact right-side model and access inspector", () => {
   assert.doesNotMatch(setup, /setup-slider/);
   assert.match(setup, /effortsFor\(session\.provider/);
   const storeSrc = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
+  assert.match(storeSrc, /defaultModel\(provider\)\.id/);
   assert.match(storeSrc, /mode: choice\.mode/);
   assert.match(storeSrc, /applySessionPolicyChange/);
   assert.match(storeSrc, /sessionId: session\.id/);
@@ -7583,7 +7584,7 @@ test("Grok chats send native /goal and skill slashes; desk wrap stays off Grok",
     vendorTerminalAction({ halted: false, eventType: "done", eventAssistantId: "asst_new", liveAssistantId: "asst_new" }),
   );
   const composer = readFileSync(path.join(ROOT, "src", "ui", "Composer.tsx"), "utf8");
-  assert.match(composer, /filterPalette\(value, extras\)/);
+  assert.match(composer, /filterPalette\(paletteQuery, extras\)/);
   const bar = readFileSync(path.join(ROOT, "src", "ui", "GoalBar.tsx"), "utf8");
   assert.match(bar, /store\.send\(goalCommandForAction\(action, view\?\.mode\)\)/);
 

@@ -40,9 +40,7 @@ export function TimeStamp({
   if (live) {
     const stamp = typeof at === "number" && at > 0 ? new Date(at).toISOString() : undefined;
     return (
-      <time className={className} {...(stamp ? { dateTime: stamp } : {})} title="Working">
-        Now
-      </time>
+      <time className={className} {...(stamp ? { dateTime: stamp } : {})} title="Working">Now</time>
     );
   }
   const visible = typeof at === "number" && at > 0;

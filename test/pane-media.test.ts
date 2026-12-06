@@ -58,4 +58,7 @@ test("the browser pane plays the same path the chip opens", () => {
   assert.match(bridge, /raw\.action === "select-chat"/);
   assert.match(store, /action === "open-clip"/);
   assert.match(store, /openPaneMedia\(file, \{ cwd, vendorSessionId: session\?\.vendorSessionId \}\)/);
+  const player = readFileSync(path.join(ROOT, "src", "ui", "PaneMedia.tsx"), "utf8");
+  assert.match(player, /pane-media-kind/);
+  assert.match(player, /\scontrols\b/);
 });

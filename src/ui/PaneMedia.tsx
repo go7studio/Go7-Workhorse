@@ -11,28 +11,34 @@ export function PaneMedia() {
     : "";
   useEffect(() => {
     const node = videoRef.current;
-    if (!node || !src) return;
+    if (!node || !src || media?.kind !== "video") return;
     void node.play().catch(() => undefined);
-  }, [src]);
+  }, [src, media?.kind]);
   if (!media || !src) return null;
+  const video = media.kind === "video";
   return (
     <section className="pane-media" aria-label={media.title}>
-      <p className="pane-media-name">{media.title}</p>
-      {media.kind === "video" ? (
-        <video
-          ref={videoRef}
-          className="pane-media-player"
-          src={src}
-          controls
-          autoPlay
-          muted
-          playsInline
-          loop
-          preload="auto"
-        />
-      ) : (
-        <img className="pane-media-player" src={src} alt={media.title} />
-      )}
+      <div className="pane-media-stage">
+        {video ? (
+          <video
+            ref={videoRef}
+            className="pane-media-player"
+            src={src}
+            controls
+            autoPlay
+            muted
+            playsInline
+            loop
+            preload="auto"
+          />
+        ) : (
+          <img className="pane-media-player" src={src} alt={media.title} />
+        )}
+        <div className="pane-media-top">
+          <span className="pane-media-kind">{video ? "Video" : "Image"}</span>
+          <p className="pane-media-name">{media.title}</p>
+        </div>
+      </div>
     </section>
   );
 }

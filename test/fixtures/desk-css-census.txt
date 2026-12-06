@@ -521,6 +521,7 @@ ba25378ca9be  .composer-field
 0dc72cb047a2  .composer-paint, .composer-field textarea
 1655cdd811b3  .composer-paint
 0d68ef5f549f  .composer-slash
+33aaa0581657  .composer-slash-fill
 8ecdf9dd0b91  .composer textarea
 2564c4b8b13c  .composer textarea::placeholder
 ad1457a05bb2  .composer-tools
@@ -2098,6 +2099,9 @@ f2fecb34dcad  .workshop-panel-pack + .workshop-panel-pack
 60a0449ed048  .workshop-panel-grid
 dc7c4b358c70  .workshop-panel-manage
 b3a2297a12f5  .workshop-panel-manage .workshop-settings
-94b7eb4ccf74  .pane-media
-7a9e2fc56858  .pane-media-name
-56459141f3b6  .pane-media-player
+7b133e6ea9c1  .pane-media
+89d9eff02966  .pane-media-stage
+1b1459f3f49e  .pane-media-player
+f3518026f337  .pane-media-top
+e03415df5280  .pane-media-kind
+66bbd51b6610  .pane-media-name

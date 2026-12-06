@@ -3,6 +3,10 @@ export type ComposerDrive = {
   sessionId: string;
   text: string;
   caret: number;
+  /** Run the composer's Enter key on this draft after the caret is in place. */
+  enter?: boolean;
+  /** Highlighted palette row. Enter uses this instead of the top match. */
+  highlight?: number;
 };
 
 let current: ComposerDrive | null = null;

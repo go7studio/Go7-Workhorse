@@ -1891,6 +1891,10 @@
   color: var(--command);
 }
 
+.composer-slash-fill {
+  color: color-mix(in srgb, var(--command) 42%, transparent);
+}
+
 .composer textarea {
   flex: 0 0 auto;
   width: 100%;

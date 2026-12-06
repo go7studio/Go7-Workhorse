@@ -3506,9 +3506,12 @@ test("composer field grows to half the session pane then collapses", () => {
   const css = deskCss();
   const pane = readFileSync(path.join(ROOT, "src", "ui", "SessionPane.tsx"), "utf8");
   assert.match(composer, /data-composer-field/);
+  assert.match(composer, /el\.focus\(\{ preventScroll: true \}\)/);
   assert.match(composer, /fitComposerField/);
   assert.doesNotMatch(composer, /Math\.min\(el\.scrollHeight, 220\)/);
   assert.match(css, /\.composer textarea[\s\S]*max-height:\s*50cqh/);
+  assert.match(css, /\.composer-paint,\s*\.composer-field textarea[\s\S]*letter-spacing:\s*0/);
+  assert.match(css, /\.composer textarea[\s\S]*padding:\s*0/);
   assert.match(css, /\.composer-tools/);
   assert.match(pane, /ResizeObserver/);
   assert.match(pane, /composer-wrap/);

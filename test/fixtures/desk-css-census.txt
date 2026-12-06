@@ -518,10 +518,10 @@ bac9f2690c7f  .session-header.slim .context-meter
 0d9cec9cbba9  .composer-dock
 036678978c09  .composer
 ba25378ca9be  .composer-field
-668ee7282f4e  .composer-paint, .composer-field textarea
+0dc72cb047a2  .composer-paint, .composer-field textarea
 1655cdd811b3  .composer-paint
 0d68ef5f549f  .composer-slash
-ba9c0e14096d  .composer textarea
+8ecdf9dd0b91  .composer textarea
 2564c4b8b13c  .composer textarea::placeholder
 ad1457a05bb2  .composer-tools
 476623ea15e2  .composer-tools-spacer

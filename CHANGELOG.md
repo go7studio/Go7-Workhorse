@@ -8,6 +8,19 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.12](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.11...v0.8.12) (2026-12-06)
+
+
+### Features
+
+* add co-resident multimodal perception tools (see, ocr, listen, watch) and macOS Vision OCR ([2f56f70](https://github.com/go7studio/Go7-Workhorse/commit/2f56f70a71dc15fc618689cf319434d04dc37662))
+
+
+### Bug Fixes
+
+* clean DeepSeek-V4 Spark I/O and add co-resident multimodal perception tools ([49d8115](https://github.com/go7studio/Go7-Workhorse/commit/49d81158ea70e0cc8cf6f205c2e2e6cfef85afe3))
+* preserve verbatim custom deltas, prevent phantom continue loops, and tune local DeepSeek-V4 I/O ([0ad4fb3](https://github.com/go7studio/Go7-Workhorse/commit/0ad4fb38f3e919c519213bb0dfacad05eaff5475))
+
 ## [0.8.11](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.10...v0.8.11) (2026-12-06)
 
 

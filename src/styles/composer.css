@@ -468,6 +468,7 @@
 
 .bot-model-add {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

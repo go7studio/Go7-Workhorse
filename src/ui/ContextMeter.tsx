@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { createPortal } from "react-dom";
 import { customReplaySlice } from "../lib/custom-history";
 import { estimateChatContext, formatRetainedPct, retainedContextStats, type ChatContextStats, type ContextCategory } from "../lib/context-stats";
+import { customEndpoint } from "../lib/custom-bots";
 import { contextWindowFor, formatWindow } from "../lib/models";
 import { deskInk } from "../lib/settings";
 import { useStoreSelector } from "../lib/store";
@@ -119,10 +120,12 @@ export function ContextMeter({
         : liveSession;
   const session = sessionProp ?? matchedSession;
   const settings = desk.settings;
-  const customWindow =
-    (session?.customBotId
-      ? settings.customBots.find((bot) => bot.id === session.customBotId)?.contextWindow
-      : undefined) ?? settings?.llms.custom.contextWindow ?? fallbackWindow;
+  const boundBot = session?.customBotId
+    ? settings.customBots.find((bot) => bot.id === session.customBotId)
+    : undefined;
+  const customWindow = boundBot
+    ? customEndpoint(boundBot, session?.model).contextWindow
+    : settings?.llms.custom.contextWindow ?? fallbackWindow;
   const [open, setOpen] = useState(false);
   const [live, setLive] = useState<ChatContextStats | null>(null);
   const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
@@ -198,7 +201,7 @@ export function ContextMeter({
     return () => {
       cancelled = true;
     };
-  }, [referenceOnly, session?.id, session?.provider, session?.status]);
+  }, [referenceOnly, session?.id, session?.provider, session?.status, session?.contextWindow]);
 
   const stats = estimate ? retainedContextStats(estimate, live) : null;
   const shownUsed = stats?.used ?? 0;

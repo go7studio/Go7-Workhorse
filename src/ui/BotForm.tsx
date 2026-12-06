@@ -25,6 +25,8 @@ export type BotFormValue = {
   models?: string[];
   /** What the provider's own /models offered. The offer, not the choice. */
   discovered?: string[];
+  /** Per-model host. An empty address is not stored: the bot URL is used. */
+  endpoints?: Record<string, { baseUrl: string; contextWindow?: number; credentialId?: string }>;
 };
 
 /**
@@ -43,6 +45,8 @@ function ApprovedModels({
   suggested?: string[];
 }) {
   const [manual, setManual] = useState("");
+  const [manualUrl, setManualUrl] = useState("");
+  const [manualContext, setManualContext] = useState("");
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
   const primary = (value.model ?? "").trim();
@@ -51,11 +55,17 @@ function ApprovedModels({
     .filter((id) => id && id !== primary);
   const groups = groupModelIds(offered);
   const view = visibleModelGroups(groups, { query, expanded, approved });
+  const withoutEndpoints = (ids: string[]) => {
+    const next = { ...(value.endpoints ?? {}) };
+    for (const id of ids) delete next[id];
+    return next;
+  };
   const toggle = (id: string) => {
     const next = new Set(approved);
-    if (next.has(id)) next.delete(id);
+    const drop = next.has(id);
+    if (drop) next.delete(id);
     else next.add(id);
-    onChange({ models: [...next].filter((item) => item !== primary) });
+    onChange({ models: [...next].filter((item) => item !== primary), ...(drop ? { endpoints: withoutEndpoints([id]) } : {}) });
   };
   const setGroup = (ids: string[], on: boolean) => {
     const next = new Set(approved);
@@ -63,13 +73,35 @@ function ApprovedModels({
       if (on) next.add(id);
       else next.delete(id);
     }
-    onChange({ models: [...next].filter((item) => item !== primary) });
+    onChange({
+      models: [...next].filter((item) => item !== primary),
+      ...(on ? {} : { endpoints: withoutEndpoints(ids) }),
+    });
   };
   const addManual = () => {
     const id = manual.trim();
     if (!id || id === primary) return;
-    onChange({ models: [...new Set([...approved, id])].filter((item) => item !== primary) });
+    const address = manualUrl.trim();
+    const contextRaw = Number(manualContext.trim());
+    const contextWindow = Number.isFinite(contextRaw) && contextRaw > 0 ? Math.round(contextRaw) : undefined;
+    const endpoints = { ...(value.endpoints ?? {}) };
+    if (address) {
+      const previous = endpoints[id];
+      endpoints[id] = {
+        baseUrl: address,
+        ...(contextWindow ? { contextWindow } : {}),
+        ...(previous?.credentialId ? { credentialId: previous.credentialId } : {}),
+      };
+    } else {
+      delete endpoints[id];
+    }
+    onChange({
+      models: [...new Set([...approved, id])].filter((item) => item !== primary),
+      endpoints,
+    });
     setManual("");
+    setManualUrl("");
+    setManualContext("");
   };
   return (
     <div className="field wide bot-models">
@@ -88,8 +120,39 @@ function ApprovedModels({
             }
           }}
         />
+        <input
+          value={manualUrl}
+          placeholder="address"
+          aria-label="Model address"
+          onChange={(event) => setManualUrl(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              addManual();
+            }
+          }}
+        />
+        <input
+          value={manualContext}
+          placeholder="context"
+          aria-label="Model context"
+          inputMode="numeric"
+          onChange={(event) => setManualContext(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              addManual();
+            }
+          }}
+        />
         <button className="tiny" type="button" disabled={!manual.trim()} onClick={addManual}>Add</button>
       </div>
+      <p className="row-meta">Leave the address empty to use this bot's URL.</p>
+      {Object.entries(value.endpoints ?? {}).map(([id, endpoint]) => (
+        <p className="row-meta" key={id}>
+          {id} · {endpoint.baseUrl}{endpoint.contextWindow ? " · " + endpoint.contextWindow : ""}
+        </p>
+      ))}
       {offered.length > 12 ? (
         <input
           className="bot-model-search"
@@ -140,7 +203,7 @@ function ApprovedModels({
                   type="button"
                   className={approved.has(model.id) ? "on" : undefined}
                   aria-pressed={approved.has(model.id)}
-                  title={model.id}
+                  title={value.endpoints?.[model.id]?.baseUrl ? model.id + " · " + value.endpoints[model.id].baseUrl : model.id}
                   onClick={() => toggle(model.id)}
                 >
                   <strong>{modelChipLabel(model)}</strong>

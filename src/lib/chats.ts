@@ -949,6 +949,46 @@ export function lastProjectChat<T extends { messages: Session["messages"] }>(cha
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+/**
+ * Stop-time for a chat that was working in this session.
+ * A first paint of an idle chat does not register, or every old row would read as now.
+ */
+const sidebarSeenLive = new Set<string>();
+const sidebarStoppedAt = new Map<string, number>();
+
+export function noteSidebarLive(sessionId: string, live: boolean, now = Date.now()): void {
+  if (!sessionId) return;
+  if (live) {
+    sidebarSeenLive.add(sessionId);
+    sidebarStoppedAt.delete(sessionId);
+    return;
+  }
+  if (!sidebarSeenLive.has(sessionId) || sidebarStoppedAt.has(sessionId)) return;
+  sidebarStoppedAt.set(sessionId, now);
+}
+
+export function clearSidebarClocks(): void {
+  sidebarSeenLive.clear();
+  sidebarStoppedAt.clear();
+}
+
+/**
+ * Age anchor for a sidebar row. While the agent is working the row says Now
+ * and this stamp is unused. After it stops, the clock starts at that moment,
+ * not at the message that opened the turn.
+ */
+export function sidebarTalkedAt(
+  session: Pick<Session, "id" | "messages" | "agentRun">,
+): number | undefined {
+  const talked = lastTalkedAt(session);
+  const finished = session.agentRun?.finishedAt;
+  const stopped = sidebarStoppedAt.get(session.id);
+  let at = talked;
+  if (typeof finished === "number" && finished > 0 && (at == null || finished > at)) at = finished;
+  if (typeof stopped === "number" && stopped > 0 && (at == null || stopped > at)) at = stopped;
+  return at;
+}
+
 /** Compact age for a chat or turn: now, 25m, 2h, 3d. */
 export function formatLastTalked(at: number | undefined, now = Date.now()): string {
   if (typeof at !== "number" || at <= 0) return "";

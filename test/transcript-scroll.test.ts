@@ -17,6 +17,10 @@ import {
   pinnedToTop,
   pinToLatest,
   restoreViewportLock,
+  LANDING_PIN_MS,
+  landingSettled,
+  shouldHoldPinForFold,
+  transcriptLandingGap,
   shouldLoadEarlierWindow,
   sizeTranscriptView,
   transcriptPaddingY,
@@ -44,6 +48,25 @@ test("pinnedToLatest uses slack so a near-bottom view still counts", () => {
   assert.equal(pinnedToLatest(el, 96), false);
   el.scrollTop = 830;
   assert.equal(pinnedToLatest(el, 96), true);
+});
+
+test("a fold that opens on landing does not swallow the pin", () => {
+  assert.equal(LANDING_PIN_MS, 500);
+  assert.equal(shouldHoldPinForFold(0), false);
+  assert.equal(shouldHoldPinForFold(180), false);
+  assert.equal(shouldHoldPinForFold(420), false);
+  assert.equal(shouldHoldPinForFold(500), true);
+  assert.equal(shouldHoldPinForFold(900), true);
+});
+
+test("a landing gap above the follow slack is a jolt off the latest turn", () => {
+  assert.equal(transcriptLandingGap({ scrollHeight: 4000, scrollTop: 3400, clientHeight: 600 }), 0);
+  assert.equal(transcriptLandingGap({ scrollHeight: 4000, scrollTop: 3304, clientHeight: 600 }), 96);
+  assert.equal(transcriptLandingGap({ scrollHeight: 4000, scrollTop: 2000, clientHeight: 600 }), 1400);
+  assert.equal(landingSettled(0), true);
+  assert.equal(landingSettled(96), true);
+  assert.equal(landingSettled(97), false);
+  assert.equal(landingSettled(-12), true);
 });
 
 test("pinToLatest writes scrollTop to the end of the thread", () => {
@@ -186,6 +209,9 @@ test("SessionPane follows latest on start and ignores layout scroll unpinning", 
   assert.match(css, /\.transcript-fill \{[^}]*flex:\s*1 0 0/);
   assert.match(css, /\.transcript\.follow-latest \{[^}]*overflow-anchor:\s*none/);
   assert.match(pane, /addEventListener\("toggle", onToggle, true\)/);
+  assert.match(pane, /shouldHoldPinForFold/);
+  assert.match(pane, /if \(!shouldHoldPinForFold\(performance\.now\(\) - landedAt\.current\)\) return/);
+  assert.match(pane, /\[0, 180, 420\]/);
   assert.match(pane, /if \(skipPin\) return/);
   assert.match(pane, /session-notices/);
   assert.match(pane, /pinNoticesDock/);

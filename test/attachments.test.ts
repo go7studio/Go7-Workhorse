@@ -214,6 +214,16 @@ test("custom transports emit native audio and PDF blocks where supported", () =>
     messages: [{ role: "user", text: "", images: [image] }],
   });
   assert.doesNotMatch(JSON.stringify(textOnly), /image_url/);
+  assert.match(JSON.stringify(textOnly), /cannot see images/);
+  const read = buildOpenAiBody({
+    model: "text-model",
+    inputs: { images: false },
+    reads: new Map([["i1", "Gate 14 The quick brown fox jumps"]]),
+    messages: [{ role: "user", text: "", images: [image] }],
+  });
+  assert.doesNotMatch(JSON.stringify(read), /image_url/);
+  assert.match(JSON.stringify(read), /Text read from the image/);
+  assert.match(JSON.stringify(read), /quick brown fox/);
   const anthropic = buildAnthropicBody({ model: "document-model", messages: [{ role: "user", text: "", images: [pdf] }] });
   assert.match(JSON.stringify(anthropic), /document/);
   assert.match(JSON.stringify(anthropic), /application\/pdf/);

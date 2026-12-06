@@ -398,6 +398,7 @@ type WorkhorseBridge = {
     tokensAfter?: number;
   }>;
   grokSessionInfo: (sessionId: string) => Promise<import("./lib/context-stats").ChatContextStats | null>;
+  grokContextWindow: (sessionId: string, tokens: number) => Promise<boolean>;
   grokRewind: (input: GrokPromptBridgeInput & { keepUserIndex: number }) => Promise<{
     reset?: boolean;
     rewound?: boolean;

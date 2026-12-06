@@ -72,6 +72,23 @@ export type SessionEnvironment =
 
 export type EffortLevel = "off" | "adaptive" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 
+/** Reply settings last used on one model. File access and approval stay on the chat. */
+export type BotReplyMemory = {
+  effort: EffortLevel | null;
+  contextWindow?: number;
+  fastMode?: boolean;
+};
+
+/**
+ * Last reply seat for each bot.
+ * `vendorModel` is the model the vendor button returns to.
+ * `models` is that model's effort, context, and fast toggle.
+ */
+export type BotSeatBook = {
+  vendorModel: Record<string, string>;
+  models: Record<string, BotReplyMemory>;
+};
+
 /** Pinned on a chat from the composer + menu. Orchestrate spawns; Mission loops; Debug proves before changing. */
 export type CrewMode = "orchestrate" | "mission" | "debug";
 
@@ -905,6 +922,20 @@ export type CustomLlm = {
   discovered?: string[];
 };
 
+/** One approved model that lives on a different host than the bot itself. */
+export type CustomModelEndpoint = {
+  baseUrl: string;
+  contextWindow?: number;
+  /** Vault id when this host does not share the bot's key. */
+  credentialId?: string;
+  /**
+   * Present only while the vault cannot store it. A persisting vault moves
+   * this into credentialId on save and deletes it. Dev's vault is memory-only,
+   * so this is how a second host key survives a restart.
+   */
+  apiKey?: string;
+};
+
 export type CustomBot = {
   id: string;
   name: string;
@@ -945,6 +976,11 @@ export type CustomBot = {
   routingProfile?: StoredRoutingProfile;
   /** Per-model overrides. Keyed by approved model id. */
   routingProfiles?: Record<string, StoredRoutingProfile>;
+  /**
+   * A model that does not answer on this bot's own URL. Keyed by approved
+   * model id. Absent means the bot URL, key, and context.
+   */
+  endpoints?: Record<string, CustomModelEndpoint>;
   /**
    * The write-back cleanup has run for this bot. Set once, never cleared.
    *
@@ -1325,5 +1361,7 @@ export type AppState = {
     mode?: PermissionMode;
     customBotId?: string;
   };
+  /** Per-bot reply memory. Switching away and back restores that bot, not the chat's current effort. */
+  botSeats: BotSeatBook;
   dismissedUpdateVersion?: string;
 };

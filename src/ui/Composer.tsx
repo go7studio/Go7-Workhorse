@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { commandNeedsInput, commandsForSession, filterPalette } from "../lib/commands";
+import { commandsForSession, filterPalette, insertSlashCommand, slashDraftParts, slashTokenAtCaret } from "../lib/commands";
+import { currentComposerDrive, subscribeComposerDrive } from "../lib/composer-drive";
 import { applyPaste } from "../lib/edit-menu";
 import {
   collectDroppedFiles,
@@ -272,9 +273,11 @@ export const Composer = memo(function Composer({
   const running = session ? vendorTurnWorking(session) : false;
   const queue = session?.queue ?? [];
   const [value, setValue] = useState(() => session?.composerDraft ?? "");
+  const [caret, setCaret] = useState(() => (session?.composerDraft ?? "").length);
   const [images, setImages] = useState<ChatImage[]>(() => session?.composerImages ?? []);
   const [over, setOver] = useState(false);
   const [active, setActive] = useState(0);
+  const [dismissedSlash, setDismissedSlash] = useState<string | null>(null);
   const [plusOpen, setPlusOpen] = useState(false);
   const [spawnOpen, setSpawnOpen] = useState(false);
   const [crewOpen, setCrewOpen] = useState(false);
@@ -310,6 +313,8 @@ export const Composer = memo(function Composer({
   const sessionId = session?.id;
   const valueRef = useRef(value);
   const imagesRef = useRef(images);
+  const caretRef = useRef(caret);
+  const paintRef = useRef<HTMLDivElement>(null);
   valueRef.current = value;
   imagesRef.current = images;
 
@@ -323,6 +328,23 @@ export const Composer = memo(function Composer({
     setCrewOpen(false);
     setCrewWidth(0);
     setShownCrew([]);
+  }, [sessionId]);
+
+  useEffect(() => {
+    const apply = (drive: { id: number; sessionId: string; text: string; caret: number }) => {
+      if (drive.sessionId !== sessionId) return;
+      valueRef.current = drive.text;
+      caretRef.current = drive.caret;
+      setValue(drive.text);
+      setCaret(drive.caret);
+      setDismissedSlash(null);
+      window.requestAnimationFrame(() => {
+        field.current?.setSelectionRange(drive.caret, drive.caret);
+      });
+    };
+    const pending = currentComposerDrive();
+    if (pending) apply(pending);
+    return subscribeComposerDrive(apply);
   }, [sessionId]);
 
   useEffect(() => {
@@ -342,13 +364,19 @@ export const Composer = memo(function Composer({
   const displayCrew = crewModes.length > 0 ? crewModes : shownCrew;
   const crewStacked = displayCrew.length >= 2 && !crewOpen;
   const crewLeaving = crewModes.length === 0 && displayCrew.length > 0;
-  const open = value.startsWith("/") && images.length === 0;
-  const matches = useMemo(() => (open ? filterPalette(value, extras) : []), [extras, open, value]);
+  const slash = images.length === 0 ? slashTokenAtCaret(value, caret) : null;
+  const slashKey = slash ? `${slash.start}:${slash.query}` : "";
+  const paletteQuery = slash && dismissedSlash !== slashKey ? slash.query : null;
+  const matches = useMemo(
+    () => (paletteQuery !== null ? filterPalette(paletteQuery, extras) : []),
+    [extras, paletteQuery],
+  );
+  const open = matches.length > 0;
   const canSend = Boolean(value.trim() || images.length);
 
   useEffect(() => {
     setActive(0);
-  }, [value]);
+  }, [value, paletteQuery]);
 
   useEffect(() => {
     const dock = wrap.current;
@@ -435,6 +463,8 @@ export const Composer = memo(function Composer({
       event.preventDefault();
       const next = `${valueRef.current}${event.key}`;
       setValue(next);
+      caretRef.current = next.length;
+      setCaret(next.length);
       el.focus();
       const place = () => el.setSelectionRange(next.length, next.length);
       queueMicrotask(place);
@@ -928,35 +958,41 @@ export const Composer = memo(function Composer({
   };
 
   const submit = (text = value, mode?: "queue" | "steer") => {
-    if (open && matches[active]) {
-      pick(matches[active]);
-      return;
+    if (open) {
+      const chosen = matches[active] ?? matches[0];
+      if (chosen) {
+        pick(chosen);
+        return;
+      }
     }
     const spoken = recordingRef.current ? (field.current?.value ?? valueRef.current) : text;
     if (recordingRef.current || dictationRef.current || startingMicRef.current) void stopMic();
     if (!spoken.trim() && images.length === 0) return;
     send(spoken, { images, steer: running && mode === "steer" });
     valueRef.current = "";
+    caretRef.current = 0;
     setValue("");
+    setCaret(0);
     setImages([]);
     setPreserveVoiceDraft(false);
     if (sessionId) setComposerDraft(sessionId, "", [], true);
   };
 
-  const pick = (command: typeof matches[number]) => {
-    if (commandNeedsInput(command, value.startsWith(command.name) ? value : command.name)) {
-      setValue(`${command.name} `);
-      requestAnimationFrame(() => {
-        const el = field.current;
-        el?.focus();
-        el?.setSelectionRange(el.value.length, el.value.length);
-      });
-      return;
-    }
-    send(value.startsWith(`${command.name} `) || value === command.name ? value : command.name);
-    setValue("");
-    setImages([]);
-    if (sessionId) setComposerDraft(sessionId, "", [], true);
+  const pick = (command: (typeof matches)[number]) => {
+    const current = slashTokenAtCaret(valueRef.current, caretRef.current);
+    if (!current) return;
+    const applied = insertSlashCommand(valueRef.current, current, command.name);
+    valueRef.current = applied.value;
+    caretRef.current = applied.caret;
+    setValue(applied.value);
+    setCaret(applied.caret);
+    setDismissedSlash(null);
+    requestAnimationFrame(() => {
+      const el = field.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(applied.caret, applied.caret);
+    });
   };
 
   const applyMark = (mark: string) => {
@@ -981,6 +1017,7 @@ export const Composer = memo(function Composer({
                 key={command.id}
                 className={index === active ? "active" : undefined}
                 type="button"
+                onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setActive(index)}
                 onClick={() => pick(command)}
               >
@@ -1139,6 +1176,17 @@ export const Composer = memo(function Composer({
             submit();
           }}
         >
+        <div className="composer-field">
+        <div className="composer-paint" aria-hidden="true" ref={paintRef}>
+          {slashDraftParts(value).map((part, index) =>
+            part.command ? (
+              <span key={index} className="composer-slash">{part.text}</span>
+            ) : (
+              <span key={index}>{part.text}</span>
+            ),
+          )}
+          {value.endsWith("\n") ? "\n" : null}
+        </div>
         <textarea
           ref={field}
           data-composer-field="true"
@@ -1164,13 +1212,29 @@ export const Composer = memo(function Composer({
                 text,
               );
               valueRef.current = next.value;
+              caretRef.current = next.caret;
               setValue(next.value);
+              setCaret(next.caret);
               window.requestAnimationFrame(() => el.setSelectionRange(next.caret, next.caret));
             }
             void addFiles(files);
           }}
+          onScroll={(event) => {
+            if (paintRef.current) paintRef.current.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
+          }}
+          onSelect={(event) => {
+            const next = event.currentTarget.selectionStart ?? event.currentTarget.value.length;
+            caretRef.current = next;
+            setCaret(next);
+          }}
           onMouseUp={noteVoiceCaret}
-          onKeyUp={noteVoiceCaret}
+          onKeyUp={(event) => {
+            noteVoiceCaret();
+            const next = event.currentTarget.selectionStart ?? valueRef.current.length;
+            if (next === caretRef.current) return;
+            caretRef.current = next;
+            setCaret(next);
+          }}
           onCompositionStart={() => {
             if (recordingRef.current || dictationRef.current || startingMicRef.current) {
               void stopMic();
@@ -1178,8 +1242,11 @@ export const Composer = memo(function Composer({
           }}
           onChange={(event) => {
             const next = event.target.value;
+            const nextCaret = event.target.selectionStart ?? next.length;
             valueRef.current = next;
+            caretRef.current = nextCaret;
             setValue(next);
+            setCaret(nextCaret);
           }}
           onKeyDown={(event) => {
             if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
@@ -1204,10 +1271,13 @@ export const Composer = memo(function Composer({
                 return;
               }
             }
-            if (event.key === "Tab" && open && matches[active]) {
-              event.preventDefault();
-              pick(matches[active]);
-              return;
+            if (event.key === "Tab" && open) {
+              const chosen = matches[active] ?? matches[0];
+              if (chosen) {
+                event.preventDefault();
+                pick(chosen);
+                return;
+              }
             }
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
@@ -1235,12 +1305,20 @@ export const Composer = memo(function Composer({
                 event.preventDefault();
                 return;
               }
+              if (open) {
+                event.preventDefault();
+                setDismissedSlash(slashKey);
+                return;
+              }
               setValue("");
+              caretRef.current = 0;
+              setCaret(0);
               setImages([]);
               if (sessionId) setComposerDraft(sessionId, "", [], true);
             }
           }}
         />
+        </div>
         <input
           ref={filePicker}
           className="composer-file-input"

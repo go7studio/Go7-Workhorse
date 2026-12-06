@@ -24,7 +24,7 @@ e36c94155fb0  .titlebar
 fe8aa9612419  .titlebar span
 6cfe07f6f47e  @property --browser-track
 51008376914b  .workspace
-b3224b6e993a  .workspace.is-browser-open
+c5c14d8c76d2  .workspace.is-browser-open
 426c09a8d022  html.pane-dragging .workspace.is-browser-open, .workspace.is-browser-open.is-browser-snap
 426c09a8d022  @media (prefers-reduced-motion: reduce) { .workspace.is-browser-open
 f0b0ac054a6d  .sidebar
@@ -370,7 +370,7 @@ d6a0a1963a42  .crew-done-action
 3e967279bfee  .turn.reply .say.final
 a9fd68747ac5  .turn.reply .say.streaming
 b3ae9340bed0  .thought-live
-44fe461096b3  .thought-live-label
+8496ce868e37  .thought-live-label
 61245e079f11  .work-pop
 b8c8f1c6b5ae  .work-pop > summary
 a9fd68747ac5  .work-pop[data-state="done"] > summary
@@ -383,7 +383,7 @@ dd54efae43e6  .work-draft-label
 bd4c95de08aa  .work-draft-text
 31304a6a148d  @keyframes work-dissolve
 91467debf00c  .work-body
-9939696b364e  .work-label, .work-fold > summary, .work-tagline
+241e8b295eb9  .work-label, .work-fold > summary, .work-tagline
 d0f1573aae1b  .work-arrive
 694e73dfc47a  .work-arrive.is-in
 824a775fe72d  .work-tagline
@@ -395,7 +395,7 @@ c9ba435a4b08  .work-step[data-kind="thought"] .thought-live
 87c688c10487  .work-fold
 ea05e29c931e  .work-fold-body
 a5f08cada1a2  .work-fold[open] > .work-fold-body
-15fa423599f1  .work-fold > summary
+d957c3112904  .work-fold > summary
 c62bf4051620  .work-fold > summary.thought-live-label
 1850dddb6fb1  .work-fold > summary::before
 6e22c58a7a6a  .work-fold.subagent > summary::before
@@ -441,9 +441,9 @@ a2b0c6c7d6e5  .tool-line
 02f97e49c4f8  .tool-status
 73750255c6d0  .tool-status.failed
 ae0f8ac3a236  .tool-loc
-e58d4b054283  .thought
+3add3e40dd25  .thought
 a3604cc9115b  .thought .md
-a9fd68747ac5  .turn.live .thought
+2b38472e4bb2  .turn.live .thought
 0964e8afbfb7  .md
 2df98f92dad7  .md p, .md pre, .md ul, .md ol
 77ad7242660e  .md p
@@ -517,7 +517,12 @@ bac9f2690c7f  .session-header.slim .context-meter
 3ec64cab794e  .send-steer
 0d9cec9cbba9  .composer-dock
 036678978c09  .composer
-bb6afdb574bd  .composer textarea
+ba25378ca9be  .composer-field
+668ee7282f4e  .composer-paint, .composer-field textarea
+1655cdd811b3  .composer-paint
+0d68ef5f549f  .composer-slash
+ba9c0e14096d  .composer textarea
+2564c4b8b13c  .composer textarea::placeholder
 ad1457a05bb2  .composer-tools
 476623ea15e2  .composer-tools-spacer
 6ba5c29da8a9  .composer textarea:placeholder-shown
@@ -527,7 +532,7 @@ cdf82b1a082e  .format-bar
 7099b1af10ec  .palette
 4f7a12c14c8e  .palette button
 2d787250282c  .palette button:hover, .palette button.active
-ebc45a45a1c5  .palette code
+cc337838f319  .palette code
 a2a9e431f7de  .palette em
 bd89dcb7fc6f  .palette-overlay
 61371f04e096  .permission-overlay.elevate-overlay
@@ -787,7 +792,7 @@ c16a3f76abe0  .permission-queue
 af3479759115  .permission-parent
 38d9725e3cd4  .permission-jump
 4d64bddfc4a9  .tool-line-wrap
-08b68c2e1e56  .tool-line-btn
+745fe8c68621  .tool-line-btn
 36ecc2c518f7  .tool-detail
 0390371940b2  .tool-detail.is-open
 bab8092f6131  .tool-detail-clip
@@ -795,8 +800,8 @@ a9fd68747ac5  .tool-line-btn:hover .tool-name
 380956c6337d  .tool-caret
 6ab56d2d8736  .tool-detail-box
 49ccaa992dbd  .session.has-activity
-d544629c1796  .session-activity
-5f804233f272  .session-activity.out
+ca6c719f3ca9  .session-activity
+5b8f1d191798  .session-activity.out
 a288f3b6e5c0  @keyframes activity-pane-in
 091fa4a1f1df  @keyframes activity-pane-out
 d50ca3ac0cb0  @media (prefers-reduced-motion: reduce) { .session-activity, .session-activity.out
@@ -1488,6 +1493,7 @@ fe408f405741  .edit-menu button
 2d787250282c  .edit-menu button:hover:not(:disabled), .edit-menu button.active:not(:disabled)
 e7a717d57938  .edit-menu button:disabled
 f95d45641146  .edit-menu kbd
+a71a985be781  .edit-menu-sep
 ad9235b5bfcf  @keyframes rise
 b9a41401110e  @keyframes work-open
 d50ca3ac0cb0  @media (prefers-reduced-motion: reduce) { .work-body, .work-fold-body, .thought
@@ -1799,7 +1805,7 @@ ee637de01f8f  .crew-more-stack
 f060b8273796  @media (prefers-reduced-motion: reduce) { .composer-crew, .composer-crew-chip
 50faa1174072  .bot-models
 e00e9d92f07e  .bot-models > .row-meta
-a9c77021d675  .bot-model-add
+6e6921f46fab  .bot-model-add
 f3727f28f901  .bot-model-add input
 df4ffff10a7f  .bot-model-search
 d529e1f5d1cf  .bot-model-group
@@ -1815,7 +1821,12 @@ a34b3fb3f3d9  .subagent-resume:hover
 426c09a8d022  html.pane-dragging .workshop-rail
 834e2a7ba250  .workshop-rail.is-collapsed
 7b1afda7c325  .workshop-rail.is-expanded
-83e744ad8159  .workshop-rail.is-browser
+9cf5eeed0548  .workshop-rail.is-browser
+efc08a16e091  @keyframes browser-pane-in
+d50ca3ac0cb0  @media (prefers-reduced-motion: reduce) { .workshop-rail.is-browser
+fd2872c1c4ba  .workshop-rail.is-browser.is-closing
+b703dc3b8817  @keyframes browser-pane-out
+d50ca3ac0cb0  @media (prefers-reduced-motion: reduce) { .workshop-rail.is-browser.is-closing
 d08a4a64563e  .pane-tabbar
 f872ef486df8  .pane-tabs
 03f0ccc42d12  .pane-tab
@@ -2087,3 +2098,6 @@ f2fecb34dcad  .workshop-panel-pack + .workshop-panel-pack
 60a0449ed048  .workshop-panel-grid
 dc7c4b358c70  .workshop-panel-manage
 b3a2297a12f5  .workshop-panel-manage .workshop-settings
+94b7eb4ccf74  .pane-media
+7a9e2fc56858  .pane-media-name
+56459141f3b6  .pane-media-player

@@ -139,7 +139,7 @@ import {
 } from "./folder-access";
 import { normalizeSettings } from "../src/lib/settings";
 import { judgeReadiness, judgeReport } from "./judge-desk";
-import { customBotEnabled, customBotModels } from "../src/lib/custom-bots";
+import { customBotEnabled, customBotModels, customEndpoint } from "../src/lib/custom-bots";
 import { routingProfileForModel } from "../src/lib/routing";
 import type { AdaptiveCandidate } from "../src/lib/learning-policy";
 import { LearningService } from "./learning-service";
@@ -2974,6 +2974,34 @@ app.whenReady().then(async () => {
     }
     return apiKey;
   };
+  const endpointApiKey = (
+    row: { apiKey?: string; credentialId?: string } | undefined,
+    bot: Pick<CustomBot, "credentialId">,
+    baseUrl: string,
+    fallback: string,
+  ): string => {
+    const direct = row?.apiKey?.trim() ?? "";
+    if (direct) return direct;
+    const own = row?.credentialId?.trim();
+    if (own && own !== (bot.credentialId ?? "").trim()) {
+      const alt = botApiKey({ apiKey: "", credentialId: own, baseUrl });
+      if (alt) return alt;
+    }
+    return fallback;
+  };
+  const customConfigForPrompt = (raw: CustomPromptInput): CustomPromptInput["config"] => {
+    const config = { ...raw.config };
+    const model = (typeof raw.model === "string" ? raw.model.trim() : "") || config.model;
+    const botId = typeof raw.customBotId === "string" ? raw.customBotId.trim() : "";
+    const bot = botId ? liveSettings.customBots.find((item) => item.id === botId) : undefined;
+    if (!bot || !model) return config;
+    const row = bot.endpoints?.[model];
+    if (!row?.baseUrl?.trim()) return config;
+    const endpoint = customEndpoint(bot, model);
+    config.baseUrl = endpoint.baseUrl;
+    config.apiKey = endpointApiKey(row, bot, endpoint.baseUrl, config.apiKey);
+    return config;
+  };
   const customBotCredential = (raw: unknown): { bot: CustomBot; apiKey: string } | undefined => {
     const botId = typeof raw === "string" ? raw.trim() : "";
     const bot = botId ? liveSettings.customBots.find((item) => item.id === botId) : undefined;
@@ -3048,9 +3076,12 @@ app.whenReady().then(async () => {
       return { ok: false, model, message: "This bot is off. Turn it on to test its models.", latencyMs: 0 };
     }
     if (!model) return { ok: false, model, message: "Name a model to test.", latencyMs: 0 };
+    const endpoint = customEndpoint(found.bot, model);
+    const row = found.bot.endpoints?.[model];
+    const apiKey = endpointApiKey(row, found.bot, endpoint.baseUrl, found.apiKey);
     return testCustomModel({
-      baseUrl: found.bot.baseUrl,
-      apiKey: found.apiKey,
+      baseUrl: endpoint.baseUrl || found.bot.baseUrl,
+      apiKey,
       model,
       api: found.bot.api,
     });
@@ -3310,7 +3341,7 @@ app.whenReady().then(async () => {
   ]);
 
   ipcMain.handle("custom:prompt", async (event, raw: CustomPromptInput) => {
-    const input = withCursorMcpHandoff("custom", { ...raw, cwd: requireSessionCwd(raw.cwd) });
+    const input = withCursorMcpHandoff("custom", { ...raw, cwd: requireSessionCwd(raw.cwd), config: customConfigForPrompt(raw) });
     const result = await customHost.prompt(input, (payload) => {
       try {
         sendToDesk(event.sender, "custom:event", payload);
@@ -3372,6 +3403,16 @@ app.whenReady().then(async () => {
       return await grokHost.sessionInfo(sessionId);
     } catch {
       return null;
+    }
+  });
+
+  ipcMain.handle("grok:context-window", async (_event, sessionId: string, tokens: number) => {
+    if (typeof sessionId !== "string" || !sessionId.trim()) return false;
+    if (typeof tokens !== "number" || !Number.isFinite(tokens)) return false;
+    try {
+      return await grokHost.preferContextWindow(sessionId, tokens);
+    } catch {
+      return false;
     }
   });
 

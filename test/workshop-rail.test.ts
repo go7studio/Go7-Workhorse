@@ -530,11 +530,21 @@ test("the browser opens onto an even share of the room beside the sidebar", () =
   const css = deskCss();
   const sidebar = readFileSync(path.join(ROOT, "src", "styles", "sidebar.css"), "utf8");
   assert.match(sidebar, /@property --browser-track/);
-  assert.match(sidebar, /\.workspace\.is-browser-open \{[^}]*--browser-track 1400ms var\(--ease\)/s);
+  assert.match(sidebar, /\.workspace\.is-browser-open \{[^}]*--browser-track var\(--pane-open\) var\(--ease\)/s);
+  const chat = readFileSync(path.join(ROOT, "src", "styles", "chat.2.css"), "utf8");
+  const tokens = readFileSync(path.join(ROOT, "src", "styles", "tokens.css"), "utf8");
+  assert.match(tokens, /--pane-open:\s*200ms/);
+  assert.match(chat, /animation: activity-pane-in var\(--pane-open\) var\(--ease\) both/);
+  assert.match(chat, /animation: activity-pane-out var\(--pane-open\) var\(--ease\) both/);
+  assert.match(css, /@keyframes browser-pane-in \{[^}]*translateX\(20px\)/s);
+  assert.match(css, /@keyframes browser-pane-out \{[\s\S]*translateX\(20px\)/);
+  assert.match(css, /animation: browser-pane-out var\(--pane-open\) var\(--ease\) both/);
   assert.match(css, /\.workshop-rail\.is-browser \{[^}]*width:\s*100%/s);
   const rail = readFileSync(path.join(ROOT, "src", "ui", "WorkshopRail.tsx"), "utf8");
   assert.match(rail, /evenPaneWidth/);
   assert.match(rail, /--browser-track/);
+  assert.match(rail, /setProperty\("--browser-track", "0px"\)/);
+  assert.match(rail, /animationName !== "browser-pane-out"/);
 });
 
 test("rail source exposes Manage on collapsed/expanded; empty hides the rail; sheet is Manage packs", () => {

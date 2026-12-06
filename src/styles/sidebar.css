@@ -136,10 +136,10 @@ button {
   grid-template-columns: var(--sidebar) minmax(0, 1fr) var(--browser, auto);
 }
 
-/* The open eases the track. The base rule stays on auto until the rail asks. */
+/* Open and close ease the track on the same clock as the activity drawer. */
 .workspace.is-browser-open {
   grid-template-columns: var(--sidebar) minmax(0, 1fr) var(--browser-track);
-  transition: --browser-track 1400ms var(--ease);
+  transition: --browser-track var(--pane-open) var(--ease);
 }
 
 html.pane-dragging .workspace.is-browser-open,

@@ -165,6 +165,30 @@ function secureRow(row: LooseRecord, vault: CredentialStore, fallbackId: string)
   // A memory-only vault cannot reload the secret after quit. Leaving the key
   // on the row is how Dev keeps a pasted Synthetic/Kimi key across restarts.
   if (vault.persists()) delete row.apiKey;
+  sealEndpointSecrets(row, vault);
+}
+
+function sealEndpointSecrets(row: LooseRecord, vault: CredentialStore): void {
+  const endpoints = row.endpoints;
+  if (!endpoints || typeof endpoints !== "object" || Array.isArray(endpoints)) return;
+  const botId = typeof row.id === "string" ? row.id.trim() : "bot";
+  for (const [modelId, value] of Object.entries(endpoints as Record<string, LooseRecord>)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const endpoint = value;
+    const secret = typeof endpoint.apiKey === "string" ? endpoint.apiKey.trim() : "";
+    if (!secret) {
+      if (vault.persists()) delete endpoint.apiKey;
+      continue;
+    }
+    if (!vault.persists()) {
+      endpoint.apiKey = secret;
+      continue;
+    }
+    let endpointCredentialId = typeof endpoint.credentialId === "string" ? endpoint.credentialId.trim() : "";
+    endpointCredentialId = vault.put(secret, endpointCredentialId || "custom-endpoint-" + botId + "-" + modelId);
+    endpoint.credentialId = endpointCredentialId;
+    delete endpoint.apiKey;
+  }
 }
 
 function hydrateRow(row: LooseRecord, vault: CredentialStore): void {

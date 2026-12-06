@@ -5,7 +5,9 @@ import { safeExternalUrl } from "../lib/open-external";
 import { copyText } from "../lib/copy-text";
 import { FILE_CONTEXT_MENU_EVENT, looksLikeInlineFilePath, type FileContextMenuRequest } from "../lib/edit-menu";
 import { fileFolderFromPath, harvestFilePath } from "../lib/project-edits";
+import { looksLikePaneMedia } from "../lib/pane-media";
 import { editFromMention, isOpenableSource, useFileOpen } from "./FileOpen";
+import { openPaneMedia } from "./pane-media";
 import type { ChatImage } from "../lib/types";
 import { chatClip, chatPhoto, sendMediaNote, usePhotoEdit } from "./PhotoEdit";
 import { ImageZoom } from "./ImageZoom";
@@ -225,6 +227,20 @@ function Inlines({
         if (part.type === "strong") return <strong key={index}>{part.text}</strong>;
         if (part.type === "em") return <em key={index}>{part.text}</em>;
         if (part.type === "code") {
+          if (looksLikePaneMedia(part.text)) {
+            return (
+              <button
+                key={index}
+                className="md-file"
+                type="button"
+                title={`Open ${part.text} in the browser`}
+                onClick={() => openPaneMedia(part.text, { cwd, vendorSessionId })}
+                onContextMenu={(event) => openFileMenu(event, part.text, false)}
+              >
+                {part.text}
+              </button>
+            );
+          }
           if (fileOpen && isOpenableSource(part.text)) {
             return (
               <button

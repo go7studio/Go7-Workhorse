@@ -212,6 +212,7 @@ test("a session that does not advertise a window is not asked", async () => {
   try {
     await agent.start();
     assert.deepEqual(configCalls(vendor.seen), []);
+    assert.equal(vendor.seen.some((message) => message.method === "session/set_model"), false);
   } finally {
     agent.dispose();
   }
@@ -223,6 +224,67 @@ test("Claude is not sent a Grok window", async () => {
   try {
     await agent.start();
     assert.deepEqual(configCalls(vendor.seen), []);
+    assert.equal(vendor.seen.some((message) => message.method === "session/set_model"), false);
+  } finally {
+    agent.dispose();
+  }
+});
+
+const MODEL_WINDOWS = {
+  method: "_x.ai/models/update",
+  params: {
+    currentModelId: "grok-4.7",
+    availableModels: [
+      {
+        modelId: "grok-4.7",
+        _meta: { totalContextTokens: 256000, contextWindows: [256000, 500000] },
+      },
+    ],
+  },
+};
+
+function vendorListingWindows(options: unknown[] = [{ id: "effort", currentValue: "medium", options: [{ value: "medium" }] }]) {
+  return fakeAcpVendor((message, vendor) => {
+    if (message.method === "session/new" || message.method === "session/load") {
+      vendor.send(MODEL_WINDOWS);
+      vendor.send({ id: message.id, result: { sessionId: "saved", configOptions: options } });
+      return true;
+    }
+    return false;
+  });
+}
+
+const modelCalls = (seen: FakeAcpMessage[]) =>
+  seen.filter((message) => message.method === "session/set_model").map((message) => message.params);
+
+test("a Grok catalog with two windows and no config option starts on 500k", async () => {
+  const vendor = vendorListingWindows();
+  const agent = new GrokAgent(grokSpec(), () => vendor.child);
+  try {
+    await agent.start();
+    assert.deepEqual(configCalls(vendor.seen), []);
+    assert.deepEqual(modelCalls(vendor.seen), [
+      { sessionId: "saved", modelId: "grok-4.7", _meta: { contextWindow: 500_000 } },
+    ]);
+  } finally {
+    agent.dispose();
+  }
+});
+
+test("a picked 256k window is sent on set_model, and the same pick is not sent twice", async () => {
+  const vendor = vendorListingWindows();
+  const agent = new GrokAgent(grokSpec({ contextWindow: 256_000 }), () => vendor.child);
+  try {
+    await agent.start();
+    assert.deepEqual(modelCalls(vendor.seen), [
+      { sessionId: "saved", modelId: "grok-4.7", _meta: { contextWindow: 256_000 } },
+    ]);
+    await agent.preferContextWindow(500_000);
+    await agent.preferContextWindow(500_000);
+    assert.deepEqual(modelCalls(vendor.seen), [
+      { sessionId: "saved", modelId: "grok-4.7", _meta: { contextWindow: 256_000 } },
+      { sessionId: "saved", modelId: "grok-4.7", _meta: { contextWindow: 500_000 } },
+    ]);
   } finally {
     agent.dispose();
   }
@@ -238,5 +300,6 @@ test("chat settings puts Context next to Reasoning", () => {
   const store = read("src/lib/store.tsx");
   const setter = store.slice(store.indexOf("const setSessionContextWindow"), store.indexOf("const setSessionEnvironment"));
   assert.match(setter, /contextWindowsFor\(session\.provider, session\.model\)/);
+  assert.match(setter, /grokContextWindow\?\.\(sessionId, pick\)/);
   assert.doesNotMatch(setter, /vendorSessionId/);
 });

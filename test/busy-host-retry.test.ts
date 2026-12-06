@@ -75,6 +75,75 @@ test("a host that stays full still reports itself, and still reads as a rate lim
   assert.ok(calls > 1 && calls <= 5, `expected a bounded number of attempts, got ${calls}`);
 });
 
+test("llama.cpp refusing a picture is asked once more without the pixels", async () => {
+  const bodies: string[] = [];
+  let calls = 0;
+  const result = await streamCustomHttp(
+    {
+      baseUrl: "https://go7-dgx-spark.example.ts.net/deepseek/v1",
+      apiKey: "sk-test",
+      model: "deepseek-v4-flash-0731",
+      api: "openai-completions",
+    },
+    {
+      messages: [{
+        role: "user",
+        text: "what is this",
+        images: [{ id: "i", name: "shot.png", mimeType: "image/png", data: "AA==", kind: "image" }],
+      }],
+    },
+    {},
+    async (_url, init) => {
+      calls += 1;
+      bodies.push(String(init?.body ?? ""));
+      if (calls === 1) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 500,
+              message: "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj",
+              type: "server_error",
+            },
+          }),
+          { status: 500 },
+        );
+      }
+      return OK();
+    },
+  );
+  assert.equal(calls, 2);
+  assert.match(bodies[0] ?? "", /image_url/);
+  assert.doesNotMatch(bodies[1] ?? "", /image_url/);
+  assert.match(bodies[1] ?? "", /cannot see images/);
+  assert.match(result.text, /done/);
+});
+
+test("a 500 that is not an image refusal is still a single attempt", async () => {
+  let calls = 0;
+  await assert.rejects(
+    () =>
+      streamCustomHttp(
+        {
+          baseUrl: "https://go7-dgx-spark.example.ts.net/deepseek/v1",
+          apiKey: "sk-test",
+          model: "deepseek-v4-flash-0731",
+          api: "openai-completions",
+        },
+        { messages: [{ role: "user", text: "hello" }] },
+        {},
+        async () => {
+          calls += 1;
+          return new Response(
+            JSON.stringify({ error: { message: "image input is not supported - mmproj" } }),
+            { status: 500 },
+          );
+        },
+      ),
+    /image input is not supported/,
+  );
+  assert.equal(calls, 1);
+});
+
 test("a real failure is not retried", async () => {
   // Only a busy signal earns a wait. A 400 or a 404 "model is not deployed on
   // this endpoint" is an answer, and waiting would only delay it.

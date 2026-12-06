@@ -79,6 +79,21 @@ test("ContextMeter populates Cursor retained context without a Grok-only live se
   const liveFull = { ...estimate, used: 80_000, usagePct: 40, source: "live" as const };
   assert.equal(retainedContextStats(estimate, liveFull).used, 80_000);
 
+  const chosen = estimateChatContext({ contextUsed: 165_000, windowSize: 500_000, messages: [] });
+  const liveScalar = {
+    ...chosen,
+    used: 165_000,
+    total: 256_000,
+    free: 91_000,
+    usagePct: 64,
+    source: "live" as const,
+  };
+  const kept = retainedContextStats(chosen, liveScalar);
+  assert.equal(kept.used, 165_000);
+  assert.equal(kept.total, 500_000);
+  assert.equal(kept.free, 335_000);
+  assert.equal(kept.usagePct, 33);
+
   const meter = readFileSync(path.join(ROOT, "src", "ui", "ContextMeter.tsx"), "utf8");
   assert.match(meter, /retainedContextStats/);
   assert.match(meter, /estimateChatContext/);

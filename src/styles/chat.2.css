@@ -802,7 +802,8 @@
   display: block;
   margin-bottom: 4px;
   font-size: var(--text-13);
-  font-weight: 590;
+  font-weight: 700;
+  line-height: var(--leading-13);
   letter-spacing: 0.01em;
   color: var(--text-secondary);
 }
@@ -901,7 +902,7 @@
 .work-fold > summary,
 .work-tagline {
   font-size: var(--text-13);
-  font-weight: 590;
+  font-weight: 700;
   line-height: var(--leading-13);
   letter-spacing: 0.01em;
   color: var(--text-secondary);
@@ -971,7 +972,7 @@
   cursor: pointer;
   width: fit-content;
   font-size: var(--text-13);
-  font-weight: 590;
+  font-weight: 700;
   color: var(--text-secondary);
   list-style: none;
 }
@@ -1271,7 +1272,8 @@
   margin: 0 0 8px;
   font-size: var(--text-15);
   line-height: 1.55;
-  color: var(--text-secondary);
+  /* Working prose is a slightly violet grey, not the flat grey and not the answer. */
+  color: #9a93a6;
   animation: work-open 200ms var(--ease);
 }
 
@@ -1282,7 +1284,7 @@
 }
 
 .turn.live .thought {
-  color: var(--text);
+  color: #9a93a6;
 }
 
 .md {
@@ -1854,6 +1856,37 @@
   box-shadow: var(--shadow);
 }
 
+.composer-field {
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 24px;
+  overflow: hidden;
+}
+
+.composer-paint,
+.composer-field textarea {
+  font: inherit;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.composer-paint {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+  color: var(--text);
+}
+
+.composer-slash {
+  color: var(--command);
+}
+
 .composer textarea {
   flex: 0 0 auto;
   width: 100%;
@@ -1866,6 +1899,12 @@
   outline: none;
   background: transparent;
   line-height: 1.4;
+  color: transparent;
+  caret-color: var(--text);
+}
+
+.composer textarea::placeholder {
+  color: var(--text-tertiary);
 }
 
 .composer-tools {
@@ -1942,6 +1981,8 @@
 .palette code {
   font-family: var(--mono);
   font-size: var(--text-13);
+  color: var(--command);
+  font-weight: 600;
 }
 
 .palette em {
@@ -3920,7 +3961,12 @@
   padding: 0;
   border: 0;
   background: none;
-  font: inherit;
+  /* The shorthand would drop the 13px row size and inherit the body size. */
+  font-family: inherit;
+  font-size: var(--text-13);
+  font-weight: 590;
+  line-height: var(--leading-13);
+  letter-spacing: 0.01em;
   color: inherit;
   text-align: left;
   cursor: pointer;
@@ -3993,13 +4039,13 @@
   background: var(--bg-sidebar);
   border-left: 1px solid var(--line);
   transform-origin: top right;
-  animation: activity-pane-in 200ms var(--ease) both;
+  animation: activity-pane-in var(--pane-open) var(--ease) both;
 }
 
 .session-activity.out {
   pointer-events: none;
   transform-origin: top right;
-  animation: activity-pane-out 200ms var(--ease) both;
+  animation: activity-pane-out var(--pane-open) var(--ease) both;
 }
 
 @keyframes activity-pane-in {

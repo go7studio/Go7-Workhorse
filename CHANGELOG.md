@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.11](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.10...v0.8.11) (2026-12-06)
+
+
+### Bug Fixes
+
+* keep the composer caret on the painted words ([27fe33c](https://github.com/go7studio/Go7-Workhorse/commit/27fe33cc78e60bee7bb8ed3dd00fd778c465d748))
+* keep the composer caret on the painted words ([b5ebcd2](https://github.com/go7studio/Go7-Workhorse/commit/b5ebcd2fcb42ca70d46b75fb841d61f9792d13fc))
+
 ## [0.8.10](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.9...v0.8.10) (2026-12-06)
 
 

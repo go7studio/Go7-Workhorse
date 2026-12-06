@@ -177,6 +177,49 @@ export function filterPalette(query: string, palette: Command[]): Command[] {
   return ranked.map((row) => row.command);
 }
 
+/** A second Enter this soon after a queue steers that prompt instead of leaving it. */
+export const DOUBLE_ENTER_MS = 600;
+
+/**
+ * Enter while a slash tail is still ghosted completes that command.
+ * Enter while a turn is running queues. A second Enter before the window
+ * closes steers the prompt that is sitting there. Alt+Enter steers immediately.
+ */
+export function composerEnterAction(input: {
+  slashFill: boolean;
+  running: boolean;
+  alt: boolean;
+  meta: boolean;
+  draft: string;
+  sinceQueueMs: number | null;
+}): "fill" | "steer-queued" | "steer" | "queue" | "send" {
+  if (input.slashFill) return "fill";
+  const double =
+    input.sinceQueueMs != null && input.sinceQueueMs >= 0 && input.sinceQueueMs < DOUBLE_ENTER_MS;
+  if (input.running && !input.alt && !input.meta && !input.draft.trim() && double) return "steer-queued";
+  if (input.running && (input.alt || input.meta)) return "steer";
+  if (input.running) return "queue";
+  return "send";
+}
+
+/** The row Enter should take. Arrow keys move `active`; a bad index stays on the top row. */
+export function highlightedSlashCommand<T>(matches: T[], active: number): T | undefined {
+  if (matches.length === 0) return undefined;
+  const index = Number.isInteger(active) && active >= 0 && active < matches.length ? active : 0;
+  return matches[index];
+}
+
+/** The untyped tail of the best prefix match, so `/workhorse-d` can show `ev`. */
+export function slashFillSuffix(query: string, matches: { name: string }[]): string {
+  const q = query.replace(/^\//, "").trim().toLowerCase();
+  if (!q) return "";
+  const hit = matches.find((command) => {
+    const name = command.name.toLowerCase();
+    return name.startsWith(`/${q}`) && name.length > q.length + 1;
+  });
+  return hit ? hit.name.slice(q.length + 1) : "";
+}
+
 export function filterCommands(query: string, extras: Command[] = []): Command[] {
   const q = query.replace(/^\//, "").trim().toLowerCase();
   if (!q && extras.length === 0) return COMMANDS;

@@ -664,7 +664,7 @@ export type Store = AppState & {
   forkFrom: (messageId: string, sessionId?: string) => void;
   send: (
     text: string,
-    options?: { replaceUserId?: string; images?: import("./types").ChatImage[]; steer?: boolean; permit?: boolean; sessionId?: string },
+    options?: { replaceUserId?: string; images?: import("./types").ChatImage[]; steer?: boolean; permit?: boolean; sessionId?: string; queueId?: string },
   ) => boolean | void;
   dropQueued: (id: string) => void;
   steerQueued: (id: string) => void;
@@ -816,6 +816,7 @@ type SendOptions = {
   images?: import("./types").ChatImage[];
   steer?: boolean;
   permit?: boolean;
+  queueId?: string;
   sessionId?: string;
   scheduledRunId?: string;
   hideUser?: boolean;
@@ -3315,6 +3316,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     ) {
       setState((current) => {
         const sessions = enqueuePrompt(current.sessions, liveSession.id, {
+          id: options?.queueId,
           text: originalText,
           images,
           hideUser,
@@ -5559,7 +5561,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 caret = applied.caret;
                 command = chosen.name;
               }
-              const driven = driveComposer({ sessionId: session.id, text, caret });
+              const enter = payload.name === "enter";
+              const highlight = typeof payload.limit === "number" ? payload.limit : undefined;
+              const driven = driveComposer({ sessionId: session.id, text, caret, enter, highlight });
               const next = {
                 ...latest,
                 sessions: sessions.map((item) => (item.id === session.id ? { ...item, composerDraft: text } : item)),
@@ -5581,6 +5585,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   command,
                   matches: shown.slice(0, 6).map((item) => item.name),
                   messages: session.messages.length,
+                  enter,
                   drive: driven.id,
                 }),
               });

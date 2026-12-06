@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { filterPalette, insertSlashCommand, slashDraftParts, slashTokenAtCaret, type SlashToken } from "../src/lib/commands";
+import { composerEnterAction, filterPalette, highlightedSlashCommand, insertSlashCommand, slashDraftParts, slashFillSuffix, slashTokenAtCaret, type SlashToken } from "../src/lib/commands";
 import type { Command } from "../src/lib/types";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -45,6 +45,73 @@ test("slash commands in a sentence are the only colored parts", () => {
     { text: "see http://example and src/ui", command: false },
   ]);
   assert.equal(filterPalette("workhorse-d", palette)[0]?.name, "/workhorse-dev");
+  assert.equal(slashFillSuffix("workhorse-d", palette), "ev");
+  assert.equal(slashFillSuffix("work", [{ name: "/workflows" }]), "flows");
+  assert.equal(slashFillSuffix("work", [{ name: "/workhorse-dev" }]), "horse-dev");
+  assert.equal(slashFillSuffix("work", [{ name: "/sandbox" }]), "");
+  assert.equal(slashFillSuffix("", palette), "");
+  assert.equal(slashFillSuffix("zzzz-nope", palette), "");
+});
+
+test("enter completes a half-filled slash command and a second enter steers", () => {
+  assert.equal(composerEnterAction({
+    slashFill: true,
+    running: true,
+    alt: false,
+    meta: false,
+    draft: "fancy /workhorse-d",
+    sinceQueueMs: null,
+  }), "fill");
+  assert.equal(composerEnterAction({
+    slashFill: false,
+    running: true,
+    alt: false,
+    meta: false,
+    draft: "keep going",
+    sinceQueueMs: null,
+  }), "queue");
+  assert.equal(composerEnterAction({
+    slashFill: false,
+    running: true,
+    alt: false,
+    meta: false,
+    draft: "",
+    sinceQueueMs: 200,
+  }), "steer-queued");
+  assert.equal(composerEnterAction({
+    slashFill: false,
+    running: true,
+    alt: false,
+    meta: false,
+    draft: "",
+    sinceQueueMs: 2000,
+  }), "queue");
+  assert.equal(composerEnterAction({
+    slashFill: false,
+    running: false,
+    alt: false,
+    meta: false,
+    draft: "/workhorse-dev ",
+    sinceQueueMs: null,
+  }), "send");
+  const composer = readFileSync(path.join(ROOT, "src", "ui", "Composer.tsx"), "utf8");
+  assert.match(composer, /composerEnterAction\(/);
+  assert.match(composer, /steerQueued\(item\.id\)/);
+  assert.equal(highlightedSlashCommand(["/workhorse-dev", "/desk"], 0), "/workhorse-dev");
+  assert.equal(highlightedSlashCommand(["/workhorse-dev", "/desk"], 1), "/desk");
+  assert.equal(highlightedSlashCommand(["/workhorse-dev", "/desk"], 9), "/workhorse-dev");
+  assert.match(composer, /highlightedSlashCommand\(matches, active\)/);
+  assert.doesNotMatch(composer, /active === 0 && caret === slash\.end/);
+  assert.match(composer, /drive\.enter/);
+  const store = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
+  assert.match(store, /payload\.name === "enter"/);
+});
+
+test("an attached picture does not hide the slash fill", () => {
+  const composer = readFileSync(path.join(ROOT, "src", "ui", "Composer.tsx"), "utf8");
+  assert.doesNotMatch(composer, /images\.length === 0 \? slashTokenAtCaret/);
+  assert.match(composer, /slashFillSuffix\(/);
+  assert.match(composer, /composer-slash-fill/);
 });
 
 test("the composer paints a slash command instead of sending the highlight", () => {

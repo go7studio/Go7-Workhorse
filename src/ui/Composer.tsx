@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { commandsForSession, filterPalette, insertSlashCommand, slashDraftParts, slashTokenAtCaret } from "../lib/commands";
+import { commandsForSession, composerEnterAction, filterPalette, highlightedSlashCommand, insertSlashCommand, slashDraftParts, slashFillSuffix, slashTokenAtCaret } from "../lib/commands";
 import { currentComposerDrive, subscribeComposerDrive } from "../lib/composer-drive";
 import { applyPaste } from "../lib/edit-menu";
 import {
@@ -20,6 +20,7 @@ import {
   type DroppedFile,
 } from "../lib/images";
 import { vendorTurnWorking } from "../lib/crew-live";
+import { uid } from "../lib/id";
 import { wrapMarkdown } from "../lib/markdown";
 import { deskInk } from "../lib/settings";
 import { formatChatSidebar } from "../lib/session";
@@ -272,6 +273,10 @@ export const Composer = memo(function Composer({
   const ink = session ? deskInk(session, settings) : undefined;
   const running = session ? vendorTurnWorking(session) : false;
   const queue = session?.queue ?? [];
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const lastQueue = useRef<{ id: string; at: number; text: string } | null>(null);
+  const pressEnterRef = useRef<(alt: boolean, meta: boolean, highlight?: number) => void>(() => {});
   const [value, setValue] = useState(() => session?.composerDraft ?? "");
   const [caret, setCaret] = useState(() => (session?.composerDraft ?? "").length);
   const [images, setImages] = useState<ChatImage[]>(() => session?.composerImages ?? []);
@@ -331,18 +336,20 @@ export const Composer = memo(function Composer({
   }, [sessionId]);
 
   useEffect(() => {
-    const apply = (drive: { id: number; sessionId: string; text: string; caret: number }) => {
+    const apply = (drive: { id: number; sessionId: string; text: string; caret: number; enter?: boolean; highlight?: number }) => {
       if (drive.sessionId !== sessionId) return;
       valueRef.current = drive.text;
       caretRef.current = drive.caret;
       setValue(drive.text);
       setCaret(drive.caret);
       setDismissedSlash(null);
+      if (typeof drive.highlight === "number") setActive(drive.highlight);
       window.requestAnimationFrame(() => {
         const el = field.current;
         if (!el) return;
         el.focus({ preventScroll: true });
         el.setSelectionRange(drive.caret, drive.caret);
+        if (drive.enter) pressEnterRef.current(false, false, drive.highlight);
       });
     };
     const pending = currentComposerDrive();
@@ -367,7 +374,7 @@ export const Composer = memo(function Composer({
   const displayCrew = crewModes.length > 0 ? crewModes : shownCrew;
   const crewStacked = displayCrew.length >= 2 && !crewOpen;
   const crewLeaving = crewModes.length === 0 && displayCrew.length > 0;
-  const slash = images.length === 0 ? slashTokenAtCaret(value, caret) : null;
+  const slash = slashTokenAtCaret(value, caret);
   const slashKey = slash ? `${slash.start}:${slash.query}` : "";
   const paletteQuery = slash && dismissedSlash !== slashKey ? slash.query : null;
   const matches = useMemo(
@@ -375,6 +382,10 @@ export const Composer = memo(function Composer({
     [extras, paletteQuery],
   );
   const open = matches.length > 0;
+  const highlighted = highlightedSlashCommand(matches, active);
+  const slashFill = slash && caret === slash.end && slash.end === value.length
+    ? slashFillSuffix(slash.query, highlighted ? [highlighted] : [])
+    : "";
   const canSend = Boolean(value.trim() || images.length);
 
   useEffect(() => {
@@ -960,18 +971,15 @@ export const Composer = memo(function Composer({
     }
   };
 
-  const submit = (text = value, mode?: "queue" | "steer") => {
-    if (open) {
-      const chosen = matches[active] ?? matches[0];
-      if (chosen) {
-        pick(chosen);
-        return;
-      }
-    }
+  const submit = (text = value, mode?: "queue" | "steer", queueId?: string) => {
     const spoken = recordingRef.current ? (field.current?.value ?? valueRef.current) : text;
     if (recordingRef.current || dictationRef.current || startingMicRef.current) void stopMic();
     if (!spoken.trim() && images.length === 0) return;
-    send(spoken, { images, steer: running && mode === "steer" });
+    send(spoken, {
+      images,
+      steer: running && mode === "steer",
+      ...(mode === "queue" && queueId ? { queueId } : {}),
+    });
     valueRef.current = "";
     caretRef.current = 0;
     setValue("");
@@ -979,6 +987,50 @@ export const Composer = memo(function Composer({
     setImages([]);
     setPreserveVoiceDraft(false);
     if (sessionId) setComposerDraft(sessionId, "", [], true);
+  };
+
+  pressEnterRef.current = (alt, meta, highlight) => {
+    const draft = valueRef.current;
+    const caret = caretRef.current;
+    const token = slashTokenAtCaret(draft, caret);
+    const live = token ? filterPalette(token.query, extras) : [];
+    const suffix = token && token.end === draft.length ? slashFillSuffix(token.query, live) : "";
+    const action = composerEnterAction({
+      slashFill: Boolean(suffix),
+      running,
+      alt,
+      meta,
+      draft,
+      sinceQueueMs: lastQueue.current ? Date.now() - lastQueue.current.at : null,
+    });
+    const index = highlight ?? active;
+    const chosen = highlightedSlashCommand(live, index);
+    if (token && chosen && (action === "fill" || index > 0)) {
+      pick(chosen);
+      return;
+    }
+    if (action === "steer-queued") {
+      const pending = lastQueue.current;
+      lastQueue.current = null;
+      const steerSitting = () => {
+        if (!pending) return;
+        const rows = queueRef.current;
+        const item = rows.find((row) => row.id === pending.id)
+          ?? [...rows].reverse().find((row) => row.text.trim() === pending.text.trim());
+        if (item) steerQueued(item.id);
+      };
+      if (pending && queueRef.current.some((row) => row.id === pending.id)) steerSitting();
+      else requestAnimationFrame(steerSitting);
+      return;
+    }
+    if (action === "queue" && draft.trim()) {
+      const id = uid("q");
+      lastQueue.current = { id, at: Date.now(), text: draft };
+      submit(draft, "queue", id);
+      return;
+    }
+    if (action !== "queue") lastQueue.current = null;
+    submit(draft, action === "steer" ? "steer" : undefined);
   };
 
   const pick = (command: (typeof matches)[number]) => {
@@ -1181,13 +1233,22 @@ export const Composer = memo(function Composer({
         >
         <div className="composer-field">
         <div className="composer-paint" aria-hidden="true" ref={paintRef}>
-          {slashDraftParts(value).map((part, index) =>
-            part.command ? (
-              <span key={index} className="composer-slash">{part.text}</span>
-            ) : (
-              <span key={index}>{part.text}</span>
-            ),
-          )}
+          {(() => {
+            let cursor = 0;
+            return slashDraftParts(value).map((part, index) => {
+              const start = cursor;
+              cursor += part.text.length;
+              const filling = Boolean(slashFill) && part.command && slash && start === slash.start && cursor === slash.end;
+              return part.command ? (
+                <span key={index} className="composer-slash">
+                  {part.text}
+                  {filling ? <span className="composer-slash-fill">{slashFill}</span> : null}
+                </span>
+              ) : (
+                <span key={index}>{part.text}</span>
+              );
+            });
+          })()}
           {value.endsWith("\n") ? "\n" : null}
         </div>
         <textarea
@@ -1284,7 +1345,8 @@ export const Composer = memo(function Composer({
             }
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              submit(value, running && (event.altKey || event.metaKey) ? "steer" : "queue");
+              caretRef.current = event.currentTarget.selectionStart ?? caretRef.current;
+              pressEnterRef.current(event.altKey, event.metaKey);
             }
             if (event.key === "Escape") {
               const action = composerEscapeAction({

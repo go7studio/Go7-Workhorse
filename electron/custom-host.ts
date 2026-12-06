@@ -964,6 +964,11 @@ export class CustomSessionHost {
                 role,
                 signal: abort.signal,
                 allowedMediaPaths,
+                mediaSense: {
+                  baseUrl: input.config.baseUrl,
+                  apiKey: input.config.apiKey,
+                  inputs: input.config.inputs,
+                },
               }));
           results.push(executed);
           emit({

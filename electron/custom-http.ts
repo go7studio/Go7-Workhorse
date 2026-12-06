@@ -2,6 +2,7 @@ import { peelAskMarkup, peelThinkTags } from "../src/lib/markdown";
 import type { ChatImage, EffortLevel, ModelInputCapabilities } from "../src/lib/types";
 import { grokBotSessionUser } from "../src/lib/grok-bot-shim";
 import { readImagesForTextModel } from "./image-text";
+import { discoverSenseModel, perceiveMedia } from "./media-sense";
 import { attachmentTextForModel, isPicture } from "../src/lib/images";
 import { inferCustomApi, type CustomApiKind } from "./custom-login";
 import { contextFromModelList, knownContextWindow as catalogContextWindow } from "../src/lib/provider-catalog";
@@ -1063,8 +1064,39 @@ export async function streamCustomHttp(
   if (!apiKey || !model || !baseUrl) throw new Error(CUSTOM_NOT_CONFIGURED);
   const api = resolveCustomApi(config);
   const url = customMessagesUrl(baseUrl, api);
-  const bodyFor = async (inputs: CustomHttpConfig["inputs"]) => {
+  const bodyFor = async (inputs: CustomHttpConfig["inputs"], enrichWithSense = true) => {
     const reads = await readImagesForTextModel(input.messages, inputs);
+    if (enrichWithSense && inputs?.images === false && !/(?:^|\.)api\.deepseek\.com(?=\/|$)/i.test(baseUrl)) {
+      const missing: ChatImage[] = [];
+      const seenMissing = new Set<string>();
+      for (const message of input.messages) {
+        for (const img of message.images ?? []) {
+          const candidates = isPicture(img) ? [img, ...(img.derivedImages ?? [])] : (img.derivedImages ?? []);
+          for (const candidate of candidates) {
+            if (missing.length >= 2) break;
+            if (!candidate.id || !candidate.data || seenMissing.has(candidate.id)) continue;
+            if ((reads.get(candidate.id) ?? "").trim()) continue;
+            seenMissing.add(candidate.id);
+            missing.push(candidate);
+          }
+        }
+      }
+      if (missing.length > 0) {
+        const sense = await discoverSenseModel({ baseUrl, apiKey, signal: input.signal }, fetchImpl);
+        if (sense) {
+          for (const pic of missing) {
+            const seen = await perceiveMedia(
+              { baseUrl, apiKey, model: sense.model, signal: input.signal },
+              { kind: "see", images: [pic] },
+              fetchImpl,
+            );
+            if (seen.ok && seen.text.trim()) {
+              reads.set(pic.id, seen.text.trim());
+            }
+          }
+        }
+      }
+    }
     return api === "openai-completions"
       ? buildOpenAiBody({ model, messages: input.messages, preface: input.preface, effort: input.effort, baseUrl, maxTokens: input.maxTokens, tools: input.tools, role: input.role, inputs, reads, user: grokBotSessionUser(baseUrl, input.sessionUser, shim?.port) })
       : buildAnthropicBody({ model, messages: input.messages, preface: input.preface, effort: input.effort, maxTokens: input.maxTokens, tools: input.tools, role: input.role, inputs, reads });
@@ -1173,7 +1205,7 @@ export async function streamCustomHttp(
          */
         if (!imagesStripped && hostRefusedImages(detail) && payloadCarriesImage(payload)) {
           clearIdle();
-          return run(await bodyFor({ ...config.inputs, images: false }), attempt, true);
+          return run(await bodyFor({ ...config.inputs, images: false }, false), attempt, true);
         }
         throw new Error(customHttpErrorMessage(response.status, detail));
       }

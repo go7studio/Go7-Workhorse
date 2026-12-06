@@ -461,6 +461,16 @@ export class GrokSessionHost {
     }
   }
 
+  /** Push a 256k/500k pick into the live Grok session. No slot yet means the next prompt applies it. */
+  async preferContextWindow(sessionId: string, tokens: number): Promise<boolean> {
+    const slot = this.slots.get(sessionId);
+    if (!slot) return false;
+    const pick = Math.round(tokens);
+    if (!Number.isFinite(pick) || pick <= 0) return false;
+    await slot.agent.preferContextWindow(pick);
+    return true;
+  }
+
   async rewind(
     input: GrokSessionOpenInput & { keepUserIndex: number },
     emit: GrokEventSink = () => undefined,

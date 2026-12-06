@@ -9,6 +9,8 @@ import {
   customBotServes,
   customBotForSession,
   findCustomBotByModel,
+  applyUpdateCustomBot,
+  customEndpoint,
   normalizeCustomBot,
   normalizeCustomModelList,
 } from "../src/lib/custom-bots";
@@ -205,4 +207,75 @@ test("a saved anthropic-messages dialect survives a reload", () => {
   assert.equal(normalizeCustomBot(saved)?.api, "openai-completions");
   assert.equal(normalizeCustomBot({ ...saved, baseUrl: "https://api.minimax.io/anthropic" })?.api, "anthropic-messages");
   assert.equal(normalizeCustomBot({ ...saved, api: "something-else" })?.api, "openai-completions");
+});
+
+test("a model address wins over the bot url and an unapproved one is dropped", () => {
+  const saved = normalizeCustomBot({
+    ...SYNTHETIC,
+    models: ["hf:zai-org/GLM-5.2", "deepseek-v4-flash-0731"],
+    endpoints: {
+      "deepseek-v4-flash-0731": {
+        baseUrl: "  https://spark.example/deepseek/v1  ",
+        contextWindow: 524288,
+        credentialId: " custom-bot-deep ",
+        apiKey: "do-not-keep",
+      },
+      "hf:zai-org/GLM-5.2": { baseUrl: "   " },
+      "not-approved": { baseUrl: "https://evil.example/v1" },
+    },
+  });
+  assert.ok(saved);
+  assert.equal(saved.endpoints?.["deepseek-v4-flash-0731"]?.baseUrl, "https://spark.example/deepseek/v1");
+  assert.equal(saved.endpoints?.["deepseek-v4-flash-0731"]?.contextWindow, 524288);
+  assert.equal(saved.endpoints?.["deepseek-v4-flash-0731"]?.credentialId, "custom-bot-deep");
+  assert.equal(saved.endpoints?.["deepseek-v4-flash-0731"]?.apiKey, "do-not-keep");
+  assert.equal(saved.endpoints?.["hf:zai-org/GLM-5.2"], undefined);
+  assert.equal(saved.endpoints?.["not-approved"], undefined);
+  assert.equal(customEndpoint(saved, "deepseek-v4-flash-0731").baseUrl, "https://spark.example/deepseek/v1");
+  assert.equal(customEndpoint(saved, "deepseek-v4-flash-0731").contextWindow, 524288);
+  assert.equal(customEndpoint(saved, "deepseek-v4-flash-0731").credentialId, "custom-bot-deep");
+  assert.equal(customEndpoint(saved, "hf:zai-org/GLM-5.2").baseUrl, SYNTHETIC.baseUrl);
+  assert.equal(customEndpoint(saved, "hf:moonshotai/Kimi-K3").contextWindow, 256000);
+
+  const pruned = applyUpdateCustomBot([saved], saved.id, { models: ["hf:zai-org/GLM-5.2"] });
+  assert.equal(pruned[0]?.endpoints, undefined);
+});
+
+test("routing follows each model's address and context ceiling", () => {
+  const spark = {
+    ...SYNTHETIC,
+    id: "bot_spark",
+    name: "DGX Spark",
+    baseUrl: "https://spark.example/v1",
+    model: "qwen3.8-27b",
+    models: ["qwen3.8-27b", "deepseek-v4-flash-0731"],
+    contextWindow: 262144,
+    endpoints: {
+      "deepseek-v4-flash-0731": {
+        baseUrl: "http://127.0.0.1:8796/v1",
+        contextWindow: 524288,
+      },
+    },
+  };
+  const settings = {
+    ...structuredClone(DEFAULT_SETTINGS),
+    customBots: [spark],
+  };
+  const candidates = routingCandidatesForDesk(settings, []);
+  const qwen = candidates.find((item) => item.model === "qwen3.8-27b");
+  const deep = candidates.find((item) => item.model === "deepseek-v4-flash-0731");
+  assert.ok(qwen && deep);
+  assert.equal(qwen.profile.local, false);
+  assert.equal(deep.profile.local, true);
+  assert.equal(qwen.contextWindow, 262144);
+  assert.equal(deep.contextWindow, 524288);
+  assert.match(read("src/lib/store.tsx"), /customEndpoint\(custom, session\.model \|\| custom\.model\)/);
+  assert.equal(read("src/lib/store.tsx").split("customEndpoint(custom, session.model || custom.model)").length - 1, 2);
+  assert.match(read("electron/main.ts"), /customConfigForPrompt\(raw\)/);
+  assert.match(read("electron/main.ts"), /customEndpoint\(found\.bot, model\)/);
+  assert.match(read("src/ui/BotForm.tsx"), /aria-label="Model address"/);
+  assert.match(read("src/ui/Settings.tsx"), /endpoints: bot\.endpoints/);
+  assert.match(read("electron/main.ts"), /endpointApiKey\(row, bot, endpoint\.baseUrl, config\.apiKey\)/);
+  assert.match(read("electron/credential-store.ts"), /sealEndpointSecrets\(row, vault\)/);
+  assert.match(read("electron/credential-store.ts"), /delete endpoint\.apiKey/);
 });

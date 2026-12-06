@@ -29,11 +29,22 @@ function readMinuteTick(): number {
 export function TimeStamp({
   at,
   className = "turn-stamp",
+  live = false,
 }: {
   at?: number;
   className?: string;
+  /** The agent is still working. The age clock starts once this is false. */
+  live?: boolean;
 }) {
   useSyncExternalStore(subscribeMinuteClock, readMinuteTick, readMinuteTick);
+  if (live) {
+    const stamp = typeof at === "number" && at > 0 ? new Date(at).toISOString() : undefined;
+    return (
+      <time className={className} {...(stamp ? { dateTime: stamp } : {})} title="Working">
+        Now
+      </time>
+    );
+  }
   const visible = typeof at === "number" && at > 0;
   if (!visible) return null;
   const label = formatLastTalked(at);

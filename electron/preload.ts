@@ -352,6 +352,8 @@ contextBridge.exposeInMainWorld("workhorse", {
   },
   grokCompact: (input: GrokCompactInput) => ipcRenderer.invoke("grok:compact", input),
   grokSessionInfo: (sessionId: string) => ipcRenderer.invoke("grok:session-info", sessionId),
+  grokContextWindow: (sessionId: string, tokens: number) =>
+    ipcRenderer.invoke("grok:context-window", sessionId, tokens) as Promise<boolean>,
   grokRewind: (input: GrokPromptInput & { keepUserIndex: number }) => ipcRenderer.invoke("grok:rewind", input),
   grokFork: (input: GrokPromptInput) => ipcRenderer.invoke("grok:fork", input),
   detectGrokLogin: () =>

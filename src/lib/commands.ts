@@ -164,16 +164,85 @@ export function commandsForSession(
 export function filterPalette(query: string, palette: Command[]): Command[] {
   const q = query.replace(/^\//, "").trim().toLowerCase();
   if (!q) return palette;
-  return palette.filter((command) => {
+  const ranked: { command: Command; rank: number }[] = [];
+  for (const command of palette) {
+    const names = [command.name, ...(command.aliases ?? [])].map((name) => name.toLowerCase());
+    const prefixed = names.some((name) => name.startsWith(`/${q}`) || name.slice(1).startsWith(q));
+    const named = names.some((name) => name.includes(q));
     const hay = [command.name, command.hint, command.id, ...(command.aliases ?? [])].join(" ").toLowerCase();
-    return hay.includes(q) || command.id.startsWith(q);
-  });
+    if (!prefixed && !named && !hay.includes(q) && !command.id.startsWith(q)) continue;
+    ranked.push({ command, rank: prefixed ? 0 : named ? 1 : 2 });
+  }
+  ranked.sort((left, right) => left.rank - right.rank);
+  return ranked.map((row) => row.command);
 }
 
 export function filterCommands(query: string, extras: Command[] = []): Command[] {
   const q = query.replace(/^\//, "").trim().toLowerCase();
   if (!q && extras.length === 0) return COMMANDS;
   return filterPalette(query, mergeCommands(COMMANDS, extras));
+}
+
+export type SlashToken = {
+  /** Index of the `/`. */
+  start: number;
+  /** Index just after the token, before the following whitespace. */
+  end: number;
+  /** Characters after the slash, with no leading slash. */
+  query: string;
+};
+
+/**
+ * The `/command` the caret is editing.
+ * A slash counts only at the start of the draft or after whitespace, so paths and URLs stay text.
+ * The caret has to sit inside the token. A caret on the following space means the name is finished.
+ */
+export function slashTokenAtCaret(value: string, caret: number): SlashToken | null {
+  if (!value || caret <= 0 || caret > value.length) return null;
+  if (/\s/.test(value[caret - 1] ?? "")) return null;
+  if (caret < value.length && /\s/.test(value[caret] ?? "")) return null;
+  let start = caret;
+  while (start > 0 && !/\s/.test(value[start - 1] ?? "")) start -= 1;
+  if (value[start] !== "/") return null;
+  let end = start + 1;
+  while (end < value.length && !/\s/.test(value[end] ?? "")) end += 1;
+  if (caret < start || caret > end) return null;
+  return { start, end, query: value.slice(start + 1, end) };
+}
+
+/** Replace the slash token with the full command and leave the caret after it. */
+export function insertSlashCommand(
+  value: string,
+  token: SlashToken,
+  commandName: string,
+): { value: string; caret: number } {
+  const name = commandName.startsWith("/") ? commandName : `/${commandName}`;
+  const needsSpace = token.end >= value.length || !/\s/.test(value[token.end] ?? "");
+  const insertion = needsSpace ? `${name} ` : name;
+  return {
+    value: value.slice(0, token.start) + insertion + value.slice(token.end),
+    caret: token.start + insertion.length,
+  };
+}
+
+export type SlashDraftPart = { text: string; command: boolean };
+
+/** Split a draft so each `/command` token can be painted in the command color. */
+export function slashDraftParts(value: string): SlashDraftPart[] {
+  const parts: SlashDraftPart[] = [];
+  const pattern = /(^|\s)(\/[^\s]*)/g;
+  let last = 0;
+  for (const match of value.matchAll(pattern)) {
+    const boundary = match[1] ?? "";
+    const token = match[2] ?? "";
+    const start = (match.index ?? 0) + boundary.length;
+    if (start > last) parts.push({ text: value.slice(last, start), command: false });
+    parts.push({ text: token, command: true });
+    last = start + token.length;
+  }
+  if (last < value.length) parts.push({ text: value.slice(last), command: false });
+  if (parts.length === 0) parts.push({ text: value, command: false });
+  return parts;
 }
 
 /** Workhorse-handled runs return; these continue into the attached vendor prompt. */

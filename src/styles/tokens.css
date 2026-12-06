@@ -24,6 +24,8 @@
   --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Activity drawer and the browser column share this open. */
+  --pane-open: 200ms;
 
   /* Six steps of space. Every gap, pad and margin picks one of these. */
   --space-4: 4px;

@@ -12,6 +12,7 @@
  * Both transforms are shipped whole rather than written inline in the store, so
  * the prune can be driven from a test that never mounts React.
  */
+import { forgetCustomBotSeats } from "./bot-seats";
 import { DEFAULT_CHOICE } from "./models";
 import type { AppState, GrokPlanUsage } from "./types";
 import { dropBotEntry, prunedByBotId, type CustomMeterHealth } from "./watch";
@@ -54,6 +55,7 @@ export function deskAfterCustomBotDeleted(current: AppState, id: string): AppSta
     ...current,
     settings: { ...current.settings, customBots },
     lastModel: current.lastModel.customBotId === id ? { ...DEFAULT_CHOICE } : current.lastModel,
+    botSeats: forgetCustomBotSeats(current.botSeats, id),
     sessions: current.sessions.map((session) =>
       session.customBotId === id ? { ...session, customBotId: undefined } : session,
     ),

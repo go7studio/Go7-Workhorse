@@ -19,6 +19,7 @@ import {
   customBotAttached,
   customBotEnabled,
   customBotModels,
+  customEndpoint,
   customModelRoutingOverride,
   withoutMachineWrittenScores,
 } from "./custom-bots";
@@ -390,7 +391,8 @@ export function routingCandidatesForDesk(
        * An owner who ticks Local, or unticks it for a LAN host they do not
        * trust, still wins — the override is read after this.
        */
-      const localByUrl = isLocalEndpoint(bot.baseUrl);
+      const endpoint = customEndpoint(bot, model);
+      const localByUrl = isLocalEndpoint(endpoint.baseUrl);
       const routed = routingProfileForModel("custom", model, customModelRoutingOverride(bot, model));
       const profile = localByUrl && !routed.local ? { ...routed, local: true } : routed;
       const shortWindow = profile.local ? undefined : shortWindowOf(plan);
@@ -405,7 +407,7 @@ export function routingCandidatesForDesk(
         // and a box on this machine both answer hf:zai-org/GLM-5.2 — and
         // without the id the wider of the two would be handed to both, sending
         // the smaller one threads it cannot hold.
-        contextWindow: contextWindowFor("custom", model, bot.contextWindow, bot.id),
+        contextWindow: contextWindowFor("custom", model, endpoint.contextWindow ?? bot.contextWindow, bot.id),
         profile,
         ...(paceUnmetered ? { paceUnmetered: true } : {}),
         // A box with no meter has no usedPercent to be ahead of. Reporting 0%
@@ -482,6 +484,18 @@ const INPUTS: ModelInputCapabilities = {
 
 function clamp(value: number, low: number, high: number): number {
   return Math.min(high, Math.max(low, value));
+}
+
+/**
+ * Text DeepSeek checkpoints reject image parts. V4.1 and the vision-exp
+ * build accept them, and so does a VL slug.
+ */
+export function deepseekTextOnly(slug: string): boolean {
+  const name = slug.trim().toLowerCase();
+  if (!name.includes("deepseek")) return false;
+  if (name.includes("vision") || name.includes("v4.1") || name.includes("4.1")) return false;
+  if (/(?:^|[^a-z0-9])vl(?:\d|$|[^a-z0-9])/.test(name)) return false;
+  return true;
 }
 
 function profile(
@@ -648,6 +662,12 @@ export function routingProfileForModel(
     base = profile(8, 4, 3, { strengths: CODE });
   } else if (/gpt-5\.[1-3]/.test(slug)) {
     base = profile(7, 4, 3);
+  } else if (deepseekTextOnly(slug)) {
+    // V4 Flash 0731, V4 Pro, and the undated V4 slugs are text in, text out.
+    // V4.1 Flash and V4 Flash Vision Exp accept images and stay on the
+    // default below. Sending image parts to a text checkpoint makes llama.cpp
+    // answer HTTP 500 ("image input is not supported", missing mmproj).
+    base = profile(6, 3, 3, { inputs: { images: false } });
   } else {
     // Unknown slug, custom or stock alike: mid-field. A model nobody rated
     // must not outrank the ones somebody did.

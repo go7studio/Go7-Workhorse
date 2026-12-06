@@ -176,7 +176,7 @@ import {
 import { applyPermissionAnswer, autoAllowPermission, classifyPermissionTool, classifyElevation, deskClampNote, describeElevation, elevationForBlock, enqueuePermission, grantedPolicyAnswer, inboundAccess, isQuietDeskTool, lineageGrant, looksLikeDelegationTool, looksLikeSearchOnly, looksLikeShellTool, looksLikeWriteTool, parseElevationInput, pathOwnerMode, permissionGrantKey, permissionPolicyAnswer, permissionResumeStatus, promptOwner, vendorLaunchMode, workerAccess, workerGrant, workerTightening } from "../src/lib/permissions";
 import { detectClaudeAccessDefaults, detectCursorAccessDefaults, detectGrokAccessDefaults } from "../electron/vendor-access";
 import { normalizePermissionGrants } from "../src/lib/permission-grants";
-import { appendUserMessage, applyComposerDrafts, applyDeleteDeskChat, applyDeleteLooseDeskChats, applyDeleteWave, applyRenameDeskChat, archiveChat, autoRenameChat, canPlaceInProject, deleteChat, deleteChatGuard, deleteWorkerChats, dropDrafts, dropQueuedPrompt, enqueuePrompt, findListedChat, forkChat, omitQueuedUserMessages, forkTitle, formatLastTalked, hasComposerDraft, hiddenProjectChatCount, isDraftChat, isLooseDeleteScope, lastProjectChat, lastTalkedAt, lastUserMessage, listedChats, defaultInboundParentId, messagesThrough, moveChat, openDraft, activeProjectChat, pinnedCollapsedChat, PROJECT_CHAT_LIMIT, renameChat, resolveListedChat, rewindToUserMessage, shiftQueuedPrompt, visibleProjectChats, workersFoldOpen } from "../src/lib/chats";
+import { appendUserMessage, applyComposerDrafts, applyDeleteDeskChat, applyDeleteLooseDeskChats, applyDeleteWave, applyRenameDeskChat, archiveChat, autoRenameChat, canPlaceInProject, deleteChat, deleteChatGuard, deleteWorkerChats, dropDrafts, dropQueuedPrompt, enqueuePrompt, findListedChat, forkChat, omitQueuedUserMessages, forkTitle, formatLastTalked, hasComposerDraft, hiddenProjectChatCount, isDraftChat, isLooseDeleteScope, lastProjectChat, lastTalkedAt, lastUserMessage, listedChats, clearSidebarClocks, noteSidebarLive, sidebarTalkedAt, defaultInboundParentId, messagesThrough, moveChat, openDraft, activeProjectChat, pinnedCollapsedChat, PROJECT_CHAT_LIMIT, renameChat, resolveListedChat, rewindToUserMessage, shiftQueuedPrompt, visibleProjectChats, workersFoldOpen } from "../src/lib/chats";
 import { applyArchiveProject, applyCreateWorkhorseProject, applyDeleteProject, applyProjectChatFate, applyRenameDeskProject, applyReorderProjects, emptyProject, findProjectByQuery, projectForSpawn, renameTookOnDesk, visibleProjectNames } from "../src/lib/project";
 import { agentSystemsFromInboundSelect, applyUpdateStockBot, DEFAULT_SETTINGS, deskInk, deskLabel, firstAttachedChoice, hasAttachedLlm, inboundParentSelectValue, keepVendorAccessDefaults, normalizeDeskAccess, normalizeSettings, vendorAttachedForSession, vendorEnabled, vendorLabel, vendorTint } from "../src/lib/settings";
 import { customBotEnabled } from "../src/lib/custom-bots";
@@ -965,9 +965,29 @@ test("sidebar last-talked clock follows the parent report-back, not the original
   assert.equal(formatLastTalked(new Date(2026, 7, 10, 9, 0, 0).getTime(), now), "7d");
   assert.equal(formatLastTalked(new Date(2025, 7, 16, 9, 0, 0).getTime(), now), "366d");
   assert.equal(formatLastTalked(undefined, now), "");
+  clearSidebarClocks();
+  const idleClock = {
+    id: "idle-clock",
+    messages: [{ id: "a", role: "assistant" as const, text: "x", createdAt: now - 25 * 60_000 }],
+  };
+  noteSidebarLive(idleClock.id, false, now);
+  assert.equal(sidebarTalkedAt(idleClock), now - 25 * 60_000);
+  noteSidebarLive(idleClock.id, true, now - 10 * 60_000);
+  noteSidebarLive(idleClock.id, false, now);
+  assert.equal(sidebarTalkedAt(idleClock), now);
+  assert.equal(
+    sidebarTalkedAt({
+      id: "finished-clock",
+      messages: idleClock.messages,
+      agentRun: { status: "completed", startedAt: now - 30 * 60_000, finishedAt: now - 9 * 60_000, isolation: "shared" },
+    }),
+    now - 9 * 60_000,
+  );
   const row = readFileSync(path.join(ROOT, "src", "ui", "ChatRow.tsx"), "utf8");
   assert.match(row, /row-talked/);
   assert.match(row, /TimeStamp/);
+  assert.match(row, /live=\{clockLive\}/);
+  assert.match(row, /noteSidebarLive/);
   assert.doesNotMatch(row, /row-headline/);
   const userTurn = readFileSync(path.join(ROOT, "src", "ui", "UserTurn.tsx"), "utf8");
   assert.match(userTurn, /TimeStamp/);
@@ -980,6 +1000,7 @@ test("sidebar last-talked clock follows the parent report-back, not the original
   assert.match(popout, /TimeStamp/);
   const stamp = readFileSync(path.join(ROOT, "src", "ui", "TimeStamp.tsx"), "utf8");
   assert.match(stamp, /formatLastTalked/);
+  assert.match(stamp, />Now</);
   assert.match(stamp, /setInterval/);
   assert.match(stamp, /<time/);
   const css = deskCss();
@@ -3700,8 +3721,10 @@ test("context ring opens this-chat stats instead of the Usage page", () => {
   assert.doesNotMatch(meter, /Usage counts every API/);
   const main = readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8");
   assert.match(main, /grok:session-info/);
+  assert.match(main, /grok:context-window/);
   const preload = readFileSync(path.join(ROOT, "electron", "preload.ts"), "utf8");
   assert.match(preload, /grokSessionInfo/);
+  assert.match(preload, /grokContextWindow/);
 });
 
 test("parseGrokPlanUsage reads weekly SuperGrok pool remaining", () => {
@@ -6664,15 +6687,21 @@ test("transcript groups tools and thoughts above the final reply", () => {
   assert.match(popout, /work-step/);
   assert.match(popout, /groupWorkRows/);
   assert.match(popout, /isActiveWorkRow/);
-  assert.match(popout, /reveal=\{rowIndex === rows.length - 1\}/);
-  assert.match(popout, /useStartOpen/);
+  assert.match(popout, /reveal=\{review \|\| active\}/);
+  assert.match(popout, /smooth=\{review\}/);
+  assert.match(popout, /openDelay=\{review \|\| !active \? 0 : 200\}/);
+  assert.match(popout, /ms=\{smooth \? 480 : 160\}/);
+  assert.doesNotMatch(popout, /instant=\{review\}/);
+  assert.doesNotMatch(popout, /animation: "none"/);
+  assert.doesNotMatch(popout, /480 \+ rowIndex \* 560/);
+  assert.doesNotMatch(popout, /rowIndex \* 140/);
+  assert.match(popout, /useRevealOpen/);
   assert.match(popout, /fold\.current\.open = true/);
-  assert.match(popout, /foldOpen/);
   assert.match(popout, /className="work-pop"/);
   assert.match(popout, /open=\{bodyOpen\}/);
   assert.doesNotMatch(popout, /<details className="work-pop" open=\{live\}>/);
   assert.match(popout, /bodyOpen && hasInner/);
-  assert.match(popout, /useFoldOpen\(true\)/);
+  assert.match(popout, /useRevealOpen\(reveal, openDelay\)/);
   assert.match(popout, /namedCrewSummary\(crewWorkers/);
   assert.match(popout, /closedWorkSummary/);
   assert.doesNotMatch(popout, /1 \? "subagent" : "subagents"/);
@@ -6685,9 +6714,9 @@ test("transcript groups tools and thoughts above the final reply", () => {
     readFileSync(path.join(ROOT, "docs", "FEATURES.md"), "utf8"),
     /Worked for 38s · Hazel · Piper/,
   );
-  assert.doesNotMatch(popout, /packWorkRows/);
-  assert.doesNotMatch(popout, /earlierWorkLabel/);
-  assert.doesNotMatch(popout, /data-kind="earlier"/);
+  assert.match(popout, /packWorkRows/);
+  assert.match(popout, /earlierWorkLabel/);
+  assert.match(popout, /data-kind="earlier"/);
   assert.match(popout, /count === 1/);
   assert.match(popout, /toolGroupLabel/);
   assert.match(popout, /peer-work/);
@@ -9089,10 +9118,11 @@ test("work popout keeps think, tool, think in stream order across vendors", () =
     });
   }
   const packed = packWorkRows(groupWorkRows(longHops));
-  assert.equal(packed.earlier.length, 13);
-  assert.equal(packed.tail.length, 3);
-  assert.match(earlierWorkLabel(packed.earlier), /Earlier · 7 thoughts · 6 tools/);
+  assert.equal(packed.earlier.length, 11);
+  assert.equal(packed.tail.length, 5);
+  assert.match(earlierWorkLabel(packed.earlier), /Earlier · 6 thoughts · 5 tools/);
   assert.deepEqual(packWorkRows(groupWorkRows(longHops.slice(0, 4))).earlier, []);
+  assert.deepEqual(packWorkRows(groupWorkRows(longHops.slice(0, 10))).earlier.length > 0, true);
 });
 
 test("vendor model caches drive the picker so Sol is first and new slugs need no hand edit", () => {

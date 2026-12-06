@@ -1,6 +1,6 @@
 import { isGrokBotModel, isGrokBotUrl } from "./custom-http-identity";
 import { uid } from "./id";
-import type { CustomBot, CustomLlm, ModelInputCapabilities, ModelRoutingProfile, StoredRoutingProfile } from "./types";
+import type { CustomBot, CustomLlm, CustomModelEndpoint, ModelInputCapabilities, ModelRoutingProfile, StoredRoutingProfile } from "./types";
 
 export type RoutingScoreTriple = { intelligence: number; speed: number; cost: number };
 
@@ -255,6 +255,7 @@ export function normalizeCustomBot(raw: unknown): CustomBot | null {
     enabled: record.enabled !== false,
     ...(models ? { models } : {}),
     ...(discovered ? { discovered } : {}),
+    ...endpointFields({ model, models, baseUrl }, record.endpoints),
     ...(routingProfile ? { routingProfile } : {}),
     ...(routingProfiles ? { routingProfiles } : {}),
     // Survives the round trip, so the one-time repair stays one-time.
@@ -339,6 +340,74 @@ export function customBotServes(bot: Pick<CustomBot, "model" | "models">, model:
   return customBotModels(bot).includes(model.trim());
 }
 
+/**
+ * The host this model actually answers on.
+ *
+ * An empty or missing address is the bot's own URL. One connection can still
+ * serve every model that shares that host. An address is stored only when a
+ * model lives somewhere else, and only while that model stays approved.
+ */
+export function customEndpoint(
+  bot:
+    | {
+        baseUrl?: string;
+        contextWindow?: number;
+        credentialId?: string;
+        endpoints?: Record<string, CustomModelEndpoint>;
+      }
+    | undefined,
+  modelId: string | undefined,
+): { baseUrl: string; contextWindow?: number; credentialId?: string } {
+  const baseUrl = bot?.baseUrl?.trim() ?? "";
+  const id = modelId?.trim() ?? "";
+  const row = id ? bot?.endpoints?.[id] : undefined;
+  const override = row?.baseUrl?.trim() ?? "";
+  const contextWindow = row?.contextWindow && row.contextWindow > 0 ? row.contextWindow : bot?.contextWindow;
+  const credentialId = row?.credentialId?.trim() || bot?.credentialId;
+  return {
+    baseUrl: override || baseUrl,
+    ...(contextWindow && contextWindow > 0 ? { contextWindow } : {}),
+    ...(credentialId ? { credentialId } : {}),
+  };
+}
+
+function endpointFields(
+  bot: { model: string; models?: string[]; baseUrl?: string },
+  raw: unknown,
+): { endpoints: Record<string, CustomModelEndpoint> } | Record<string, never> {
+  const endpoints = normalizeCustomEndpoints(raw, new Set(customBotModels(bot)));
+  return endpoints ? { endpoints } : {};
+}
+
+/** Drops blank addresses and ids that are no longer approved. A key stays until a persisting vault takes it. */
+export function normalizeCustomEndpoints(
+  raw: unknown,
+  approved: ReadonlySet<string>,
+): Record<string, CustomModelEndpoint> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const next: Record<string, CustomModelEndpoint> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const id = key.trim();
+    if (!id || !approved.has(id) || !value || typeof value !== "object" || Array.isArray(value)) continue;
+    const row = value as Partial<CustomModelEndpoint>;
+    const baseUrl = typeof row.baseUrl === "string" ? row.baseUrl.trim() : "";
+    if (!baseUrl) continue;
+    const contextWindow =
+      typeof row.contextWindow === "number" && Number.isFinite(row.contextWindow) && row.contextWindow > 0
+        ? Math.round(row.contextWindow)
+        : undefined;
+    const credentialId = typeof row.credentialId === "string" ? row.credentialId.trim() : "";
+    const apiKey = typeof row.apiKey === "string" ? row.apiKey.trim() : "";
+    next[id] = {
+      baseUrl,
+      ...(contextWindow ? { contextWindow } : {}),
+      ...(credentialId ? { credentialId } : {}),
+      ...(apiKey ? { apiKey } : {}),
+    };
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
 export function normalizeCustomModelList(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const ids = [
@@ -363,6 +432,9 @@ export function applyUpdateCustomBot(
     if (typeof next.contextWindow !== "number" || !Number.isFinite(next.contextWindow) || next.contextWindow <= 0) {
       next.contextWindow = bot.contextWindow;
     }
+    const endpoints = normalizeCustomEndpoints(next.endpoints, new Set(customBotModels(next)));
+    if (endpoints) next.endpoints = endpoints;
+    else delete next.endpoints;
     return next;
   });
 }

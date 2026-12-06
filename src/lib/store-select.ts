@@ -779,6 +779,7 @@ export type SessionSetupDesk = {
   setSessionContextWindow: Store["setSessionContextWindow"];
   setSessionEnvironment: Store["setSessionEnvironment"];
   setSessionModel: Store["setSessionModel"];
+  setSessionVendor: Store["setSessionVendor"];
   setSessionRoutingMode: Store["setSessionRoutingMode"];
   openSettings: Store["openSettings"];
   refreshGrokPlan: Store["refreshGrokPlan"];
@@ -811,6 +812,7 @@ export function selectSessionSetupDesk(store: Store): SessionSetupDesk {
     setSessionContextWindow: store.setSessionContextWindow,
     setSessionEnvironment: store.setSessionEnvironment,
     setSessionModel: store.setSessionModel,
+    setSessionVendor: store.setSessionVendor,
     setSessionRoutingMode: store.setSessionRoutingMode,
     openSettings: store.openSettings,
     refreshGrokPlan: store.refreshGrokPlan,
@@ -870,6 +872,7 @@ export function sameSessionSetupDesk(left: SessionSetupDesk, right: SessionSetup
     left.setSessionContextWindow === right.setSessionContextWindow &&
     left.setSessionEnvironment === right.setSessionEnvironment &&
     left.setSessionModel === right.setSessionModel &&
+    left.setSessionVendor === right.setSessionVendor &&
     left.setSessionRoutingMode === right.setSessionRoutingMode &&
     left.openSettings === right.openSettings &&
     left.refreshGrokPlan === right.refreshGrokPlan &&

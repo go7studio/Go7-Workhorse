@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type AnimationEvent, type RefObject } from "react";
 import { WORKSHOP_UNKNOWN } from "../lib/workshop-pack";
 import { feedAge, feedTone, primaryStatus, useWorkshopLive } from "./workshop-live";
 import { Chip, Module, PaintWidget, PackCards } from "./workshop-paint";
@@ -8,7 +8,7 @@ import { BROWSER_PANE, clampPaneWidth, evenPaneWidth } from "../lib/pane";
 import { SplitHandle } from "./SplitHandle";
 import { windowDragProps } from "./window-drag";
 import { PaneAddress, PaneWebPage } from "./PaneWebPage";
-import { closeBrowserPage, isBrowserStart, isBrowserWeb, openNewBrowserTab, requestBrowserAdd, selectBrowserPage, setBrowserHost, setBrowserSlot, subscribeBrowserWidth, useBrowserSnap, type BrowserAdd } from "./pane-browser";
+import { closeBrowserPage, isBrowserStart, isBrowserWeb, openNewBrowserTab, requestBrowserAdd, selectBrowserPage, setBrowserHost, setBrowserSlot, subscribeBrowserWidth, useBrowserSnap, type BrowserAdd, type BrowserPage } from "./pane-browser";
 
 /** Rail view state is local to this window. It is never journaled with the desk. */
 const VIEW_KEY = "workhorse.workshop-rail";
@@ -224,6 +224,12 @@ export function WorkshopRail() {
   const manageOpenerRef = useRef<HTMLButtonElement | null>(null);
   const prevPhaseRef = useRef<RailMotion["phase"]>("shut");
   const animToken = useRef(0);
+  const heldColumn = useRef<{ pages: BrowserPage[]; workshop: boolean; activeId: string } | null>(null);
+  const closingRef = useRef(false);
+  const columnOpenRef = useRef(false);
+  const closeTimer = useRef(0);
+  const closeToken = useRef(0);
+  const [closeGen, setCloseGen] = useState(0);
   const openManage = useCallback((opts?: { availableFirst?: boolean }) => {
     setAvailableFirst(opts?.availableFirst === true);
     setManageOpen(true);
@@ -242,12 +248,40 @@ export function WorkshopRail() {
     setMotion({ phase: "open", width });
     update({ browserWidth: width });
   }, [update]);
-  const browser = useBrowserSnap();
+  const live = useBrowserSnap();
   const on = packs.filter((pack) => pack.on);
   // The column width is the same kind of track as the sidebar. The aside fills it.
   const dragWidth =
-    (on.length === 0 && (browser.pages.length > 0 || browser.workshop)) ||
-    (on.length > 0 && browser.pages.length > 0);
+    (on.length === 0 && (live.pages.length > 0 || live.workshop)) ||
+    (on.length > 0 && live.pages.length > 0);
+  const reducedMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (dragWidth) {
+    heldColumn.current = { pages: live.pages, workshop: live.workshop, activeId: live.activeId };
+  } else if (reducedMotion) {
+    heldColumn.current = null;
+  }
+  const closing = !dragWidth && heldColumn.current != null;
+  closingRef.current = closing;
+  columnOpenRef.current = dragWidth;
+  const held = heldColumn.current;
+  // Pages stay on screen for the close. The live snap is already empty, so the header light is off.
+  const browser = closing && held
+    ? { ...live, pages: held.pages, workshop: held.workshop, activeId: held.activeId }
+    : live;
+  const releaseColumn = useCallback(() => {
+    if (columnOpenRef.current) return;
+    closeToken.current += 1;
+    if (closeTimer.current) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = 0;
+    }
+    heldColumn.current = null;
+    setCloseGen((n) => n + 1);
+  }, []);
+  const onColumnAnimationEnd = (event: AnimationEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget || event.animationName !== "browser-pane-out" || !closingRef.current) return;
+    releaseColumn();
+  };
   const phase = dragWidth ? "open" : "shut";
   const startWidth = phase === "open" && on.length > 0 ? (view.expanded ? EXPANDED_RAIL : COLLAPSED_RAIL) : 0;
   const liveWidth = motion.phase === phase ? motion.width : startWidth;
@@ -258,10 +292,34 @@ export function WorkshopRail() {
     const workspace = document.querySelector(".workspace");
     if (!(workspace instanceof HTMLElement)) return;
     if (!dragWidth) {
+      // Activity keeps the drawer mounted and eases it shut. The track uses that same clock.
+      if (closing) {
+        workspace.classList.add("is-browser-open");
+        workspace.classList.remove("is-browser-snap");
+        workspace.style.setProperty("--browser-track", "0px");
+        if (!closeTimer.current) {
+          const token = closeToken.current;
+          closeTimer.current = window.setTimeout(() => {
+            closeTimer.current = 0;
+            if (closeToken.current !== token || columnOpenRef.current) return;
+            releaseColumn();
+          }, 280);
+        }
+        return;
+      }
+      if (closeTimer.current) {
+        window.clearTimeout(closeTimer.current);
+        closeTimer.current = 0;
+      }
       workspace.classList.remove("is-browser-open", "is-browser-snap");
       workspace.style.removeProperty("--browser");
       workspace.style.removeProperty("--browser-track");
       return;
+    }
+    if (closeTimer.current) {
+      closeToken.current += 1;
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = 0;
     }
     workspace.classList.add("is-browser-open");
     if (snapped) workspace.classList.add("is-browser-snap");
@@ -271,7 +329,7 @@ export function WorkshopRail() {
       void workspace.offsetWidth;
       workspace.classList.remove("is-browser-snap");
     }
-  }, [dragWidth, liveWidth, phase, startWidth]);
+  }, [closing, closeGen, dragWidth, liveWidth, phase, releaseColumn, startWidth]);
   useEffect(() => {
     if (!dragWidth) return;
     const workspace = document.querySelector(".workspace");
@@ -330,7 +388,7 @@ export function WorkshopRail() {
     const active = tabs.some((tab) => tab.id === browser.activeId) ? browser.activeId : tabs[0]?.id ?? "start";
     return (
       <>
-        <aside className="workshop-rail is-expanded is-browser" aria-label="Browser">
+        <aside className={`workshop-rail is-expanded is-browser${closing ? " is-closing" : ""}`} aria-label="Browser" inert={closing || undefined} onAnimationEnd={onColumnAnimationEnd}>
           <SplitHandle
             value={view.browserWidth}
             onChange={resizeBrowser}
@@ -436,8 +494,10 @@ export function WorkshopRail() {
   return (
     <>
       <aside
-        className={`workshop-rail is-expanded${browserSized ? " is-browser" : ""}`}
+        className={`workshop-rail is-expanded${browserSized ? " is-browser" : ""}${closing ? " is-closing" : ""}`}
         aria-label="Workshop rail"
+        inert={closing || undefined}
+        onAnimationEnd={onColumnAnimationEnd}
       >
         {browserSized ? (
           <SplitHandle

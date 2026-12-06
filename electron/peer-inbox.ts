@@ -37,6 +37,12 @@ export type PeerAction =
   | "resize-browser"
   /** Open a local picture in the photo editor. The message is the file path. */
   | "open-media"
+  /** Open a local gif or video in the browser pane. The message is the file path. */
+  | "open-clip"
+  /** Show a chat by id or title so a landing check can run without a click. */
+  | "select-chat"
+  /** Put text in the unsent composer. name "pick" fills the highlighted slash command. */
+  | "draft"
   /** List non-LLM external API tool connectors enabled for the caller runtime (no secrets). */
   | "list-api-tools"
   /** Execute a configured non-LLM external API tool connector action using main-process vault credentials. */

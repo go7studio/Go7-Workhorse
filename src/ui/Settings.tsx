@@ -439,7 +439,7 @@ export function Settings() {
                     <em>
                       {isGrokBotUrl(bot.baseUrl) && !store.grokBotWakeStatus?.ready
                         ? "Finish instant chat"
-                        : bot.model}
+                        : customBotModels(bot).join(" / ")}
                     </em>
                   </button>
                 </div>
@@ -1240,6 +1240,7 @@ function CustomBotDetail({
           contextWindow: bot.contextWindow,
           models: bot.models,
           discovered: bot.discovered,
+          endpoints: bot.endpoints,
         }}
         identityOnly={isGrokBotUrl(bot.baseUrl)}
         onChange={(patch) => {

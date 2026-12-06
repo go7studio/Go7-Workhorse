@@ -26,7 +26,8 @@ import { flushSync } from "react-dom";
 import { claudeAuthFailure } from "./claude-auth-failure";
 import { StoreContext, StoreRuntimeContext, useStoreSelector } from "./store-context";
 export { useStore, useStoreReader, useStoreSelector } from "./store-context";
-import { commandContinuesToVendor, commandsForSession, matchCommand } from "./commands";
+import { commandContinuesToVendor, commandsForSession, filterPalette, insertSlashCommand, matchCommand, slashTokenAtCaret } from "./commands";
+import { driveComposer } from "./composer-drive";
 import {
   BLENDER_OFF_NOTE,
   BLENDER_ON_NOTE,
@@ -35,7 +36,11 @@ import {
   presetOn,
   withPreset,
 } from "./environment-presets";
-import { browserDebugSnap, openNewBrowserTab, requestBrowserAdd, type BrowserAdd } from "../ui/pane-browser";
+import { browserDebugSnap, closeBrowser, openNewBrowserTab, requestBrowserAdd, type BrowserAdd } from "../ui/pane-browser";
+import { openPaneMedia } from "../ui/pane-media";
+import { rememberWorkedOpen } from "../ui/worked-open";
+import { landingSettled, transcriptLandingGap } from "./transcript-scroll";
+import { looksLikePaneMedia } from "./pane-media";
 import { applyGoalIdleAndQueue, isWorkhorseGoalControl, isWorkhorseGoalIntent, parseGoalInput, parseGrokGoalLine } from "./goal";
 import { nextGoalForSend, planHaltForward, prepareVendorSend, shouldIgnoreRedirectedCancel, vendorTerminalAction } from "./vendor-send";
 import { customReplaySlice, sanitizeCustomHistoryMessages } from "./custom-history";
@@ -129,11 +134,20 @@ import {
   botFromDraft,
   customBotForSession,
   customBotServes,
+  customEndpoint,
   draftReady,
   EMPTY_CUSTOM_DRAFT,
   normalizeCustomModelList,
 } from "./custom-bots";
 import { customSlotDrops, deskAfterCustomBotDeleted, deskAfterCustomBotEnabled } from "./custom-slot";
+import {
+  EMPTY_BOT_SEATS,
+  noteBotSeat,
+  normalizeBotSeats,
+  rememberedVendorModel,
+  replyForBot,
+  withBotContext,
+} from "./bot-seats";
 import {
   DEFAULT_CHOICE,
   applyVendorCatalog,
@@ -141,6 +155,7 @@ import {
   contextWindowsFor,
   defaultModel,
   findChoice,
+  findModel,
   modelName,
   normalizeModelId,
   parseEffort,
@@ -587,6 +602,7 @@ const EMPTY: AppState = {
   sidebarWidth: SIDEBAR_PANE.fallback,
   threadWidth: THREAD_PANE.fallback,
   lastModel: DEFAULT_CHOICE,
+  botSeats: EMPTY_BOT_SEATS,
   externalTasks: emptyTaskStore(),
 };
 
@@ -610,6 +626,8 @@ export type Store = AppState & {
   retainChatPreview: (sessionId: string) => void;
   summarizeLineup: (sessionId: string) => void;
   setSessionModel: (provider: ProviderId, model: string, customBotId?: string) => void;
+  /** Provider button. Returns to that bot's last model and reply settings. */
+  setSessionVendor: (provider: ProviderId, customBotId?: string) => void;
   setSessionRoutingMode: (mode: "auto" | "manual") => void;
   setCrewMode: (modes: CrewMode[] | undefined) => void;
   setMissionCaps: (caps: MissionCaps | undefined) => void;
@@ -1163,6 +1181,7 @@ function hydrate(value: unknown, liveRunIds?: ReadonlySet<string>): AppState {
     sidebarWidth: clampPaneWidth((record as { sidebarWidth?: unknown }).sidebarWidth, SIDEBAR_PANE),
     threadWidth: clampPaneWidth((record as { threadWidth?: unknown }).threadWidth, THREAD_PANE),
     lastModel: normalizeChoice(record.lastModel),
+    botSeats: normalizeBotSeats((record as { botSeats?: unknown }).botSeats),
     externalTasks: reconcileTaskStoreOnRestart(normalizeTaskStore((record as { externalTasks?: unknown }).externalTasks)),
     theme: isTheme(record.theme) ? record.theme : "system",
     themeReturn: isConcreteTheme(record.themeReturn) ? record.themeReturn : undefined,
@@ -2180,27 +2199,55 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const bot = current.settings.customBots.find((item) => item.id === botId);
       if (!bot || !customBotServes(bot, model)) return;
     }
-    const effort = withEffort(provider, model, session.effort);
+    // A hidden worker keeps the effort it was given. A visible chat restores
+    // the bot it is moving to, after the one it is leaving has been saved.
+    const remember = session.hidden !== true;
+    const booked = remember ? noteBotSeat(current.botSeats, session) : current.botSeats;
+    const arrival = remember
+      ? replyForBot(booked, session, { provider, model, customBotId: botId, effort: null })
+      : { effort: withEffort(provider, model, session.effort) };
     const switched =
       session.provider !== provider ||
       session.customBotId !== botId ||
       session.model !== model ||
-      session.effort !== effort;
+      session.effort !== arrival.effort ||
+      (remember && Boolean(session.fastMode) !== (arrival.fastMode === true));
     if (switched) {
       // One router for every vendor: this and the mode, sandbox and network
       // switches below had copies with no Cursor branch, so a Cursor run kept
       // going on the model or the access the person had just taken from it.
       cancelVendorSession(session);
     }
+    const grokWindow: { current: { sessionId: string; tokens: number } | null } = { current: null };
     setState((latest) => {
       const live = latest.sessions.find((item) => item.id === latest.activeSessionId);
       if (!live) return latest;
-      const nextEffort = withEffort(provider, model, live.effort);
-      const next = applySessionModelChange(live, { provider, model, effort: nextEffort, customBotId: botId });
+      if (provider === "custom" && botId) {
+        const bot = latest.settings.customBots.find((item) => item.id === botId);
+        if (!bot || !customBotServes(bot, model)) return latest;
+      }
+      const rememberLive = live.hidden !== true;
+      const bookedLive = rememberLive ? noteBotSeat(latest.botSeats, live) : latest.botSeats;
+      const arrivalLive = rememberLive
+        ? replyForBot(bookedLive, live, { provider, model, customBotId: botId, effort: null })
+        : { effort: withEffort(provider, model, live.effort) };
+      const next = applySessionModelChange(live, {
+        provider,
+        model,
+        effort: arrivalLive.effort,
+        customBotId: botId,
+        ...(rememberLive ? { fastMode: arrivalLive.fastMode === true } : {}),
+      });
+      const replied = rememberLive ? withBotContext(next, arrivalLive.contextWindow) : next;
       const modelAlways = computerModelIsAlways(latest.settings.computerAlways, provider, model, botId);
-      const seated = modelAlways ? { ...next, computer: "on" as const, computerHold: undefined } : next;
+      const seated = modelAlways ? { ...replied, computer: "on" as const, computerHold: undefined } : replied;
+      if (rememberLive && seated.provider === "grok") {
+        const tokens = contextWindowFor("grok", seated.model, undefined, undefined, seated.contextWindow);
+        if (tokens > 0) grokWindow.current = { sessionId: seated.id, tokens };
+      }
       const nextState = {
         ...latest,
+        botSeats: rememberLive ? noteBotSeat(bookedLive, seated) : latest.botSeats,
         lastModel: rememberLastModel(latest.lastModel, seated),
         sessions: latest.sessions.map((item) =>
           item.id === live.id ? { ...seated, routingMode: "manual" as const, routingDecision: undefined } : item,
@@ -2209,7 +2256,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       stateRef.current = nextState;
       return nextState;
     });
+    if (grokWindow.current) {
+      void window.workhorse?.grokContextWindow?.(grokWindow.current.sessionId, grokWindow.current.tokens);
+    }
   }, []);
+
+  const setSessionVendor = useCallback((provider: ProviderId, customBotId?: string) => {
+    if (provider === "gemini") return;
+    const current = stateRef.current;
+    const session = current.sessions.find((item) => item.id === current.activeSessionId);
+    if (!session) return;
+    const botId = provider === "custom" ? customBotId?.trim() : undefined;
+    if (provider === "custom" && !botId) return;
+    const already =
+      session.routingMode !== "auto" &&
+      session.provider === provider &&
+      (session.customBotId || undefined) === botId;
+    if (already) return;
+    let model = rememberedVendorModel(current.botSeats, provider, botId);
+    if (provider === "custom") {
+      const bot = current.settings.customBots.find((item) => item.id === botId);
+      if (!bot) return;
+      // No memory yet: keep a model this connection already serves, so the
+      // first return does not demote a chat onto the bot's default.
+      if (!model || !customBotServes(bot, model)) {
+        model = customBotServes(bot, session.model) ? session.model : bot.model;
+      }
+    } else if (!model || !findModel(provider, model)) {
+      model = defaultModel(provider).id;
+    }
+    setSessionModel(provider, model, botId);
+  }, [setSessionModel]);
 
   const setSessionRoutingMode = useCallback((mode: "auto" | "manual") => {
     setState((current) => ({
@@ -2255,11 +2332,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState((current) => {
       const session = current.sessions.find((item) => item.id === current.activeSessionId);
       if (!session || !withEffort(session.provider, session.model, effort)) return current;
+      const seated = { ...session, effort };
       return {
         ...current,
+        botSeats: session.hidden ? current.botSeats : noteBotSeat(current.botSeats, seated),
         lastModel: rememberLastModel(current.lastModel, session, { effort }),
         sessions: current.sessions.map((item) =>
-          item.id === session.id ? { ...item, effort } : item,
+          item.id === session.id ? seated : item,
         ),
       };
     });
@@ -2284,25 +2363,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
       return {
         ...latest,
+        botSeats: live.hidden ? latest.botSeats : noteBotSeat(latest.botSeats, next),
         sessions: latest.sessions.map((item) => (item.id === live.id ? next : item)),
       };
     });
   }, []);
 
   const setSessionContextWindow = useCallback((tokens: number) => {
+    const pick = Math.round(tokens);
+    const session = stateRef.current.sessions.find((item) => item.id === stateRef.current.activeSessionId);
+    if (!session) return;
+    if (!contextWindowsFor(session.provider, session.model).includes(pick)) return;
+    if (session.contextWindow === pick) return;
+    const sessionId = session.id;
+    const tellGrok = session.provider === "grok";
     setState((current) => {
-      const session = current.sessions.find((item) => item.id === current.activeSessionId);
-      if (!session) return current;
-      const pick = Math.round(tokens);
-      if (!contextWindowsFor(session.provider, session.model).includes(pick)) return current;
-      if (session.contextWindow === pick) return current;
+      const live = current.sessions.find((item) => item.id === sessionId);
+      if (!live) return current;
+      if (!contextWindowsFor(live.provider, live.model).includes(pick)) return current;
+      if (live.contextWindow === pick) return current;
+      const seated = { ...live, contextWindow: pick };
       return {
         ...current,
+        botSeats: live.hidden ? current.botSeats : noteBotSeat(current.botSeats, seated),
         sessions: current.sessions.map((item) =>
-          item.id === session.id ? { ...item, contextWindow: pick } : item,
+          item.id === live.id ? seated : item,
         ),
       };
     });
+    if (tellGrok) void window.workhorse?.grokContextWindow?.(sessionId, pick);
   }, []);
 
   const setSessionEnvironment = useCallback(async (kind: "local" | "worktree") => {
@@ -4137,6 +4226,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!custom.apiKey?.trim() || !custom.baseUrl?.trim()) {
             throw new Error("Create this bot in Settings first.");
           }
+          const target = customEndpoint(custom, session.model || custom.model);
           const replay = messagesForPortableReplay(working, session.contextCheckpoint);
           const prior = options?.replaceUserId ? replay.slice(0, -1) : replay;
           const history = sanitizeCustomHistoryMessages(prior);
@@ -4168,7 +4258,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             spawnNames: spawnAllowlistNames(session.spawnAllowlist, stateRef.current.settings),
             customBotId: session.customBotId ?? ("id" in custom ? custom.id : undefined),
             config: {
-              baseUrl: custom.baseUrl,
+              baseUrl: target.baseUrl || custom.baseUrl,
               apiKey: custom.apiKey,
               model: session.model || custom.model,
               api: "api" in custom ? custom.api : undefined,
@@ -5336,6 +5426,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             if (!custom.apiKey?.trim() || !custom.baseUrl?.trim()) {
               throw new Error("Custom model is not connected yet");
             }
+            const target = customEndpoint(custom, session.model || custom.model);
             const result = await window.workhorse.customPrompt({
               sessionId: session.id,
               projectId: session.projectId ?? undefined,
@@ -5357,7 +5448,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 contextWindowFor(
                   "custom",
                   session.model || custom.model,
-                  custom.contextWindow,
+                  target.contextWindow ?? custom.contextWindow,
                   session.customBotId ?? ("id" in custom ? custom.id : undefined),
                   session.contextWindow,
                 ),
@@ -5373,7 +5464,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               spawnNames: spawnAllowlistNames(session.spawnAllowlist, snapshot.settings),
               customBotId: session.customBotId ?? ("id" in custom ? custom.id : undefined),
               config: {
-                baseUrl: custom.baseUrl,
+                baseUrl: target.baseUrl || custom.baseUrl,
                 apiKey: custom.apiKey,
                 model: session.model || custom.model,
                 api: custom.api,
@@ -5414,6 +5505,173 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const latest = stateRef.current;
           if (payload.mode === "bots") {
             const action = payload.action ?? (payload.message === "create" || payload.message === "delete" ? payload.message : "list");
+            if (action === "draft") {
+              const typed = payload.message === "draft" ? "" : payload.message;
+              const project = latest.projects.find((item) => Boolean(projectFolderPaths(item, folderExists)[0])) ?? null;
+              if (!project) {
+                await replyAsk({ error: "No project has a linked folder." });
+                return;
+              }
+              let session = latest.sessions.find((item) => item.projectId === project.id && item.title === "Slash preview" && !item.parentId);
+              let sessions = latest.sessions;
+              if (!session) {
+                const provider = "grok" as const;
+                const model = defaultModel(provider).id;
+                const seat = inboundAccess({ desk: latest.settings.access });
+                const opened = openDraft(latest.sessions, {
+                  id: uid("sess"),
+                  projectId: project.id,
+                  provider,
+                  model,
+                  effort: withEffort(provider, model, null),
+                  title: "Slash preview",
+                  mode: seat.mode,
+                  sandbox: seat.sandbox,
+                  environment: { kind: "local" },
+                  securityPolicy: { network: "allowed", root: "allowed" },
+                  status: "idle",
+                  contextUsed: 0,
+                  messages: [],
+                  routingMode: "manual",
+                });
+                session = opened.session;
+                sessions = opened.sessions;
+              }
+              const palette = commandsForSession(session, deskSkillsRef.current);
+              const token = slashTokenAtCaret(typed, typed.length);
+              const shown = token ? filterPalette(token.query, palette) : [];
+              let text = typed;
+              let caret = typed.length;
+              let command: string | null = null;
+              if (payload.name === "pick") {
+                const chosen = shown[0];
+                if (!token || !chosen) {
+                  await replyAsk({ error: "No slash command is highlighted." });
+                  return;
+                }
+                const applied = insertSlashCommand(typed, token, chosen.name);
+                text = applied.value;
+                caret = applied.caret;
+                command = chosen.name;
+              }
+              const driven = driveComposer({ sessionId: session.id, text, caret });
+              const next = {
+                ...latest,
+                sessions: sessions.map((item) => (item.id === session.id ? { ...item, composerDraft: text } : item)),
+                activeProjectId: project.id,
+                activeSessionId: session.id,
+                panel: null as null,
+                sheet: null as null,
+              };
+              stateRef.current = next;
+              flushSync(() => setState(next));
+              setComposerDraft(session.id, text, [], true);
+              await new Promise((resolve) => window.setTimeout(resolve, 240));
+              await replyAsk({
+                text: JSON.stringify({
+                  ok: true,
+                  sessionId: session.id,
+                  text,
+                  caret,
+                  command,
+                  matches: shown.slice(0, 6).map((item) => item.name),
+                  messages: session.messages.length,
+                  drive: driven.id,
+                }),
+              });
+              return;
+            }
+            if (action === "select-chat") {
+              const query = (payload.message === "select-chat" ? payload.chat || payload.name || "" : payload.message).trim();
+              const folded = query.toLowerCase();
+              const session = !query
+                ? undefined
+                : latest.sessions.find((item) => item.id === query)
+                  ?? latest.sessions.find((item) => item.title.toLowerCase() === folded && !item.parentId)
+                  ?? latest.sessions.find((item) => item.title.toLowerCase() === folded)
+                  ?? latest.sessions.find((item) => item.title.toLowerCase().includes(folded) && !item.parentId);
+              if (!session) {
+                await replyAsk({ error: "No chat matches that name." });
+                return;
+              }
+              const mode = (payload.name || "").trim();
+              if (mode === "worked" || mode === "shut") {
+                for (const message of session.messages) {
+                  if (message.role === "assistant") rememberWorkedOpen(session.id, message.id, mode === "worked");
+                }
+              }
+              const next = {
+                ...latest,
+                sessions: latest.sessions,
+                activeProjectId: session.projectId,
+                activeSessionId: session.id,
+                panel: null as null,
+                sheet: null as null,
+              };
+              stateRef.current = next;
+              flushSync(() => setState(next));
+              const marks = mode === "fast" ? [40] : [40, 180, 420, 700, 1100];
+              const samples: Array<Record<string, unknown>> = [];
+              let waited = 0;
+              for (const mark of marks) {
+                await new Promise((resolve) => window.setTimeout(resolve, mark - waited));
+                waited = mark;
+                const el = document.querySelector(".transcript");
+                if (!(el instanceof HTMLElement)) {
+                  samples.push({ at: mark, gap: null, settled: false });
+                  continue;
+                }
+                const gap = transcriptLandingGap(el);
+                samples.push({
+                  at: mark,
+                  gap,
+                  settled: landingSettled(gap),
+                  following: el.classList.contains("follow-latest"),
+                  height: el.scrollHeight,
+                  view: el.clientHeight,
+                  openWorks: el.querySelectorAll("details.work-pop[open]").length,
+                  openFolds: el.querySelectorAll("details.work-fold[open]").length,
+                });
+              }
+              const settled = samples.length > 0 && samples.every((sample) => sample.settled === true);
+              await replyAsk({
+                text: JSON.stringify({
+                  ok: true,
+                  sessionId: session.id,
+                  title: session.title,
+                  mode: mode || "plain",
+                  settled,
+                  samples,
+                }),
+              });
+              return;
+            }
+            if (action === "open-clip") {
+              const file = (payload.message === "open-clip" ? payload.chat || "" : payload.message).trim();
+              if (!file || !looksLikePaneMedia(file)) {
+                await replyAsk({ error: "Give a local gif, picture, or video path." });
+                return;
+              }
+              const session = latest.sessions.find((item) => item.id === latest.activeSessionId) ?? null;
+              const project = latest.projects.find((item) => item.id === (session?.projectId ?? latest.activeProjectId));
+              const cwd = callerExecutionFolder(session, primaryFolder(project, folderExists)?.path ?? "");
+              const opened = openPaneMedia(file, { cwd, vendorSessionId: session?.vendorSessionId });
+              if (!opened) {
+                await replyAsk({ error: "That path is not a picture or a clip." });
+                return;
+              }
+              await new Promise((resolve) => window.setTimeout(resolve, 800));
+              await replyAsk({
+                text: JSON.stringify({
+                  ok: true,
+                  path: opened.path,
+                  title: opened.title,
+                  kind: opened.kind,
+                  ...browserDebugSnap(),
+                }),
+              });
+              return;
+            }
             if (action === "list") {
               const catalog = deskCallCatalog({
                 settings: latest.settings,
@@ -5487,9 +5745,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 await replyAsk({ text: JSON.stringify({ ok: true, opened: "start", ...browserDebugSnap() }) });
                 return;
               }
+              if (kind === "close") {
+                closeBrowser();
+                await replyAsk({ text: JSON.stringify({ ok: true, opened: "close", ...browserDebugSnap() }) });
+                return;
+              }
               const kinds: BrowserAdd[] = ["review", "terminal", "preview", "blender", "workshop"];
               if (!kinds.includes(kind as BrowserAdd)) {
-                await replyAsk({ error: "name must be start, review, terminal, preview, blender, or workshop" });
+                await replyAsk({ error: "name must be start, close, review, terminal, preview, blender, or workshop" });
                 return;
               }
               requestBrowserAdd(kind as BrowserAdd);
@@ -11338,6 +11601,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       retainChatPreview,
       summarizeLineup,
       setSessionModel,
+      setSessionVendor,
       setSessionRoutingMode,
       setCrewMode,
       setMissionCaps,
@@ -11511,6 +11775,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       retainChatPreview,
       summarizeLineup,
       setSessionModel,
+      setSessionVendor,
       setSessionRoutingMode,
       setCrewMode,
       setMissionCaps,

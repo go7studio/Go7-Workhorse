@@ -1,7 +1,8 @@
 import { peelAskMarkup, peelThinkTags } from "../src/lib/markdown";
 import type { ChatImage, EffortLevel, ModelInputCapabilities } from "../src/lib/types";
 import { grokBotSessionUser } from "../src/lib/grok-bot-shim";
-import { attachmentPromptBlock, isPicture } from "../src/lib/images";
+import { readImagesForTextModel } from "./image-text";
+import { attachmentTextForModel, isPicture } from "../src/lib/images";
 import { inferCustomApi, type CustomApiKind } from "./custom-login";
 import { contextFromModelList, knownContextWindow as catalogContextWindow } from "../src/lib/provider-catalog";
 import fs from "node:fs";
@@ -204,6 +205,16 @@ export function redactSecrets(text: string): string {
   return next.replace(OPAQUE_RUN, (run) => (DENSE_RUN.test(run) ? "[redacted]" : run));
 }
 
+/** llama.cpp says this when the loaded model has no vision projector. */
+export function hostRefusedImages(detail: string): boolean {
+  return /image input is not supported|mmproj/i.test(detail);
+}
+
+function payloadCarriesImage(payload: Record<string, unknown>): boolean {
+  const raw = JSON.stringify(payload);
+  return raw.includes("\"image_url\"") || raw.includes("\"type\":\"image\"");
+}
+
 export function customHttpErrorMessage(status: number, detail = ""): string {
   const said = redactSecrets(detail.trim().replace(/\s+/g, " ")).slice(0, 180);
   const cause =
@@ -295,9 +306,22 @@ function imageBlock(image: ChatImage): Record<string, unknown> {
   };
 }
 
+function joinedRead(attachment: ChatImage, reads?: ReadonlyMap<string, string>): string | undefined {
+  if (!reads) return undefined;
+  const parts: string[] = [];
+  const own = reads.get(attachment.id);
+  if (own?.trim()) parts.push(own.trim());
+  for (const frame of attachment.derivedImages ?? []) {
+    const text = reads.get(frame.id)?.trim();
+    if (text) parts.push(text);
+  }
+  return parts.join("\n");
+}
+
 function anthropicAttachmentBlocks(
   attachment: ChatImage,
   inputs?: Partial<ModelInputCapabilities>,
+  reads?: ReadonlyMap<string, string>,
 ): Record<string, unknown>[] {
   const allowImages = inputs?.images !== false;
   if (isPicture(attachment) && attachment.data && allowImages) {
@@ -320,7 +344,7 @@ function anthropicAttachmentBlocks(
     }];
   }
   return [
-    { type: "text", text: attachmentPromptBlock(attachment) },
+    { type: "text", text: attachmentTextForModel(attachment, allowImages, joinedRead(attachment, reads)) },
     ...(attachment.text ? [{ type: "text", text: attachment.text }] : []),
     ...(allowImages ? (attachment.derivedImages ?? []).filter((frame) => frame.data).map(imageBlock) : []),
   ];
@@ -329,6 +353,7 @@ function anthropicAttachmentBlocks(
 function openAiAttachmentBlocks(
   attachment: ChatImage,
   inputs?: Partial<ModelInputCapabilities>,
+  reads?: ReadonlyMap<string, string>,
 ): Record<string, unknown>[] {
   const allowImages = inputs?.images !== false;
   if (isPicture(attachment) && attachment.data && allowImages) {
@@ -349,7 +374,7 @@ function openAiAttachmentBlocks(
     if (format) return [{ type: "input_audio", input_audio: { data: attachment.data, format } }];
   }
   return [
-    { type: "text", text: attachmentPromptBlock(attachment) },
+    { type: "text", text: attachmentTextForModel(attachment, allowImages, joinedRead(attachment, reads)) },
     ...(attachment.text ? [{ type: "text", text: attachment.text }] : []),
     ...(allowImages
       ? (attachment.derivedImages ?? []).filter((frame) => frame.data).map((frame) => ({
@@ -404,6 +429,7 @@ export function buildAnthropicBody(input: {
   tools?: CustomHttpTool[];
   role?: import("../src/lib/workhorse-rules").DeskRole;
   inputs?: Partial<ModelInputCapabilities>;
+  reads?: ReadonlyMap<string, string>;
 }): Record<string, unknown> {
   const messages: { role: "user" | "assistant"; content: unknown }[] = input.messages
     .filter((item) => item.role === "user" || item.role === "assistant")
@@ -440,7 +466,7 @@ export function buildAnthropicBody(input: {
       }
       const blocks: Record<string, unknown>[] = [];
       if (item.text.trim()) blocks.push({ type: "text", text: item.text });
-      for (const image of item.images ?? []) blocks.push(...anthropicAttachmentBlocks(image, input.inputs));
+      for (const image of item.images ?? []) blocks.push(...anthropicAttachmentBlocks(image, input.inputs, input.reads));
       return { role: "user", content: blocks.length > 0 ? blocks : [{ type: "text", text: item.text || "" }] };
     });
   markPriorTurnCache(messages);
@@ -481,6 +507,7 @@ export function buildOpenAiBody(input: {
   tools?: CustomHttpTool[];
   role?: import("../src/lib/workhorse-rules").DeskRole;
   inputs?: Partial<ModelInputCapabilities>;
+  reads?: ReadonlyMap<string, string>;
   user?: string;
 }): Record<string, unknown> {
   const messages: Record<string, unknown>[] = [];
@@ -528,7 +555,7 @@ export function buildOpenAiBody(input: {
     }
     const parts: Record<string, unknown>[] = [];
     if (item.text.trim()) parts.push({ type: "text", text: item.text });
-    for (const image of item.images ?? []) parts.push(...openAiAttachmentBlocks(image, input.inputs));
+    for (const image of item.images ?? []) parts.push(...openAiAttachmentBlocks(image, input.inputs, input.reads));
     messages.push({
       role: "user",
       content: parts.length > 1 || (item.images?.length ?? 0) > 0 ? parts : item.text || "",
@@ -1008,10 +1035,13 @@ export async function streamCustomHttp(
   if (!apiKey || !model || !baseUrl) throw new Error(CUSTOM_NOT_CONFIGURED);
   const api = resolveCustomApi(config);
   const url = customMessagesUrl(baseUrl, api);
-  const body =
-    api === "openai-completions"
-      ? buildOpenAiBody({ model, messages: input.messages, preface: input.preface, effort: input.effort, baseUrl, maxTokens: input.maxTokens, tools: input.tools, role: input.role, inputs: config.inputs, user: grokBotSessionUser(baseUrl, input.sessionUser, shim?.port) })
-      : buildAnthropicBody({ model, messages: input.messages, preface: input.preface, effort: input.effort, maxTokens: input.maxTokens, tools: input.tools, role: input.role, inputs: config.inputs });
+  const bodyFor = async (inputs: CustomHttpConfig["inputs"]) => {
+    const reads = await readImagesForTextModel(input.messages, inputs);
+    return api === "openai-completions"
+      ? buildOpenAiBody({ model, messages: input.messages, preface: input.preface, effort: input.effort, baseUrl, maxTokens: input.maxTokens, tools: input.tools, role: input.role, inputs, reads, user: grokBotSessionUser(baseUrl, input.sessionUser, shim?.port) })
+      : buildAnthropicBody({ model, messages: input.messages, preface: input.preface, effort: input.effort, maxTokens: input.maxTokens, tools: input.tools, role: input.role, inputs, reads });
+  };
+  const body = await bodyFor(config.inputs);
 
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -1027,6 +1057,7 @@ export async function streamCustomHttp(
   const run = async (
     payload: Record<string, unknown>,
     attempt = 0,
+    imagesStripped = false,
   ): Promise<{ text: string; thought?: string; thinking?: CustomThinkingBlock[]; usage?: CustomHttpUsage; toolUses?: CustomToolUse[]; stopReason?: string }> => {
     const attemptController = new AbortController();
     let onCallerAbort: (() => void) | undefined;
@@ -1106,6 +1137,16 @@ export async function streamCustomHttp(
       }
       if (!response.ok) {
         const detail = (await response.text().catch(() => "")).slice(0, 400);
+        /*
+         * A text checkpoint answers 500 "image input is not supported" (and
+         * names mmproj) when the desk sent a picture. Drop the pixels and
+         * ask once more, with a line that says they were not sent. A second
+         * refusal is the host's real answer.
+         */
+        if (!imagesStripped && hostRefusedImages(detail) && payloadCarriesImage(payload)) {
+          clearIdle();
+          return run(await bodyFor({ ...config.inputs, images: false }), attempt, true);
+        }
         throw new Error(customHttpErrorMessage(response.status, detail));
       }
       if (!response.body) throw new Error("Custom model returned no body");

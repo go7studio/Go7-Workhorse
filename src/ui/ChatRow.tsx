@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { chatHasRunningBackgroundBrowser } from "../lib/background-browser";
-import { lastTalkedAt } from "../lib/chats";
+import { noteSidebarLive, sidebarTalkedAt } from "../lib/chats";
 import type { MissionRowLook } from "../lib/lineup";
 import { clampMenuPosition } from "../lib/edit-menu";
 import { formatChatSidebar } from "../lib/session";
@@ -12,7 +12,7 @@ import type { Store } from "../lib/store";
 import type { ChatLink } from "../lib/tool-labels";
 import type { Project, Session, Settings } from "../lib/types";
 import { TimeStamp } from "./TimeStamp";
-import { crewTurnInFlight } from "../lib/crew-live";
+import { crewTurnInFlight, vendorTurnWorking } from "../lib/crew-live";
 import { HorseStatus } from "./HorseStatus";
 
 export type CrewDotKind = "working" | "failed" | "stopped" | "needs-you" | "idle";
@@ -188,7 +188,9 @@ export function ChatRow({
     setRenaming(false);
   };
 
-  const talkedAt = lastTalkedAt(session);
+  const clockLive = vendorTurnWorking(session) || Boolean(mission?.running);
+  noteSidebarLive(session.id, clockLive);
+  const talkedAt = sidebarTalkedAt(session);
   const browserLive = chatHasRunningBackgroundBrowser(session.backgroundBrowsers);
 
   return (
@@ -262,7 +264,7 @@ export function ChatRow({
               {browserLive ? <span className="row-state"> · Browser</span> : null}
             </span>
           </span>
-          <TimeStamp at={talkedAt} className="row-talked" />
+          <TimeStamp at={talkedAt} live={clockLive} className="row-talked" />
         </button>
       )}
 

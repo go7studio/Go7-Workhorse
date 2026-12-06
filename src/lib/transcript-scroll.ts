@@ -23,6 +23,27 @@ export function shouldPinLatest(following: boolean, userScrollPending: boolean):
   return following && !userScrollPending;
 }
 
+/**
+ * Worked and Thought open themselves when a chat lands. That growth must
+ * not swallow the pin. A fold the person opens after this window still holds
+ * the view still.
+ */
+export const LANDING_PIN_MS = 500;
+
+export function shouldHoldPinForFold(elapsedMs: number, settleMs = LANDING_PIN_MS): boolean {
+  return elapsedMs >= settleMs;
+}
+
+/** How far the transcript sits above its latest turn. Zero means the bottom is on screen. */
+export function transcriptLandingGap(el: { scrollHeight: number; scrollTop: number; clientHeight: number }): number {
+  return Math.round(el.scrollHeight - el.scrollTop - el.clientHeight);
+}
+
+/** A landing that is still within the follow slack has not jolted off the latest turn. */
+export function landingSettled(gap: number, slack = 96): boolean {
+  return gap <= slack;
+}
+
 export function pinToLatest(el: { scrollHeight: number; scrollTop: number }): void {
   el.scrollTop = el.scrollHeight;
 }

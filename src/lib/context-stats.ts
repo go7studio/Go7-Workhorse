@@ -190,13 +190,22 @@ export function estimateChatContext(input: {
   };
 }
 
-/** Live Grok session-info wins only when it reports occupancy. used=0 is missing. */
+/**
+ * Live Grok session-info supplies occupancy when it has some. used=0 is missing.
+ * The total stays the window this chat selected. Grok's own total is the 256k
+ * scalar until `session/set_model` lands, and that number was the header's
+ * "of 256k" while the chip said 500k.
+ */
 export function retainedContextStats(
   estimate: ChatContextStats,
   live?: ChatContextStats | null,
 ): ChatContextStats {
-  if (live && live.used > 0) return live;
-  return estimate;
+  if (!live || live.used <= 0) return estimate;
+  const total = estimate.total > 0 ? estimate.total : live.total;
+  const used = live.used;
+  const free = Math.max(0, total - used);
+  const usagePct = total > 0 ? Math.round((used / total) * 100) : 0;
+  return { ...live, total, free, usagePct };
 }
 
 /** Occupancy share for the meter. 123 of 200k is not "0%" empty — it is under one percent. */

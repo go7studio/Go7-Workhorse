@@ -883,6 +883,33 @@ export function attachmentPromptBlock(file: ChatImage): string {
   return `Attached ${kind} \`${file.name}\`${details ? ` (${details})` : ""}.${source}${frames}`;
 }
 
+/** A text checkpoint must be told the pixels were held back, or it answers as if it saw them. */
+export const UNSEEN_IMAGE_NOTE = "This model cannot see images, so the pixels were not sent.";
+
+export const IMAGE_TEXT_HEADING = "Text read from the image:";
+
+export const IMAGE_TEXT_EMPTY = "No text could be read from the image.";
+
+/**
+ * `read` omitted: the pixels were held back and nothing has looked at them yet.
+ * A string, including empty: a reader already tried. Empty means the picture
+ * had no letters the machine could read.
+ */
+export function imageReadNote(read?: string): string {
+  if (read === undefined) return UNSEEN_IMAGE_NOTE;
+  const body = read.trim();
+  if (!body) return `${UNSEEN_IMAGE_NOTE}\n${IMAGE_TEXT_EMPTY}`;
+  return `${UNSEEN_IMAGE_NOTE}\n${IMAGE_TEXT_HEADING}\n${body}`;
+}
+
+export function attachmentTextForModel(file: ChatImage, allowImages: boolean, read?: string): string {
+  const base = attachmentPromptBlock(file);
+  if (allowImages) return base;
+  const picture = isPicture(file) || (file.derivedImages ?? []).some((frame) => Boolean(frame.data));
+  if (!picture || base.includes(UNSEEN_IMAGE_NOTE)) return base;
+  return `${base}\n${imageReadNote(read)}`;
+}
+
 export function buildAcpPrompt(text: string, images: ChatImage[] = []): AcpContentBlock[] {
   const blocks: AcpContentBlock[] = [];
   if (text) blocks.push({ type: "text", text });

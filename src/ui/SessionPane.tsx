@@ -55,6 +55,8 @@ const WorkshopPanel = lazy(() =>
   import("./WorkshopPanel").then((mod) => ({ default: mod.WorkshopPanel })),
 );
 import { browserHeaderClass, closeBrowser, closeBrowserPage, closeBrowserPages, openBrowserPage, pressHeaderBrowser, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
+import { PaneMedia } from "./PaneMedia";
+import { clearPaneMedia } from "./pane-media";
 const ViewerPanel = lazy(() =>
   import("./ViewerPanel").then((mod) => ({ default: mod.ViewerPanel })),
 );
@@ -69,6 +71,7 @@ import {
   followLatestTurn,
   pinnedToLatest,
   pinToLatest,
+  shouldHoldPinForFold,
   shouldLoadEarlierWindow,
   shouldPinLatest,
   sizeTranscriptView,
@@ -279,6 +282,13 @@ export function SessionPane() {
   const followBottom = useRef(true);
   const userMoved = useRef(false);
   const landedSession = useRef<string | undefined>(undefined);
+  const landedAt = useRef(0);
+  if (landedSession.current !== session?.id) {
+    landedSession.current = session?.id;
+    landedAt.current = performance.now();
+    followBottom.current = true;
+    userMoved.current = false;
+  }
   const filling = useRef(false);
   const pane = useRef<HTMLElement>(null);
   const editsBarExit = useRef<number | undefined>(undefined);
@@ -412,6 +422,7 @@ export function SessionPane() {
     closeBrowserPage("terminal");
     closeBrowserPage("preview");
     closeBrowserPage("blender");
+    closeBrowserPage("media");
     closeBrowserPage("start");
     closeBrowserPage("workshop");
     previewSeen.current = false;
@@ -563,6 +574,12 @@ export function SessionPane() {
       const node = event.target;
       if (!(node instanceof HTMLElement)) return;
       if (!node.classList.contains("work-pop") && !node.classList.contains("work-fold")) return;
+      if (node.dataset.autoOpen === "1") {
+        delete node.dataset.autoOpen;
+        if (shouldPinLatest(followBottom.current, userMoved.current)) pinToLatest(thread);
+        return;
+      }
+      if (!shouldHoldPinForFold(performance.now() - landedAt.current)) return;
       holdOffPin();
     };
     const onOpenDetail = (event: Event) => {
@@ -582,11 +599,17 @@ export function SessionPane() {
     observer.observe(thread);
     if (content) observer.observe(content);
     if (wrap instanceof HTMLElement) observer.observe(wrap);
+    const settle = [0, 180, 420].map((ms) =>
+      window.setTimeout(() => {
+        if (shouldPinLatest(followBottom.current, userMoved.current)) pinToLatest(thread);
+      }, ms),
+    );
     return () => {
       observer.disconnect();
       thread.removeEventListener("toggle", onToggle, true);
       thread.removeEventListener("click", onOpenDetail, true);
       if (skipClear) window.clearTimeout(skipClear);
+      for (const timer of settle) window.clearTimeout(timer);
     };
   }, [session?.id]);
 
@@ -632,6 +655,7 @@ export function SessionPane() {
         if (id === "preview") viewer.close();
         if (id === "terminal") setTerminalOpen(false);
         if (id === "blender") desk.setChatPreset("blender", false);
+        if (id === "media") clearPaneMedia();
       }),
     [viewer, desk],
   );
@@ -1185,6 +1209,9 @@ export function SessionPane() {
             </section>,
             browser.slot,
           )
+        : null}
+      {browser.host && browser.activeId === "media" && browser.slot
+        ? createPortal(<PaneMedia />, browser.slot)
         : null}
       {previewInBrowser && browser.activeId === "preview" && browser.slot
         ? createPortal(

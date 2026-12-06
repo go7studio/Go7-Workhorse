@@ -1,11 +1,11 @@
 import { primaryFolder } from "../lib/project";
 import { useEffect, useRef, useState } from "react";
-import { customBotEnabled, customBotModels } from "../lib/custom-bots";
+import { customBotEnabled, customBotModels, customEndpoint } from "../lib/custom-bots";
 import { makerLabel, modelChipLabel, parseModelId } from "../lib/model-groups";
 import { cursorFamilyId } from "../lib/cursor-catalog";
 import { agyWatchKey, type AgyWatchKey } from "../lib/agy-usage";
 import { cursorWatchLane, type CursorWatchKey } from "../lib/cursor-lane";
-import { contextWindowFor, contextWindowsFor, defaultModel, effortsFor, formatWindow, modelName, modelsForPicker, supportsFastMode, withEffort } from "../lib/models";
+import { contextWindowFor, contextWindowsFor, effortsFor, formatWindow, modelName, modelsForPicker, supportsFastMode, withEffort } from "../lib/models";
 import { vendorLeftoverBadge } from "../lib/orchestration-ui";
 import { hasAttachedLlm, vendorEnabled, vendorLabel, vendorTint } from "../lib/settings";
 import { BLENDER_PRESET, presetOn } from "../lib/environment-presets";
@@ -52,6 +52,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
     setSessionContextWindow,
     setSessionEnvironment,
     setSessionModel,
+    setSessionVendor,
     setSessionRoutingMode,
     openSettings,
     settings,
@@ -184,7 +185,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
   const selectedWindow = contextWindowFor(
     session.provider,
     session.model,
-    undefined,
+    bot ? customEndpoint(bot, session.model).contextWindow : undefined,
     session.customBotId,
     session.contextWindow,
   );
@@ -267,7 +268,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                     type="button"
                     aria-selected={on}
                     style={tint ? { ["--setup-chip" as string]: tint } : undefined}
-                    onClick={() => setSessionModel(id, defaultModel(id).id)}
+                    onClick={() => setSessionVendor(id)}
                   >
                     <span className="setup-provider-dot" aria-hidden="true" />
                     {vendorLabel(id, settings.llms[id])}
@@ -289,12 +290,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                     type="button"
                     aria-selected={session.customBotId === bot.id}
                     style={{ ["--setup-chip" as string]: bot.color }}
-                    onClick={() =>
-                      // Keep the model the chat is already on when this connection
-                      // serves it, so switching back does not silently demote a
-                      // chat from an approved model to the bot's default.
-                      setSessionModel("custom", customBotModels(bot).includes(session.model) ? session.model : bot.model, bot.id)
-                    }
+                    onClick={() => setSessionVendor("custom", bot.id)}
                   >
                     <span className="setup-provider-dot" aria-hidden="true" />
                     {bot.name}

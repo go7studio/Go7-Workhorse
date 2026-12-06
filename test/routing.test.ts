@@ -768,6 +768,26 @@ test("no capable route is null with reasons, not a silent fallback winner", () =
   assert.match(describeRoutingMiss([textOnly], request, settings), /images/);
 });
 
+test("text DeepSeek checkpoints do not accept images; the vision builds do", () => {
+  // Flash 0731 is the Spark model. It is text in, text out. V4.1 and the
+  // vision-exp checkpoint are the ones that read pictures. Qwen on the same
+  // machine stays a vision model.
+  assert.equal(routingProfileForModel("custom", "deepseek-v4-flash-0731").inputs.images, false);
+  assert.equal(routingProfileForModel("custom", "deepseek-v4-flash").inputs.images, false);
+  assert.equal(routingProfileForModel("custom", "deepseek-v4-pro").inputs.images, false);
+  assert.equal(routingProfileForModel("custom", "deepseek-v4-flash-vision-exp").inputs.images, true);
+  assert.equal(routingProfileForModel("custom", "deepseek-v4.1-flash").inputs.images, true);
+  assert.equal(routingProfileForModel("custom", "qwen3.8-27b").inputs.images, true);
+  // A stored tick still wins, so a checkpoint loaded with mmproj can be marked on.
+  assert.equal(
+    routingProfileForModel("custom", "deepseek-v4-flash-0731", { inputs: { images: true } }).inputs.images,
+    true,
+  );
+  // The text row keeps the unrated mid-field scores. Only the modality changes.
+  const text = routingProfileForModel("custom", "deepseek-v4-flash-0731");
+  assert.deepEqual([text.intelligence, text.speed, text.cost], [6, 3, 3]);
+});
+
 afterEach(() => {
   resetVendorCatalog();
 });

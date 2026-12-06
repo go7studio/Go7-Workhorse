@@ -543,8 +543,9 @@ export function groupWorkRows(steps: DisplayWorkStep[]): GroupedWorkRow[] {
   return rows;
 }
 
-export const WORK_PACK_AFTER = 4;
-export const WORK_TAIL = 3;
+/** Past this many steps, only the latest ones stay in the open list. */
+export const WORK_PACK_AFTER = 5;
+export const WORK_TAIL = 5;
 
 /** First paint of a chat: last turns only. Scroll up to page in the next chunk. */
 export const TRANSCRIPT_FIRST_PAINT = 10;

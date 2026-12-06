@@ -170,7 +170,10 @@ export async function startWorkhorseBridge(
             raw.action === "computer" ||
             raw.action === "browser-add" ||
             raw.action === "resize-browser" ||
-            raw.action === "open-media"
+            raw.action === "open-media" ||
+            raw.action === "open-clip" ||
+            raw.action === "select-chat" ||
+            raw.action === "draft"
               ? raw.action
               : bots
                 ? "list"

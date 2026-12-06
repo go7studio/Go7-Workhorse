@@ -31,6 +31,57 @@ export function cursorExtensionResult(method: string): { outcome: { outcome: str
   return null;
 }
 
+/**
+ * Grok's plan-exit reverse request. Both spellings show up on the wire:
+ * `x.ai/exit_plan_mode` from the shell, `_x.ai/exit_plan_mode` from older builds.
+ */
+const EXIT_PLAN_MODE_METHODS = new Set(["x.ai/exit_plan_mode", "_x.ai/exit_plan_mode"]);
+
+export type ExitPlanModeClientResult = {
+  result: { outcome: "abandoned"; feedback: string };
+  plan: string;
+  toolCallId: string;
+  stopsTurn: false;
+  releasePlanMode: true;
+};
+
+/**
+ * Answer a plan-exit request so a failed approval does not stop the turn.
+ *
+ * `abandoned` continues the same turn and leaves plan mode. `approved` would
+ * start implementation without a review. A JSON-RPC error is the disconnect
+ * that paints "Plan: Exit failed" and ends the turn.
+ */
+export function exitPlanModeClientResult(
+  method: string,
+  params: Record<string, unknown> | null | undefined,
+): ExitPlanModeClientResult | null {
+  if (!EXIT_PLAN_MODE_METHODS.has(method)) return null;
+  const record = params && typeof params === "object" ? params : {};
+  const plan = typeof record.planContent === "string" ? record.planContent : "";
+  const toolCallId = typeof record.toolCallId === "string" ? record.toolCallId.trim() : "";
+  return {
+    result: {
+      outcome: "abandoned",
+      feedback:
+        "Plan approval could not be completed. The plan is in the chat. Plan mode is off, so this turn can keep talking and keep editing.",
+    },
+    plan,
+    toolCallId,
+    stopsTurn: false,
+    releasePlanMode: true,
+  };
+}
+
+export function planExitReplyStopsTurn(reply: {
+  error?: unknown;
+  result?: { outcome?: string } | null;
+}): boolean {
+  if (reply.error) return true;
+  const outcome = reply.result?.outcome;
+  return outcome !== "approved" && outcome !== "abandoned" && outcome !== "cancelled";
+}
+
 export type GrokUsageDraft = {
   inputTokens: number;
   outputTokens: number;
@@ -1443,6 +1494,11 @@ export class GrokAgent {
   private operatorStopped = false;
   /** Options from the last session/new or session/load, so a warm slot can be told a new window. */
   private configOptions: unknown;
+  /**
+   * Sizes from `_x.ai/models/update`. Grok 1.0.104 lists 256k and 500k here and
+   * does not advertise a context-window config option.
+   */
+  private advertisedWindows: number[] = [];
   /** Last size this process actually handed the session, so a repeat pick does not ask again. */
   private appliedContextWindow?: number;
   private closed = false;
@@ -1646,13 +1702,48 @@ export class GrokAgent {
   }
 
   /**
-   * Grok lists a context-window option only when the model has more than one
-   * size. Send the choice it already spells, and only that. A chat that has
-   * not picked gets the largest advertised size. Claude, Codex, and Cursor
-   * never get this call.
+   * Grok lists two windows on the model catalog (`contextWindows` in
+   * `_x.ai/models/update`). Older builds also spell a context-window config
+   * option. Send the choice the session already spells. A chat that has not
+   * picked gets the largest advertised size. A model with one size is left
+   * alone. Claude, Codex, and Cursor never get this call.
    */
   private async applyAdvertisedContextWindow(sessionId: string, raw: unknown, timeoutMs?: number): Promise<void> {
-    if (!this.isGrok || !Array.isArray(raw)) return;
+    if (!this.isGrok) return;
+    if (await this.applyContextOption(sessionId, raw, timeoutMs)) return;
+    await this.applyModelContextWindow(sessionId, timeoutMs);
+  }
+
+  /** Remember sizes only when this model offers more than one. */
+  private noteModelWindows(params: Record<string, unknown>): void {
+    const rows = Array.isArray(params.availableModels) ? params.availableModels : [];
+    const wanted = this.spec.model?.trim();
+    const current = typeof params.currentModelId === "string" ? params.currentModelId : wanted;
+    const row = rows.find((item) => {
+      if (!item || typeof item !== "object") return false;
+      const id = (item as { modelId?: unknown; id?: unknown }).modelId ?? (item as { id?: unknown }).id;
+      return id === current || id === wanted;
+    });
+    if (!row || typeof row !== "object") return;
+    const meta = asRecord((row as { _meta?: unknown })._meta);
+    const listed = Array.isArray(meta.contextWindows)
+      ? meta.contextWindows
+      : Array.isArray((row as { contextWindows?: unknown }).contextWindows)
+        ? (row as { contextWindows: unknown[] }).contextWindows
+        : [];
+    const sizes = [
+      ...new Set(
+        listed
+          .filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0)
+          .map((value) => Math.round(value)),
+      ),
+    ].sort((left, right) => left - right);
+    if (sizes.length > 1) this.advertisedWindows = sizes;
+  }
+
+  /** True when a config option carried the window, including a size already current. */
+  private async applyContextOption(sessionId: string, raw: unknown, timeoutMs?: number): Promise<boolean> {
+    if (!Array.isArray(raw)) return false;
     const explicit = this.spec.contextWindow;
     const picked = typeof explicit === "number" && explicit > 0 ? Math.round(explicit) : undefined;
     const option = raw.find((item): item is { id?: unknown; currentValue?: unknown; options?: unknown } => {
@@ -1660,22 +1751,51 @@ export class GrokAgent {
       const id = (item as { id?: unknown }).id;
       return typeof id === "string" && /context[_-]?window/i.test(id);
     });
-    if (!option || typeof option.id !== "string") return;
+    if (!option || typeof option.id !== "string") return false;
     const tokens = picked ?? largestAdvertisedWindow(option);
-    if (typeof tokens !== "number" || !(tokens > 0)) return;
+    if (typeof tokens !== "number" || !(tokens > 0)) return false;
     const value = matchContextWindowValue(tokens, option);
-    if (!value) return;
+    if (!value) return false;
     const wanted = Math.round(tokens);
     if (
       option.currentValue === value ||
       (typeof option.currentValue === "string" && parseWindowLabel(option.currentValue) === wanted)
     ) {
       this.appliedContextWindow = wanted;
-      return;
+      return true;
     }
     try {
       await this.request("session/set_config_option", { sessionId, configId: option.id, value }, timeoutMs);
       this.appliedContextWindow = wanted;
+    } catch (error) {
+      if (error instanceof Error && error.name === "TimeoutError") throw error;
+      /* a preference is not a reason to lose the session */
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Grok 1.0.104 has no context-window config id (`unknown config option`).
+   * `session/set_model` with `_meta.contextWindow` is what moves session-info
+   * off the 256k scalar onto 500k, and back.
+   */
+  private async applyModelContextWindow(sessionId: string, timeoutMs?: number): Promise<void> {
+    if (this.advertisedWindows.length < 2) return;
+    const explicit = this.spec.contextWindow;
+    const picked = typeof explicit === "number" && explicit > 0 ? Math.round(explicit) : undefined;
+    if (picked && !this.advertisedWindows.includes(picked)) return;
+    const tokens = picked ?? this.advertisedWindows[this.advertisedWindows.length - 1];
+    if (!tokens || this.appliedContextWindow === tokens) return;
+    const model = this.spec.model?.trim();
+    if (!model) return;
+    try {
+      await this.request(
+        "session/set_model",
+        { sessionId, modelId: model, _meta: { contextWindow: tokens } },
+        timeoutMs,
+      );
+      this.appliedContextWindow = tokens;
     } catch (error) {
       if (error instanceof Error && error.name === "TimeoutError") throw error;
       /* a preference is not a reason to lose the session */
@@ -2049,6 +2169,11 @@ export class GrokAgent {
   }
 
   private onNotification(method: string, params: Record<string, unknown>): void {
+    if (method === "_x.ai/models/update") {
+      this.noteModelWindows(params);
+      if (this.sessionId && this.isGrok) void this.applyAdvertisedContextWindow(this.sessionId, this.configOptions);
+      return;
+    }
     if (!isAcpSessionUpdateMethod(method)) {
       if (method === "cursor/task" || method === "cursor/update_todos" || method === "cursor/generate_image") {
         const tool = extractToolEvent({
@@ -2115,6 +2240,19 @@ export class GrokAgent {
         detail: extension.outcome.reason ?? "",
       });
       this.write({ jsonrpc: "2.0", id, result: extension });
+      return;
+    }
+    const planExit = exitPlanModeClientResult(message.method ?? "", asRecord(message.params));
+    if (planExit) {
+      const plan = planExit.plan.trim();
+      if (plan) this.handlers.onChunk?.(plan.endsWith("\n") ? plan : `${plan}\n`);
+      this.handlers.onTool?.({
+        toolCallId: `plan-exit:${planExit.toolCallId || String(id)}`,
+        title: "Plan: Exit",
+        status: "failed",
+        detail: planExit.result.feedback,
+      });
+      this.write({ jsonrpc: "2.0", id, result: planExit.result });
       return;
     }
     if (message.method !== "session/request_permission") {

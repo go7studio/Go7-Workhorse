@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.10](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.9...v0.8.10) (2026-12-06)
+
+
+### Features
+
+* remember each bot's reply, play local clips, and show Now while work runs ([8f142a7](https://github.com/go7studio/Go7-Workhorse/commit/8f142a7f0954cd58389e96f419c361da32a14291))
+* remember each bot's reply, play local clips, and show Now while work runs ([6480a54](https://github.com/go7studio/Go7-Workhorse/commit/6480a54df42687ed06efa363f447c3f4b13d0c97))
+
 ## [0.8.9](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.8...v0.8.9) (2026-12-05)
 
 

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -12,8 +12,65 @@ const execFileAsync = promisify(execFile);
 
 /** One turn should not sit in OCR for a gallery. */
 const MAX_READS = 6;
+const MAX_LOCAL_OCR_BYTES = 12 * 1024 * 1024;
 
 const cache = new Map<string, string>();
+
+const DARWIN_VISION_SWIFT = `
+import Foundation
+import ImageIO
+import Vision
+
+let args = CommandLine.arguments
+guard args.count >= 3 else {
+  fputs("usage: read.swift <folder> <outPath>\\n", stderr)
+  exit(1)
+}
+let folderUrl = URL(fileURLWithPath: args[1], isDirectory: true)
+let outUrl = URL(fileURLWithPath: args[2])
+let allowedExts = Set(["png", "jpg", "jpeg", "gif", "bmp", "webp"])
+let files = ((try? FileManager.default.contentsOfDirectory(at: folderUrl, includingPropertiesForKeys: nil)) ?? [])
+  .filter { allowedExts.contains($0.pathExtension.lowercased()) }
+  .sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+struct ReadEntry: Encodable {
+  let language: String
+  let text: String
+}
+struct ImageRow: Encodable {
+  let id: String
+  let reads: [ReadEntry]
+}
+struct OutputPayload: Encodable {
+  let images: [ImageRow]
+}
+
+var rows: [ImageRow] = []
+for fileUrl in files {
+  let baseId = fileUrl.deletingPathExtension().lastPathComponent
+  var reads: [ReadEntry] = []
+  if let source = CGImageSourceCreateWithURL(fileUrl as CFURL, nil),
+     let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = true
+    let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+    do {
+      try handler.perform([request])
+      let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+      reads.append(ReadEntry(language: "auto", text: lines.joined(separator: "\\n")))
+    } catch {
+      reads.append(ReadEntry(language: "", text: ""))
+    }
+  } else {
+    reads.append(ReadEntry(language: "", text: ""))
+  }
+  rows.append(ImageRow(id: baseId, reads: reads))
+}
+
+let data = try JSONEncoder().encode(OutputPayload(images: rows))
+try data.write(to: outUrl, options: .atomic)
+`;
 
 const SCRIPT = `
 param([string]$Folder, [string]$OutPath)
@@ -128,6 +185,38 @@ function bytesOf(image: Pick<ChatImage, "data">): Buffer | undefined {
 
 type BatchRow = { id?: string; reads?: ImageLanguageRead[] };
 
+let darwinBinPromise: Promise<string | null> | null = null;
+
+async function resolveDarwinOcrBin(folder: string): Promise<string | null> {
+  const hash = createHash("sha256").update(DARWIN_VISION_SWIFT).digest("hex").slice(0, 12);
+  const cachedBin = path.join(os.tmpdir(), `workhorse-vision-ocr-${hash}`);
+  try {
+    const info = await stat(cachedBin);
+    if (info.isFile() && info.size > 0) return cachedBin;
+  } catch {
+    /* compile on first run */
+  }
+  if (!darwinBinPromise) {
+    darwinBinPromise = (async () => {
+      const scriptPath = path.join(folder, "read.swift");
+      const tmpBin = path.join(os.tmpdir(), `workhorse-vision-ocr-${hash}.tmp-${process.pid}`);
+      try {
+        await writeFile(scriptPath, DARWIN_VISION_SWIFT, "utf8");
+        await execFileAsync("/usr/bin/swiftc", ["-O", scriptPath, "-o", tmpBin], { timeout: 45_000 });
+        await writeFile(cachedBin, await readFile(tmpBin), { mode: 0o755 });
+        return cachedBin;
+      } catch {
+        return null;
+      } finally {
+        await rm(tmpBin, { force: true }).catch(() => undefined);
+      }
+    })().finally(() => {
+      darwinBinPromise = null;
+    });
+  }
+  return darwinBinPromise;
+}
+
 function parseBatch(raw: string): Map<string, string> {
   const out = new Map<string, string>();
   const parsed = JSON.parse(raw) as { images?: BatchRow[] | BatchRow };
@@ -141,7 +230,7 @@ function parseBatch(raw: string): Map<string, string> {
   return out;
 }
 
-/** One Windows OCR pass for every picture that still needs a read. */
+/** One local OS OCR pass (Windows WinRT OCR or macOS Apple Vision) for every picture that still needs a read. */
 export async function readRasterBatch(items: ReadonlyArray<{ id: string; bytes: Buffer }>): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const pending: Array<{ id: string; bytes: Buffer; key: string }> = [];
@@ -158,25 +247,40 @@ export async function readRasterBatch(items: ReadonlyArray<{ id: string; bytes: 
     }
     pending.push({ id: item.id, bytes: item.bytes, key });
   }
-  if (pending.length === 0 || process.platform !== "win32") {
+  if (pending.length === 0 || (process.platform !== "win32" && process.platform !== "darwin")) {
     for (const item of pending) out.set(item.id, "");
     return out;
   }
   const folder = await mkdtemp(path.join(os.tmpdir(), "workhorse-image-text-"));
-  const scriptPath = path.join(folder, "read.ps1");
   const outPath = path.join(folder, "reads.json");
   try {
-    await writeFile(scriptPath, SCRIPT, "utf8");
     for (let index = 0; index < pending.length; index += 1) {
       const item = pending[index]!;
       const ext = rasterExtension(item.bytes) ?? ".img";
       await writeFile(path.join(folder, `${index}${ext}`), item.bytes);
     }
-    await execFileAsync(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, folder, outPath],
-      { windowsHide: true, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 },
-    );
+    if (process.platform === "win32") {
+      const scriptPath = path.join(folder, "read.ps1");
+      await writeFile(scriptPath, SCRIPT, "utf8");
+      await execFileAsync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, folder, outPath],
+        { windowsHide: true, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 },
+      );
+    } else {
+      const bin = await resolveDarwinOcrBin(folder);
+      if (bin) {
+        await execFileAsync(bin, [folder, outPath], { timeout: 30_000, maxBuffer: 4 * 1024 * 1024 });
+      } else {
+        const scriptPath = path.join(folder, "read.swift");
+        await writeFile(scriptPath, DARWIN_VISION_SWIFT, "utf8");
+        await execFileAsync(
+          "/usr/bin/swift",
+          [scriptPath, folder, outPath],
+          { timeout: 45_000, maxBuffer: 4 * 1024 * 1024 },
+        );
+      }
+    }
     const fresh = parseBatch(await readFile(outPath, "utf8"));
     for (let index = 0; index < pending.length; index += 1) {
       const item = pending[index]!;
@@ -193,6 +297,22 @@ export async function readRasterBatch(items: ReadonlyArray<{ id: string; bytes: 
     await rm(folder, { recursive: true, force: true }).catch(() => undefined);
   }
   return out;
+}
+
+/** Read visible text from a local raster image file using native OS OCR. */
+export async function readImageFileText(filePath: string): Promise<string> {
+  const clean = filePath.trim();
+  if (!clean) return "";
+  try {
+    const info = await stat(clean);
+    if (!info.isFile() || info.size <= 0 || info.size > MAX_LOCAL_OCR_BYTES) return "";
+    const bytes = await readFile(clean);
+    if (!rasterExtension(bytes)) return "";
+    const reads = await readRasterBatch([{ id: "image", bytes }]);
+    return reads.get("image") ?? "";
+  } catch {
+    return "";
+  }
 }
 
 function collectPictures(messages: readonly { images?: ChatImage[] }[]): ChatImage[] {

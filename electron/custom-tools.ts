@@ -13,13 +13,15 @@ import {
   workerOmittedToolError,
   type DeskRole,
 } from "../src/lib/subagents";
-import type { ChatImage, PermissionGrant, PermissionMode, SandboxProfile } from "../src/lib/types";
+import type { ChatImage, ModelInputCapabilities, PermissionGrant, PermissionMode, SandboxProfile } from "../src/lib/types";
 import type { CustomHttpTool } from "./custom-http";
 import { handleWorkhorseRpc } from "./workhorse-mcp";
 import { CHROME_DESK_TOOLS, classifyChromeTool } from "../src/lib/browser-access";
 import { captureRewindFile } from "./rewind-files";
 import { attachedChromeTools } from "./chrome-host";
-import { extractVideoFrames, formatMediaSummary, probeMediaFile } from "./media-bridge";
+import { extractAudioClip, extractVideoFrames, formatMediaSummary, probeMediaFile } from "./media-bridge";
+import { rasterExtension, readImageFileText, readRasterBatch } from "./image-text";
+import { perceiveMedia } from "./media-sense";
 
 export type CustomToolUse = {
   id: string;
@@ -102,6 +104,14 @@ export type CustomToolPolicy = {
   signal?: AbortSignal;
   /** Paths of media attached to this chat session so inspect_media can inspect them even with Sandbox on. */
   allowedMediaPaths?: string[];
+  /** Optional co-resident perception endpoint used by inspect_media for see/ocr/listen/watch. */
+  mediaSense?: {
+    baseUrl: string;
+    apiKey: string;
+    model?: string;
+    inputs?: Partial<ModelInputCapabilities>;
+    fetchImpl?: typeof fetch;
+  };
 };
 
 const WORKSPACE_TOOLS: { name: string; description: string; input_schema: Record<string, unknown> }[] = [
@@ -207,12 +217,19 @@ const WORKSPACE_TOOLS: { name: string; description: string; input_schema: Record
   {
     name: "inspect_media",
     description:
-      "Inspect a local video or audio file. mode='probe' returns duration, resolution, fps, and audio tracks; mode='frames' extracts up to 8 timestamped JPEG frames from a time range (startSec..endSec) so vision models can see video footage; mode='audio' returns audio stream metadata.",
+      "Inspect a local image, video, or audio file. Modes: 'see' answers visual questions on an image or video keyframes; 'ocr' reads visible text verbatim; 'listen' listens natively to speech, tone, music, and sound effects (not just a transcript); 'watch' combines video frames and audio together; 'frames' extracts timestamped keyframes; 'probe' / 'audio' return container and stream metadata.",
     input_schema: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Path to the local video or audio file" },
-        mode: { type: "string", description: "probe | frames | audio (default: frames)" },
+        path: { type: "string", description: "Path to the local image, video, or audio file" },
+        mode: {
+          type: "string",
+          description: "see | ocr | listen | watch | frames | probe | audio (default: frames)",
+        },
+        question: {
+          type: "string",
+          description: "What to look for, read, or listen for in the image, audio, or video",
+        },
         startSec: { type: "number", description: "Optional start timestamp in seconds" },
         endSec: { type: "number", description: "Optional end timestamp in seconds" },
         count: { type: "number", description: "Number of frames to extract (1-8, default 6)" },
@@ -1195,19 +1212,263 @@ export async function executeCustomTool(
         ? path.normalize(requested)
         : resolveWorkspacePath(requested, cwd, folders, sandbox);
       const inspectMode = typeof use.input.mode === "string" ? use.input.mode.trim().toLowerCase() : "frames";
-      if (inspectMode === "probe" || inspectMode === "audio") {
+      const question = typeof use.input.question === "string" ? use.input.question.trim() : "";
+      const startSec = typeof use.input.startSec === "number" ? use.input.startSec : undefined;
+      const endSec = typeof use.input.endSec === "number" ? use.input.endSec : undefined;
+      const count = typeof use.input.count === "number" ? use.input.count : 6;
+      const maxWidth = typeof use.input.maxWidth === "number" ? use.input.maxWidth : 1024;
+      const senseCfg = policy.mediaSense
+        ? {
+            baseUrl: policy.mediaSense.baseUrl,
+            apiKey: policy.mediaSense.apiKey,
+            model: policy.mediaSense.model,
+            signal: policy.signal,
+          }
+        : undefined;
+      const senseFetch = policy.mediaSense?.fetchImpl ?? fetch;
+
+      const loadImageAttachment = (imgPath: string): { image?: ChatImage; error?: string } => {
+        if (!fs.existsSync(imgPath)) return { error: `Media file not found: ${imgPath}` };
+        const stat = fs.statSync(imgPath);
+        if (!stat.isFile()) return { error: `Not a file: ${imgPath}` };
+        if (stat.size <= 0 || stat.size > 12 * 1024 * 1024) {
+          return { error: `Image size out of range (max 12 MB): ${imgPath}` };
+        }
+        const bytes = fs.readFileSync(imgPath);
+        const ext = rasterExtension(bytes);
+        if (!ext) return { error: `Unsupported raster image format: ${imgPath}` };
+        const mimeByExt: Record<string, string> = {
+          ".png": "image/png",
+          ".jpg": "image/jpeg",
+          ".gif": "image/gif",
+          ".bmp": "image/bmp",
+          ".webp": "image/webp",
+        };
+        return {
+          image: {
+            id: `img-${path.basename(imgPath)}`,
+            name: path.basename(imgPath),
+            mimeType: mimeByExt[ext] ?? "image/png",
+            data: bytes.toString("base64"),
+            size: bytes.length,
+            kind: "image",
+            sourcePath: imgPath,
+          },
+        };
+      };
+
+      const isImagePath = /\.(?:png|jpe?g|webp|gif|bmp)$/i.test(filePath);
+
+      if (inspectMode === "probe") {
+        if (isImagePath) {
+          const loaded = loadImageAttachment(filePath);
+          if (!loaded.image) return { id: use.id, name, content: loaded.error ?? "Failed to read image.", isError: true };
+          return {
+            id: use.id,
+            name,
+            content: `Image ${loaded.image.name} (${loaded.image.mimeType}, ${Math.round((loaded.image.size ?? 0) / 1024)} KB)`,
+          };
+        }
         const probe = await probeMediaFile(filePath);
         if (!probe.ok) return { id: use.id, name, content: probe.message, isError: true };
         return { id: use.id, name, content: formatMediaSummary(filePath, probe, []) };
       }
-      const extracted = await extractVideoFrames(filePath, {
-        startSec: typeof use.input.startSec === "number" ? use.input.startSec : undefined,
-        endSec: typeof use.input.endSec === "number" ? use.input.endSec : undefined,
-        count: typeof use.input.count === "number" ? use.input.count : 6,
-        maxWidth: typeof use.input.maxWidth === "number" ? use.input.maxWidth : 1024,
-      });
+
+      if (inspectMode === "audio" || inspectMode === "listen") {
+        const probe = await probeMediaFile(filePath);
+        if (!probe.ok) return { id: use.id, name, content: probe.message, isError: true };
+        const summary = formatMediaSummary(filePath, probe, []);
+        if (inspectMode === "audio" && (!question || !senseCfg || probe.audioTracks.length === 0)) {
+          return { id: use.id, name, content: summary };
+        }
+        if (probe.audioTracks.length === 0) {
+          return { id: use.id, name, content: `${summary}\n\nNo audio stream found in ${path.basename(filePath)}.`, isError: true };
+        }
+        const clip = await extractAudioClip(filePath, { startSec, endSec, maxDurationSec: 90, format: "wav" });
+        if (!clip.ok) {
+          return { id: use.id, name, content: `${summary}\n\nAudio extraction failed: ${clip.error}`, isError: true };
+        }
+        if (!senseCfg) {
+          return {
+            id: use.id,
+            name,
+            content: `${summary}\n\nNo multimodal perception endpoint is configured to listen to this audio.`,
+          };
+        }
+        const meta = `${summary}\nExtracted audio slice: start=${clip.startSec}s, duration=${clip.durationSec.toFixed(1)}s, 16kHz mono WAV`;
+        const heard = await perceiveMedia(
+          senseCfg,
+          { kind: "listen", question: question || undefined, metadata: meta, audio: { data: clip.data, format: clip.format } },
+          senseFetch,
+        );
+        if (!heard.ok) {
+          return { id: use.id, name, content: `${meta}\n\n${heard.error}` };
+        }
+        return { id: use.id, name, content: `${meta}\n\nAudio perception (${heard.model}):\n${heard.text}` };
+      }
+
+      if (inspectMode === "ocr") {
+        if (isImagePath) {
+          const loaded = loadImageAttachment(filePath);
+          if (!loaded.image) return { id: use.id, name, content: loaded.error ?? "Failed to read image.", isError: true };
+          const localOcr = await readImageFileText(filePath);
+          if (localOcr.trim() && (!question || !senseCfg)) {
+            return { id: use.id, name, content: `Local OCR (${loaded.image.name}):\n${localOcr}` };
+          }
+          if (senseCfg) {
+            const vlmOcr = await perceiveMedia(
+              senseCfg,
+              {
+                kind: "ocr",
+                question: question || undefined,
+                metadata: `Image: ${loaded.image.name}`,
+                images: [loaded.image],
+              },
+              senseFetch,
+            );
+            if (vlmOcr.ok) {
+              const combined = localOcr.trim()
+                ? `Local OCR (${loaded.image.name}):\n${localOcr}\n\nVision OCR (${vlmOcr.model}):\n${vlmOcr.text}`
+                : `Vision OCR (${vlmOcr.model}):\n${vlmOcr.text}`;
+              return { id: use.id, name, content: combined };
+            }
+            if (localOcr.trim()) return { id: use.id, name, content: `Local OCR (${loaded.image.name}):\n${localOcr}` };
+            return { id: use.id, name, content: `No legible text extracted (${vlmOcr.error}).` };
+          }
+          return {
+            id: use.id,
+            name,
+            content: localOcr.trim()
+              ? `Local OCR (${loaded.image.name}):\n${localOcr}`
+              : `No text could be read from ${loaded.image.name}.`,
+          };
+        }
+        const extracted = await extractVideoFrames(filePath, { startSec, endSec, count, maxWidth });
+        if (!extracted.probe?.ok && !extracted.ok) {
+          return { id: use.id, name, content: extracted.error || extracted.manifest, isError: true };
+        }
+        const batch = await readRasterBatch(
+          extracted.frames.map((frame, i) => ({ id: String(i), bytes: Buffer.from(frame.data, "base64") })),
+        );
+        const frameText = extracted.frames
+          .map((frame, i) => {
+            const txt = batch.get(String(i))?.trim();
+            return txt ? `[${frame.name}]\n${txt}` : "";
+          })
+          .filter(Boolean)
+          .join("\n\n");
+        if (frameText && (!question || !senseCfg)) {
+          return { id: use.id, name, content: `${extracted.manifest}\n\nLocal OCR:\n${frameText}` };
+        }
+        if (senseCfg && extracted.frames.length > 0) {
+          const vlmOcr = await perceiveMedia(
+            senseCfg,
+            { kind: "ocr", question: question || undefined, metadata: extracted.manifest, images: extracted.frames },
+            senseFetch,
+          );
+          if (vlmOcr.ok) {
+            return {
+              id: use.id,
+              name,
+              content: frameText
+                ? `${extracted.manifest}\n\nLocal OCR:\n${frameText}\n\nVision OCR (${vlmOcr.model}):\n${vlmOcr.text}`
+                : `${extracted.manifest}\n\nVision OCR (${vlmOcr.model}):\n${vlmOcr.text}`,
+            };
+          }
+        }
+        return { id: use.id, name, content: frameText ? `${extracted.manifest}\n\nLocal OCR:\n${frameText}` : extracted.manifest };
+      }
+
+      if (inspectMode === "see" && isImagePath) {
+        const loaded = loadImageAttachment(filePath);
+        if (!loaded.image) return { id: use.id, name, content: loaded.error ?? "Failed to read image.", isError: true };
+        const meta = `Image: ${loaded.image.name} (${loaded.image.mimeType}, ${Math.round((loaded.image.size ?? 0) / 1024)} KB)`;
+        if (senseCfg) {
+          const seen = await perceiveMedia(
+            senseCfg,
+            { kind: "see", question: question || undefined, metadata: meta, images: [loaded.image] },
+            senseFetch,
+          );
+          if (seen.ok) {
+            return {
+              id: use.id,
+              name,
+              content: `${meta}\n\nVisual inspection (${seen.model}):\n${seen.text}`,
+              ...(policy.mediaSense?.inputs?.images !== false ? { images: [loaded.image] } : {}),
+            };
+          }
+        }
+        const ocrFallback = await readImageFileText(filePath);
+        return {
+          id: use.id,
+          name,
+          content: ocrFallback.trim()
+            ? `${meta}\n\nLocal OCR fallback:\n${ocrFallback}`
+            : `${meta}\n\nNo visual perception model is available on this endpoint and no legible text was found locally.`,
+          ...(policy.mediaSense?.inputs?.images !== false ? { images: [loaded.image] } : {}),
+        };
+      }
+
+      if (inspectMode === "watch") {
+        const extracted = await extractVideoFrames(filePath, { startSec, endSec, count, maxWidth });
+        if (!extracted.probe?.ok && !extracted.ok) {
+          return { id: use.id, name, content: extracted.error || extracted.manifest, isError: true };
+        }
+        const hasAudio = Boolean(extracted.probe?.ok && extracted.probe.audioTracks.length > 0);
+        const clip = hasAudio
+          ? await extractAudioClip(filePath, { startSec, endSec, maxDurationSec: 90, format: "wav" })
+          : undefined;
+        const meta = clip?.ok
+          ? `${extracted.manifest}\nExtracted audio slice: start=${clip.startSec}s, duration=${clip.durationSec.toFixed(1)}s, 16kHz mono WAV`
+          : extracted.manifest;
+        if (senseCfg && (extracted.frames.length > 0 || clip?.ok)) {
+          const watched = await perceiveMedia(
+            senseCfg,
+            {
+              kind: "watch",
+              question: question || undefined,
+              metadata: meta,
+              images: extracted.frames,
+              ...(clip?.ok ? { audio: { data: clip.data, format: clip.format } } : {}),
+            },
+            senseFetch,
+          );
+          if (watched.ok) {
+            return {
+              id: use.id,
+              name,
+              content: `${meta}\n\nAudiovisual inspection (${watched.model}):\n${watched.text}`,
+              ...(extracted.frames.length > 0 && policy.mediaSense?.inputs?.images !== false ? { images: extracted.frames } : {}),
+            };
+          }
+          return { id: use.id, name, content: `${meta}\n\n${watched.error}` };
+        }
+        return {
+          id: use.id,
+          name,
+          content: meta,
+          ...(extracted.frames.length > 0 ? { images: extracted.frames } : {}),
+        };
+      }
+
+      const extracted = await extractVideoFrames(filePath, { startSec, endSec, count, maxWidth });
       if (!extracted.probe?.ok && !extracted.ok) {
         return { id: use.id, name, content: extracted.error || extracted.manifest, isError: true };
+      }
+      if ((inspectMode === "see" || policy.mediaSense?.inputs?.images === false) && senseCfg && extracted.frames.length > 0) {
+        const seen = await perceiveMedia(
+          senseCfg,
+          { kind: "see", question: question || undefined, metadata: extracted.manifest, images: extracted.frames },
+          senseFetch,
+        );
+        if (seen.ok) {
+          return {
+            id: use.id,
+            name,
+            content: `${extracted.manifest}\n\nVisual inspection (${seen.model}):\n${seen.text}`,
+            ...(policy.mediaSense?.inputs?.images !== false ? { images: extracted.frames } : {}),
+          };
+        }
       }
       return {
         id: use.id,

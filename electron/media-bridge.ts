@@ -523,6 +523,85 @@ export function formatMediaSummary(
   return parts.join("\n");
 }
 
+export type ExtractedAudioClip =
+  | {
+      ok: true;
+      data: string;
+      mimeType: "audio/wav" | "audio/mpeg";
+      format: "wav" | "mp3";
+      startSec: number;
+      durationSec: number;
+      size: number;
+    }
+  | { ok: false; error: string };
+
+/**
+ * Extract a bounded mono 16 kHz audio segment (default PCM16 WAV up to 90s)
+ * from an audio or video file for native audio-hearing models.
+ */
+export async function extractAudioClip(
+  filePath: string,
+  options: MediaBinaryOptions & {
+    startSec?: number;
+    endSec?: number;
+    maxDurationSec?: number;
+    format?: "wav" | "mp3";
+    maxBytes?: number;
+  } = {},
+): Promise<ExtractedAudioClip> {
+  const clean = filePath.trim();
+  if (!clean || isNetworkPath(clean)) return { ok: false, error: "Invalid or blocked audio path." };
+  const ffmpeg = resolveMediaBinary("ffmpeg", options);
+  if (!ffmpeg) return { ok: false, error: "ffmpeg was not found on PATH." };
+  const format = options.format === "mp3" ? "mp3" : "wav";
+  const maxDurationSec = Math.max(1, Math.min(180, options.maxDurationSec ?? 90));
+  const startSec = typeof options.startSec === "number" && Number.isFinite(options.startSec) && options.startSec > 0 ? options.startSec : 0;
+  const endSec = typeof options.endSec === "number" && Number.isFinite(options.endSec) ? options.endSec : undefined;
+  const requestedDur = endSec !== undefined && endSec > startSec ? endSec - startSec : maxDurationSec;
+  const durationSec = Math.max(0.5, Math.min(maxDurationSec, requestedDur));
+  const maxBytes = options.maxBytes ?? 12 * 1024 * 1024;
+  const env = (options.env ?? withDeskToolEnv(process.env)) as NodeJS.ProcessEnv;
+  const args = [
+    "-v",
+    "error",
+    ...(startSec > 0 ? ["-ss", String(startSec)] : []),
+    "-i",
+    clean,
+    "-t",
+    String(durationSec),
+    "-vn",
+    "-ac",
+    "1",
+    "-ar",
+    "16000",
+    ...(format === "mp3" ? ["-b:a", "48k", "-f", "mp3"] : ["-c:a", "pcm_s16le", "-f", "wav"]),
+    "pipe:1",
+  ];
+  try {
+    const { stdout } = await execFileAsync(ffmpeg, args, {
+      encoding: "buffer",
+      timeout: 30_000,
+      maxBuffer: maxBytes,
+      windowsHide: true,
+      env,
+    });
+    if (!Buffer.isBuffer(stdout) || stdout.length === 0) {
+      return { ok: false, error: "ffmpeg produced empty audio output." };
+    }
+    return {
+      ok: true,
+      data: stdout.toString("base64"),
+      mimeType: format === "mp3" ? "audio/mpeg" : "audio/wav",
+      format,
+      startSec,
+      durationSec,
+      size: stdout.length,
+    };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 export async function transcodeAudioToMp3(
   filePath: string,
   options: MediaBinaryOptions & { maxBytes?: number } = {},

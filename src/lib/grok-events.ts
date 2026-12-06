@@ -386,8 +386,9 @@ export function upsertToolMessage(messages: ChatMessage[], event: ToolRowInput, 
   ];
 }
 
-export function mergeThoughtText(previous: string, incoming: string): string {
+export function mergeThoughtText(previous: string, incoming: string, textMode?: "delta"): string {
   if (!incoming) return previous;
+  if (textMode === "delta") return `${previous}${incoming}`;
   if (!previous) return incoming;
   if (incoming === previous) return previous;
   const prev = previous.trim();
@@ -458,7 +459,34 @@ function collapseChainedSnapshots(text: string): string {
   return text;
 }
 
-export function upsertThoughtMessage(messages: ChatMessage[], text: string, now = Date.now()): ChatMessage[] {
+export function upsertThoughtMessage(
+  messages: ChatMessage[],
+  text: string,
+  now = Date.now(),
+  textMode?: "delta",
+): ChatMessage[] {
+  if (textMode === "delta") {
+    if (!text) return messages;
+    const last = messages[messages.length - 1];
+    if (last?.kind === "thought") {
+      const next = `${last.text}${text}`;
+      if (!next.trim()) return messages;
+      return messages.map((message, i) =>
+        i === messages.length - 1 ? { ...message, text: next, createdAt: now } : message,
+      );
+    }
+    if (!text.trim()) return messages;
+    return [
+      ...messages,
+      {
+        id: uid("msg"),
+        role: "system",
+        kind: "thought",
+        text,
+        createdAt: now,
+      },
+    ];
+  }
   let add = text.trimEnd();
   const last = messages[messages.length - 1];
   // Only earlier thoughts in this hop are replays. Stop at the nearer of the

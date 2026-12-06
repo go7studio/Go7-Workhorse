@@ -2,6 +2,7 @@ import { peelAskMarkup, peelThinkTags } from "../src/lib/markdown";
 import type { ChatImage, EffortLevel, ModelInputCapabilities } from "../src/lib/types";
 import { grokBotSessionUser } from "../src/lib/grok-bot-shim";
 import { readImagesForTextModel } from "./image-text";
+import { discoverSenseModel, perceiveMedia } from "./media-sense";
 import { attachmentTextForModel, isPicture } from "../src/lib/images";
 import { inferCustomApi, type CustomApiKind } from "./custom-login";
 import { contextFromModelList, knownContextWindow as catalogContextWindow } from "../src/lib/provider-catalog";
@@ -586,14 +587,26 @@ export function buildOpenAiBody(input: {
       body.reasoning_effort = input.effort === "low" || input.effort === "medium" ? input.effort : "xhigh";
     }
   }
-  const deepSeek = /(?:^|\.)api\.deepseek\.com(?=\/|$)/i.test(input.baseUrl ?? "") || /^deepseek-v4-(?:pro|flash)$/i.test(input.model);
-  if (deepSeek) {
+  const deepSeekOfficial = /(?:^|\.)api\.deepseek\.com(?=\/|$)/i.test(input.baseUrl ?? "");
+  const deepSeek = deepSeekOfficial || /^deepseek-v4-(?:pro|flash)$/i.test(input.model);
+  const localDeepSeekV4 = !deepSeekOfficial && /^deepseek-v4-(?:pro|flash)-/i.test(input.model);
+  if (deepSeek || localDeepSeekV4) {
     if (input.effort === "off") {
       body.thinking = { type: "disabled" };
     } else {
       body.thinking = { type: "enabled" };
       body.reasoning_effort = ["high", "xhigh", "max", "ultra", "adaptive"].includes(String(input.effort)) ? "max" : "high";
     }
+  }
+  if (localDeepSeekV4) {
+    const direct = input.effort === "off";
+    body.temperature = direct ? 0.6 : 0.8;
+    body.top_p = 0.95;
+    body.min_p = 0.05;
+    body.presence_penalty = 0.15;
+    body.chat_template_kwargs = {
+      enable_thinking: !direct,
+    };
   }
   if (input.user) body.user = input.user;
   return body;
@@ -668,10 +681,14 @@ export function sanitizeCustomReply(text: string): string {
   next = next.replace(/[\u200B-\u200D\uFEFF]/g, "");
   next = next.replace(/<tool[_-]?call\b[^>]*>[\s\S]*?<\/tool[_-]?call>/gi, "");
   next = next.replace(/<tool[_-]?call\b[^>]*>[\s\S]*$/gi, "");
+  next = next.replace(/<｜DSML｜[^>]*>[\s\S]*?<\/｜DSML｜[^>]*>/gi, "");
+  next = next.replace(/<｜DSML｜[\s\S]*$/gi, "");
   next = next.replace(/```(?:json|xml)?\s*\{[\s\S]*?"name"\s*:\s*"(?:workhorse|list_dir|read_file|write_file|run_command)[^"]*"[\s\S]*?\}\s*```/gi, "");
   next = next.replace(/\{[^{}]*"name"\s*:\s*"(?:workhorse|list_dir|read_file|write_file|run_command)[^"]*"[^{}]*\}/gi, "");
   return next.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
+
+const PARTIAL_STREAM_TAGS = ["<think>", "</think>", "<tool_call>", "<tool-call>", "<ask>", "<｜dsml｜"];
 
 function holdUnfinishedToolcall(text: string): string {
   let next = text;
@@ -679,6 +696,18 @@ function holdUnfinishedToolcall(text: string): string {
   if (tool >= 0 && !/<\/tool[_-]?call>/i.test(next.slice(tool))) next = next.slice(0, tool);
   const ask = next.search(/<ask\b/i);
   if (ask >= 0 && !/<\/ask>/i.test(next.slice(ask))) next = next.slice(0, ask);
+  const dsml = next.search(/<｜DSML｜/i);
+  if (dsml >= 0 && !/<\/｜DSML｜/i.test(next.slice(dsml))) next = next.slice(0, dsml);
+  const lastOpen = next.lastIndexOf("<");
+  if (lastOpen >= 0) {
+    const tail = next.slice(lastOpen);
+    if (!tail.includes(">") && !tail.includes("\n")) {
+      const lower = tail.toLowerCase();
+      if (PARTIAL_STREAM_TAGS.some((tag) => tag.startsWith(lower))) {
+        next = next.slice(0, lastOpen);
+      }
+    }
+  }
   return next;
 }
 
@@ -1035,8 +1064,39 @@ export async function streamCustomHttp(
   if (!apiKey || !model || !baseUrl) throw new Error(CUSTOM_NOT_CONFIGURED);
   const api = resolveCustomApi(config);
   const url = customMessagesUrl(baseUrl, api);
-  const bodyFor = async (inputs: CustomHttpConfig["inputs"]) => {
+  const bodyFor = async (inputs: CustomHttpConfig["inputs"], enrichWithSense = true) => {
     const reads = await readImagesForTextModel(input.messages, inputs);
+    if (enrichWithSense && inputs?.images === false && !/(?:^|\.)api\.deepseek\.com(?=\/|$)/i.test(baseUrl)) {
+      const missing: ChatImage[] = [];
+      const seenMissing = new Set<string>();
+      for (const message of input.messages) {
+        for (const img of message.images ?? []) {
+          const candidates = isPicture(img) ? [img, ...(img.derivedImages ?? [])] : (img.derivedImages ?? []);
+          for (const candidate of candidates) {
+            if (missing.length >= 2) break;
+            if (!candidate.id || !candidate.data || seenMissing.has(candidate.id)) continue;
+            if ((reads.get(candidate.id) ?? "").trim()) continue;
+            seenMissing.add(candidate.id);
+            missing.push(candidate);
+          }
+        }
+      }
+      if (missing.length > 0) {
+        const sense = await discoverSenseModel({ baseUrl, apiKey, signal: input.signal }, fetchImpl);
+        if (sense) {
+          for (const pic of missing) {
+            const seen = await perceiveMedia(
+              { baseUrl, apiKey, model: sense.model, signal: input.signal },
+              { kind: "see", images: [pic] },
+              fetchImpl,
+            );
+            if (seen.ok && seen.text.trim()) {
+              reads.set(pic.id, seen.text.trim());
+            }
+          }
+        }
+      }
+    }
     return api === "openai-completions"
       ? buildOpenAiBody({ model, messages: input.messages, preface: input.preface, effort: input.effort, baseUrl, maxTokens: input.maxTokens, tools: input.tools, role: input.role, inputs, reads, user: grokBotSessionUser(baseUrl, input.sessionUser, shim?.port) })
       : buildAnthropicBody({ model, messages: input.messages, preface: input.preface, effort: input.effort, maxTokens: input.maxTokens, tools: input.tools, role: input.role, inputs, reads });
@@ -1145,7 +1205,7 @@ export async function streamCustomHttp(
          */
         if (!imagesStripped && hostRefusedImages(detail) && payloadCarriesImage(payload)) {
           clearIdle();
-          return run(await bodyFor({ ...config.inputs, images: false }), attempt, true);
+          return run(await bodyFor({ ...config.inputs, images: false }, false), attempt, true);
         }
         throw new Error(customHttpErrorMessage(response.status, detail));
       }

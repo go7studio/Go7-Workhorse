@@ -905,9 +905,13 @@ export function imageReadNote(read?: string): string {
 export function attachmentTextForModel(file: ChatImage, allowImages: boolean, read?: string): string {
   const base = attachmentPromptBlock(file);
   if (allowImages) return base;
+  const mediaToolHint =
+    file.sourcePath && (isPicture(file) || file.kind === "audio" || file.kind === "video")
+      ? `\nYou can call \`inspect_media\` on \`${file.sourcePath}\` with mode "see", "ocr", "listen", or "watch" and a \`question\` for visual or audio inspection.`
+      : "";
   const picture = isPicture(file) || (file.derivedImages ?? []).some((frame) => Boolean(frame.data));
-  if (!picture || base.includes(UNSEEN_IMAGE_NOTE)) return base;
-  return `${base}\n${imageReadNote(read)}`;
+  if (!picture || base.includes(UNSEEN_IMAGE_NOTE)) return `${base}${mediaToolHint}`;
+  return `${base}\n${imageReadNote(read)}${mediaToolHint}`;
 }
 
 export function buildAcpPrompt(text: string, images: ChatImage[] = []): AcpContentBlock[] {

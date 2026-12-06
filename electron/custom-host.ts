@@ -119,13 +119,13 @@ type SafetyPause = "elapsed" | "emergency-calls" | "repeated-tools" | "failed-to
 const CONTINUE_NUDGE =
   "Continue. You said you would keep looking — run the next tool now. Do not stop after announcing a search.";
 
-/** True when the model asked the user to pick and must wait — do not auto-continue. */
+/** True when the model asked the user to pick or invited a next prompt — do not auto-continue. */
 export function looksLikeWaitingOnUser(text: string): boolean {
   const hay = text.trim();
   if (!hay) return false;
   if (/\?\s*$/.test(hay)) return true;
   if (
-    /\b(which direction|pick one|say which|tell me which|which one|which should i|your (?:pick|choice)|want me to|say the word)\b/i.test(
+    /\b(which direction|pick one|say which|tell me which|which one|which should i|your (?:pick|choice)|want me to|say the word|let me know|tell me if|just ask|feel free to ask)\b/i.test(
       hay,
     )
   ) {
@@ -215,10 +215,11 @@ export function looksLikeUnfinishedDeskTurn(
   if (reason === "max_tokens" || reason === "length") return true;
   const hay = text.trim();
   if (!hay) return false;
+  if (hay.length >= 600) return false;
   if (looksLikeWaitingOnUser(hay)) return false;
   if (looksLikeDispatchCheckBack(hay)) return false;
   if (role === "worker" && workerHasDeliverableReport(hay)) return false;
-  return /\b(let me|i(?:'ll| will)|i am going to|next i(?:'ll| will)|search more|look(?:ing)? more broadly|dig (?:deeper|further)|keep (?:looking|searching)|try another|one more)\b/i.test(
+  return /\b(?:(?:let me|i(?:'ll| will)|i am going to|next i(?:'ll| will)|going to)\s+(?:search|look(?:ing)?|check|read|open|inspect|run|list|find|scan|dig|keep (?:looking|searching)|try (?:another|reading|searching|checking)|take a look)|search more|look(?:ing)? more broadly|dig (?:deeper|further)|keep (?:looking|searching))\b/i.test(
     hay,
   );
 }
@@ -554,6 +555,8 @@ export class CustomSessionHost {
           break;
         }
         modelCalls += 1;
+        let roundChunkStarted = false;
+        let emittedRoundText = false;
         const result = await this.stream(
           {
             ...input.config,
@@ -570,13 +573,22 @@ export class CustomSessionHost {
           },
           {
             onChunk: (chunk) => {
-              text += chunk;
-              emit({ type: "chunk", sessionId: input.sessionId, text: chunk });
+              if (!chunk) return;
+              emittedRoundText = true;
+              const out = !roundChunkStarted && text ? `\n\n${chunk.trimStart()}` : chunk;
+              roundChunkStarted = true;
+              text += out;
+              emit({ type: "chunk", sessionId: input.sessionId, text: out, textMode: "delta" });
             },
-            onThought: (chunk) => emit({ type: "thought", sessionId: input.sessionId, text: chunk }),
+            onThought: (chunk) => {
+              if (!chunk) return;
+              emit({ type: "thought", sessionId: input.sessionId, text: chunk, textMode: "delta" });
+            },
           },
         );
-        text = result.text || text;
+        if (!emittedRoundText && result.text) {
+          text = text ? `${text}\n\n${result.text.trimStart()}` : result.text;
+        }
         if (result.usage) emitRequestUsage(result.usage);
         const toolUses = result.toolUses ?? [];
         if (toolUses.length === 0) {
@@ -952,6 +964,11 @@ export class CustomSessionHost {
                 role,
                 signal: abort.signal,
                 allowedMediaPaths,
+                mediaSense: {
+                  baseUrl: input.config.baseUrl,
+                  apiKey: input.config.apiKey,
+                  inputs: input.config.inputs,
+                },
               }));
           results.push(executed);
           emit({
@@ -993,7 +1010,7 @@ export class CustomSessionHost {
             const summary = dispatchSummary(results);
             if (summary) {
               text = summary;
-              emit({ type: "chunk", sessionId: input.sessionId, text: summary });
+              emit({ type: "chunk", sessionId: input.sessionId, text: summary, textMode: "delta" });
             }
           }
           break;
@@ -1010,7 +1027,7 @@ export class CustomSessionHost {
         const separator = text.trim() ? "\n\n" : "";
         const notice = `${separator}${message}`;
         text = `${text.trimEnd()}${notice}`;
-        emit({ type: "chunk", sessionId: input.sessionId, text: notice });
+        emit({ type: "chunk", sessionId: input.sessionId, text: notice, textMode: "delta" });
         emitTurnUsage();
         emit({ type: "done", sessionId: input.sessionId, stopReason: "safety_pause" });
         return { text, stopReason: "safety_pause" };

@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.13](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.12...v0.8.13) (2026-12-06)
+
+
+### Bug Fixes
+
+* finish the highlighted slash command instead of sending it ([b2f7b37](https://github.com/go7studio/Go7-Workhorse/commit/b2f7b375271c4ff7ffff5e51d073e6b79df952fd))
+* finish the highlighted slash command instead of sending it ([044670e](https://github.com/go7studio/Go7-Workhorse/commit/044670ed7c9c60e74415e6f9ce97db68865de740))
+
 ## [0.8.12](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.11...v0.8.12) (2026-12-06)
 
 

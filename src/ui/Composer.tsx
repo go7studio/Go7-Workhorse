@@ -339,7 +339,10 @@ export const Composer = memo(function Composer({
       setCaret(drive.caret);
       setDismissedSlash(null);
       window.requestAnimationFrame(() => {
-        field.current?.setSelectionRange(drive.caret, drive.caret);
+        const el = field.current;
+        if (!el) return;
+        el.focus({ preventScroll: true });
+        el.setSelectionRange(drive.caret, drive.caret);
       });
     };
     const pending = currentComposerDrive();

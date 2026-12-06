@@ -1868,6 +1868,10 @@
 .composer-paint,
 .composer-field textarea {
   font: inherit;
+  /* The caret and the spellcheck marks live in the field. Chromium adds the
+     body's letter-spacing again on top of that, so a long line walks them off
+     the words this layer paints. Zero keeps both layers on the same advances. */
+  letter-spacing: 0;
   line-height: 1.4;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1897,6 +1901,8 @@
   resize: none;
   border: 0;
   outline: none;
+  margin: 0;
+  padding: 0;
   background: transparent;
   line-height: 1.4;
   color: transparent;

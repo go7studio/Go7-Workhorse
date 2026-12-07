@@ -270,6 +270,62 @@ test("a coordinator's named row is kept when it clears the bar, and ranked away 
   assert.doesNotMatch(under!.reason, /coordinator's pick/);
 });
 
+test("usage of a week, a month, and a 5h window each takes points off in step", () => {
+  const tied = {
+    byModel: {
+      "codex:gpt-5.6-sol": { domainScores: { coding: 90 } },
+      "cursor:gpt-5.6-sol": { domainScores: { coding: 90 } },
+    },
+  };
+  const quiet = { ...settings, preferExcess: false };
+  const request = ask("implement the parser", { tier: "balanced", taskDomain: "coding" });
+  const inThreeDays = new Date(now + 3 * 24 * 3_600_000).toISOString();
+  const roomy = candidate("cursor", "gpt-5.6-sol", 10, {
+    label: "Cursor Sol",
+    capacity: { usedPercent: 10, resetsAt: inThreeDays, period: "weekly", observedAt },
+  });
+  const fuller = candidate("codex", "gpt-5.6-sol", 40, {
+    label: "Codex Sol",
+    capacity: { usedPercent: 40, resetsAt: inThreeDays, period: "weekly", observedAt },
+  });
+  const weekly = rankRoutingCandidates([fuller, roomy], request, quiet, tied);
+  assert.equal(weekly[0]?.provider, "cursor", "the less-used week sorts first when pace is not paying extra");
+  assert.equal(weekly.find((row) => row.provider === "codex")?.orchestration?.plan.usagePoints, 3.2);
+  assert.equal(weekly.find((row) => row.provider === "cursor")?.orchestration?.plan.usagePoints, 0.8);
+  const monthReset = new Date(now + 20 * 24 * 3_600_000).toISOString();
+  const month = rankRoutingCandidates(
+    [
+      candidate("codex", "gpt-5.6-sol", 80, {
+        label: "Codex Sol",
+        capacity: { usedPercent: 80, resetsAt: monthReset, period: "monthly", observedAt },
+      }),
+      candidate("cursor", "gpt-5.6-sol", 10, {
+        label: "Cursor Sol",
+        capacity: { usedPercent: 10, resetsAt: monthReset, period: "monthly", observedAt },
+      }),
+    ],
+    request,
+    quiet,
+    tied,
+  );
+  assert.equal(month[0]?.provider, "cursor");
+  assert.equal(month.find((row) => row.provider === "codex")?.orchestration?.plan.usagePoints, 6.4);
+  const fresh = candidate("cursor", "gpt-5.6-sol", 20, { label: "Cursor Sol" });
+  const filling = candidate("codex", "gpt-5.6-sol", 20, {
+    label: "Codex Sol",
+    shortWindow: { usedPercent: 40, resetsAt: new Date(now + 3 * 3_600_000).toISOString(), observedAt },
+  });
+  const windowed = rankRoutingCandidates([filling, fresh], request, settings, tied);
+  assert.equal(windowed[0]?.provider, "cursor", "a 5h window at 40% costs points before the 90% stall");
+  assert.equal(windowed.find((row) => row.provider === "codex")?.orchestration?.plan.shortUsagePoints, 1.6);
+  const resetting = candidate("codex", "gpt-5.6-sol", 20, {
+    label: "Codex Sol",
+    shortWindow: { usedPercent: 40, resetsAt: new Date(now + 10 * 60_000).toISOString(), observedAt },
+  });
+  const grace = rankRoutingCandidates([resetting, fresh], request, settings, tied);
+  assert.equal(grace.find((row) => row.provider === "codex")?.orchestration?.plan.shortUsagePoints, 0);
+});
+
 test("a 5h window close to full stalls a worker, unless it resets in minutes", () => {
   const request = ask("implement the parser", { tier: "balanced", taskDomain: "coding" });
   const tied = {
@@ -543,15 +599,15 @@ test("a run's speed is its output over its wall time, and estimated rows are not
 test("each tier says what it weighs", () => {
   assert.equal(
     orchestrationTierNote("quick"),
-    "Quick: any bot; quality counts up to 40; each doubling of run cost −9; each doubling of speed +6; plan terms ×1.5.",
+    "Quick: any bot; quality counts up to 40; each doubling of run cost −9; each doubling of speed +6; a full week or month −8, a full 5h window −4, then plan terms ×1.5.",
   );
   assert.equal(
     orchestrationTierNote("balanced"),
-    "Balanced: 30/100 to qualify; every point of quality counts; each doubling of run cost −3.5; each doubling of speed +2.5; plan terms ×1.",
+    "Balanced: 30/100 to qualify; every point of quality counts; each doubling of run cost −3.5; each doubling of speed +2.5; a full week or month −8, a full 5h window −4, then plan terms ×1.",
   );
   assert.equal(
     orchestrationTierNote("deep"),
-    "Deep: 70/100 to qualify; every point of quality counts; each doubling of run cost −1.5; speed does not count; plan terms ×0.5.",
+    "Deep: 70/100 to qualify; every point of quality counts; each doubling of run cost −1.5; speed does not count; a full week or month −8, a full 5h window −4, then plan terms ×0.5.",
   );
 });
 

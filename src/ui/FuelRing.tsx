@@ -72,6 +72,7 @@ export function FuelRing({
   over = 0,
   unknown = false,
   title,
+  stroke: strokeProp,
 }: {
   value?: number;
   size: number;
@@ -82,8 +83,10 @@ export function FuelRing({
   over?: number;
   unknown?: boolean;
   title?: string;
+  /** Ring thickness. Omit it and a 104px ring stays 8px, a 140px ring stays 10px. */
+  stroke?: number;
 }) {
-  const stroke = size >= 140 ? 10 : 8;
+  const stroke = strokeProp ?? (size >= 140 ? 10 : 8);
   const radius = size / 2 - stroke;
   const length = 2 * Math.PI * radius;
   const leftover = value === undefined ? undefined : Math.max(0, Math.min(1, value));

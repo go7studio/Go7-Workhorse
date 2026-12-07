@@ -1083,11 +1083,7 @@ export function formatPlanLine(row: Pick<DeskCallRow, "leftoverPercent" | "usedP
   const period = row.period === "monthly" ? "month" : row.period === "weekly" ? "week" : "plan";
   if (row.leftoverPercent == null) return `${period} leftover not loaded yet`;
   const left = Math.round(row.leftoverPercent);
-  const used =
-    row.usedPercent != null && Number.isFinite(row.usedPercent)
-      ? Math.round(row.usedPercent)
-      : Math.max(0, 100 - left);
-  return `${left}% leftover of this ${period}'s plan overall (${used}% used this ${period} so far — the whole ${period} pool, not this prompt)`;
+  return `${left}% left of this ${period}'s plan overall (the whole ${period} pool, not this prompt)`;
 }
 
 /** Short plan caption for Bot knowledge and other UI (screen readers keep formatPlanLine). */
@@ -1105,16 +1101,13 @@ export function formatPlanLineVisible(
       const used = burstProduct
         ? Math.round(Math.min(100, Math.max(0, burstProduct.usagePercent)))
         : 100;
-      return `${used}% used · 5h`;
+      return `${Math.max(0, 100 - used)}% left · 5h`;
     }
   }
   const period = row.period === "monthly" ? "month" : row.period === "weekly" ? "week" : "plan";
   if (row.leftoverPercent == null) return `${period} not loaded`;
-  const used =
-    row.usedPercent != null && Number.isFinite(row.usedPercent)
-      ? Math.round(row.usedPercent)
-      : Math.max(0, 100 - Math.round(row.leftoverPercent));
-  return `${used}% used · ${period}`;
+  const left = Math.round(row.leftoverPercent);
+  return `${Math.max(0, left)}% left · ${period}`;
 }
 
 export function callableDeskRows(rows: DeskCallRow[]): DeskCallRow[] {

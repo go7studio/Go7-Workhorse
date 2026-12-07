@@ -1041,6 +1041,41 @@ function isTimeoutError(error: unknown): boolean {
   return error instanceof Error && (error.name === "TimeoutError" || /timed out/i.test(error.message));
 }
 
+/**
+ * How long to wait after a socket dies before the same request is tried once.
+ * A steer closes the live stream, and the Spark needs a moment to drop that
+ * connection before the replacement call can connect.
+ */
+const DROPPED_SOCKET_RETRY_MS = 1_500;
+
+function socketCauseText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const cause = error instanceof Error ? (error as { cause?: unknown }).cause : undefined;
+  if (!cause || typeof cause !== "object") return message;
+  const bits: string[] = [];
+  const code = "code" in cause ? String((cause as { code?: unknown }).code ?? "") : "";
+  if (code && code !== "undefined" && !message.includes(code)) bits.push(code);
+  const causeMessage = cause instanceof Error ? cause.message : "";
+  if (causeMessage && !message.includes(causeMessage)) bits.push(causeMessage);
+  return bits.length > 0 ? `${message} (${bits.join(": ")})` : message;
+}
+
+/** A connect or reset before any HTTP status. An abort is not one of these. */
+function droppedSocket(error: unknown): boolean {
+  if (isTimeoutError(error)) return false;
+  if (error instanceof Error && (error.name === "AbortError" || /cancelled/i.test(error.message))) return false;
+  return /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|UND_ERR|socket hang up|Connect Timeout|other side closed/i.test(
+    socketCauseText(error),
+  );
+}
+
+function withSocketCause(error: unknown): Error {
+  if (!droppedSocket(error)) return error instanceof Error ? error : new Error(String(error));
+  const detail = socketCauseText(error);
+  if (error instanceof Error && error.message === detail) return error;
+  return new Error(detail);
+}
+
 export async function streamCustomHttp(
   config: CustomHttpConfig,
   input: {
@@ -1118,6 +1153,7 @@ export async function streamCustomHttp(
     payload: Record<string, unknown>,
     attempt = 0,
     imagesStripped = false,
+    socketRetries = 0,
   ): Promise<{ text: string; thought?: string; thinking?: CustomThinkingBlock[]; usage?: CustomHttpUsage; toolUses?: CustomToolUse[]; stopReason?: string }> => {
     const attemptController = new AbortController();
     let onCallerAbort: (() => void) | undefined;
@@ -1165,15 +1201,32 @@ export async function streamCustomHttp(
 
     try {
       resetIdle();
-      const response = await Promise.race([
-        fetchWithinOrigin(fetchImpl, url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(payload),
-          signal: attemptController.signal,
-        }),
-        abortedPromise,
-      ]);
+      let response: Response;
+      try {
+        response = await Promise.race([
+          fetchWithinOrigin(fetchImpl, url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(payload),
+            signal: attemptController.signal,
+          }),
+          abortedPromise,
+        ]);
+      } catch (error) {
+        // One retry, and only before a status comes back. A steer aborts the
+        // live call; that abort is not retried. A dropped socket is, once.
+        if (
+          socketRetries < 1 &&
+          droppedSocket(error) &&
+          !input.signal?.aborted &&
+          !attemptController.signal.aborted
+        ) {
+          clearIdle();
+          await waitForCapacity(DROPPED_SOCKET_RETRY_MS, input.signal);
+          return run(payload, attempt, imagesStripped, socketRetries + 1);
+        }
+        throw withSocketCause(error);
+      }
       /*
        * A host that says "at capacity, try again shortly" is asking for a wait,
        * not reporting a failure. A self-hosted box has a fixed number of slots —
@@ -1194,6 +1247,12 @@ export async function streamCustomHttp(
         const asked = retryAfterMs(response.headers.get("retry-after"));
         await waitForCapacity(asked ?? BUSY_WAITS_MS[attempt], input.signal);
         return run(payload, attempt + 1);
+      }
+      if (!response.ok && response.status === 503 && socketRetries < 1 && !input.signal?.aborted) {
+        clearIdle();
+        await response.body?.cancel().catch(() => {});
+        await waitForCapacity(DROPPED_SOCKET_RETRY_MS, input.signal);
+        return run(payload, attempt, imagesStripped, socketRetries + 1);
       }
       if (!response.ok) {
         const detail = (await response.text().catch(() => "")).slice(0, 400);

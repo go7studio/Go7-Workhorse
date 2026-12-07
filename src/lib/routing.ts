@@ -1445,7 +1445,7 @@ export function orchestrationTierNote(tier: RoutingTaskTier): string {
   const bar = weights.bar <= 1 ? "any bot" : `${weights.bar}/100 to qualify`;
   const quality = weights.qualityCap >= 100 ? "every point of quality counts" : `quality counts up to ${weights.qualityCap}`;
   const speed = weights.speedPerDoubling > 0 ? `each doubling of speed +${weights.speedPerDoubling}` : "speed does not count";
-  return `${name}: ${bar}; ${quality}; each doubling of run cost −${weights.costPerDoubling}; ${speed}; plan terms ×${weights.planWeight}.`;
+  return `${name}: ${bar}; ${quality}; each doubling of run cost −${weights.costPerDoubling}; ${speed}; a full week or month −${PLAN_USAGE_POINTS}, a full 5h window −${SHORT_USAGE_POINTS}, then plan terms ×${weights.planWeight}.`;
 }
 
 /**
@@ -1463,6 +1463,19 @@ const ORCHESTRATION_BUSY_POINTS = 6;
  * GPT-5.6 Sol on coding.
  */
 const SHORT_WINDOW_POINTS = 60;
+/**
+ * Points a weekly or monthly plan gives up when it is fully used, before the
+ * tier's plan weight. Eight stays under a seven-point quality gap on balanced
+ * work when one pool is seventy points further through its plan, so a clearly
+ * better model is not dropped only for being further along.
+ */
+export const PLAN_USAGE_POINTS = 8;
+/**
+ * Points a 5h window gives up when it is fully used, before the tier's plan
+ * weight. The stall past 90% is still SHORT_WINDOW_POINTS. A window that
+ * resets inside the grace costs nothing: it is about to clear.
+ */
+export const SHORT_USAGE_POINTS = 4;
 /** What a pool's plan terms are worth, out of 100: leftover about to expire, pace, the reserve, no meter. */
 const EXPIRING_POINTS_MAX = 15;
 const EXCESS_PACE_POINTS = 7.5;
@@ -1473,6 +1486,19 @@ const UNMETERED_POINTS = 2.5;
 const SHORT_WINDOW_TIGHT_PERCENT = 90;
 /** ...unless it resets this soon. */
 const SHORT_WINDOW_GRACE_MS = 20 * 60 * 1000;
+
+/** Points a week or month already used takes off, before the tier's plan weight. */
+export function planUsageDeduction(usedPercent: number | undefined): number {
+  if (usedPercent === undefined || !Number.isFinite(usedPercent)) return 0;
+  return oneDecimal((clamp(usedPercent, 0, 100) / 100) * PLAN_USAGE_POINTS);
+}
+
+/** Points a 5h window already used takes off. Zero when the window resets inside the grace. */
+export function shortUsageDeduction(usedPercent: number | undefined, resetMs: number): number {
+  if (usedPercent === undefined || !Number.isFinite(usedPercent)) return 0;
+  if (Number.isFinite(resetMs) && resetMs <= SHORT_WINDOW_GRACE_MS) return 0;
+  return oneDecimal((clamp(usedPercent, 0, 100) / 100) * SHORT_USAGE_POINTS);
+}
 
 /** Which allowance a candidate draws on. Two workers on one pool share its leftover and its rate window. */
 export function routingPoolKey(candidate: Pick<RoutingCandidate, "provider" | "model" | "customBotId">): string {
@@ -1577,6 +1603,10 @@ export type OrchestrationTerms = {
     shortWindowResetsInMs?: number;
     /** Workers already running on this pool. */
     busy: number;
+    /** Points taken off because this much of the week or month is already used, before the tier weight. */
+    usagePoints: number;
+    /** Points taken off because this much of the 5h window is already used, before the tier weight. */
+    shortUsagePoints: number;
   };
   /** Domain points: quality after the tier's headroom, the cost premium, and the plan terms after the tier's weight. */
   points: { quality: number; cost: number; speed: number; plan: number };
@@ -1702,15 +1732,25 @@ function orchestrationFit(
       }
     }
   }
+  const usagePoints = unmetered || !input.settings.capacityAware ? 0 : planUsageDeduction(draw.usedPercent);
+  if (usagePoints > 0) {
+    planPoints -= usagePoints;
+    const period = candidate.capacity?.period === "monthly" ? "month" : candidate.capacity?.period === "weekly" ? "week" : "plan";
+    why.push(`${Math.max(0, 100 - Math.round(clamp(draw.usedPercent ?? 0, 0, 100)))}% of this ${period} left, −${usagePoints}`);
+  }
   const short = candidate.shortWindow;
   const shortResetMs = routingResetMs(short, input.now);
-  if (
+  const shortUsagePoints = shortUsageDeduction(short?.usedPercent, shortResetMs);
+  if (shortUsagePoints > 0) planPoints -= shortUsagePoints;
+  const shortTight =
     short?.usedPercent !== undefined &&
     short.usedPercent >= SHORT_WINDOW_TIGHT_PERCENT &&
-    !(Number.isFinite(shortResetMs) && shortResetMs <= SHORT_WINDOW_GRACE_MS)
-  ) {
+    !(Number.isFinite(shortResetMs) && shortResetMs <= SHORT_WINDOW_GRACE_MS);
+  if (shortTight && short?.usedPercent !== undefined) {
     planPoints -= SHORT_WINDOW_POINTS * clamp((short.usedPercent - SHORT_WINDOW_TIGHT_PERCENT) / (100 - SHORT_WINDOW_TIGHT_PERCENT), 0, 1);
-    why.push(`5h window ${Math.round(short.usedPercent)}% used`);
+    why.push(`5h window ${Math.max(0, 100 - Math.round(short.usedPercent))}% left`);
+  } else if (shortUsagePoints > 0 && short?.usedPercent !== undefined) {
+    why.push(`5h window ${Math.max(0, 100 - Math.round(short.usedPercent))}% left, −${shortUsagePoints}`);
   }
   if (input.busy > 0) {
     planPoints -= ORCHESTRATION_BUSY_POINTS * input.busy;
@@ -1743,6 +1783,8 @@ function orchestrationFit(
         ...(short?.usedPercent !== undefined ? { shortWindowUsedPercent: short.usedPercent } : {}),
         ...(Number.isFinite(shortResetMs) ? { shortWindowResetsInMs: shortResetMs } : {}),
         busy: input.busy,
+        usagePoints,
+        shortUsagePoints,
       },
       why,
     },
@@ -1764,8 +1806,9 @@ function sameCandidateIdentity(
  * on the desk is great at still routes to the best there is. The rest are
  * ordered by quality (capped on quick work, so a quick job does not
  * burn a frontier pool), less the cost premium, plus the plan terms weighted
- * by tier: leftover about to expire, pace against the days left, the reserve,
- * a 5h window close to full, and workers already running on the pool.
+ * by tier: leftover about to expire, pace against the days left, how much of
+ * the week or month is already used, the reserve, a 5h window filling up and
+ * one close to full, and workers already running on the pool.
  */
 function rankOrchestrationCandidates(
   scorable: RoutingCandidate[],

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { composerEnterAction, filterPalette, highlightedSlashCommand, insertSlashCommand, slashDraftParts, slashFillSuffix, slashTokenAtCaret, type SlashToken } from "../src/lib/commands";
+import { commandsForBubbles, composerEnterAction, filterPalette, highlightedSlashCommand, insertSlashCommand, logicalSlashDraft, plainSlashSpacing, presentSlashDraft, SLASH_GAP, SLASH_MARK, slashBubbleCommand, slashBubbleLabel, slashBubbles, slashDraftParts, slashFillSuffix, slashTokenAtCaret, spaceAroundSlashBubbles, type SlashToken } from "../src/lib/commands";
 import type { Command } from "../src/lib/types";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -114,13 +114,73 @@ test("an attached picture does not hide the slash fill", () => {
   assert.match(composer, /composer-slash-fill/);
 });
 
+test("a finished slash name is a bubble and a prefix stays text", () => {
+  assert.equal(slashBubbleCommand("/workhorse-d", palette), undefined);
+  assert.equal(slashBubbleCommand("/workhorse-dev", palette)?.hint, "Drive the Dev desk");
+  assert.equal(slashBubbleCommand("/WORKHORSE-DEV", palette)?.id, "dev");
+  assert.equal(slashBubbleCommand("/clear", [
+    { id: "new", name: "/new", hint: "Back to this project’s home", run: "new", aliases: ["/clear"] },
+  ])?.id, "new");
+  assert.deepEqual(
+    slashBubbles("please /workhorse-dev now /sand", palette).map((bubble) => bubble.text),
+    ["/workhorse-dev"],
+  );
+  assert.equal(slashBubbles("/watch", palette)[0]?.hint, "Leftover and daily spend");
+  assert.equal(slashBubbles("/watch", palette)[0]?.label, "What is /watch?");
+});
+
 test("the composer paints a slash command instead of sending the highlight", () => {
   const composer = readFileSync(path.join(ROOT, "src", "ui", "Composer.tsx"), "utf8");
   const css = readFileSync(path.join(ROOT, "src", "styles", "chat.2.css"), "utf8");
-  assert.match(composer, /slashDraftParts\(value\)/);
-  assert.match(composer, /className="composer-slash"/);
+  const store = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
+  const drive = readFileSync(path.join(ROOT, "src", "lib", "composer-drive.ts"), "utf8");
+  assert.match(composer, /slashDraftParts\(spaced\)/);
+  assert.match(composer, /slashBubbleLabel\(part\.text\)/);
+  assert.match(composer, /composer-slash composer-slash-bubble/);
+  assert.match(composer, /data-slash-hint/);
+  assert.match(composer, /<InfoPop/);
   assert.match(composer, /insertSlashCommand\(/);
   assert.doesNotMatch(composer, /value\.startsWith\("\/"\)/);
   assert.match(css, /\.composer-slash \{[^}]*color: var\(--command\)/);
+  assert.match(css, /\.composer-slash-bubble::before \{[^}]*left: -6px/);
+  assert.doesNotMatch(css, /word-spacing: 0\.45em/);
+  assert.match(css, /\.slash-bubble \{[^}]*margin-inline: 0\.28em/);
+  const gapped = spaceAroundSlashBubbles("please /sandbox check the folder", [
+    { id: "sandbox", name: "/sandbox", hint: "Sandbox", run: "sandbox" },
+  ]);
+  assert.equal(gapped, `please${SLASH_GAP}/sandbox${SLASH_GAP}check the folder`);
+  assert.equal(plainSlashSpacing(gapped), "please /sandbox check the folder");
+  assert.equal(slashBubbleLabel("/sandbox"), "sandbox");
+  const shown = presentSlashDraft("please /sandbox check the folder", [
+    { id: "sandbox", name: "/sandbox", hint: "Sandbox", run: "sandbox" },
+  ]);
+  assert.equal(shown, `please${SLASH_GAP}${SLASH_MARK}sandbox${SLASH_GAP}check the folder`);
+  assert.equal(logicalSlashDraft(shown), "please /sandbox check the folder");
+  assert.equal(presentSlashDraft("please /not-a-command check", [
+    { id: "sandbox", name: "/sandbox", hint: "Sandbox", run: "sandbox" },
+  ]), "please /not-a-command check");
+  assert.equal(spaceAroundSlashBubbles("please /sand check", [
+    { id: "sandbox", name: "/sandbox", hint: "Sandbox", run: "sandbox" },
+  ]), "please /sand check");
+  const known = [
+    { id: "sandbox", name: "/sandbox", hint: "Sandbox", run: "sandbox" },
+    { id: "dev", name: "/workhorse-dev", hint: "Drive the Dev desk", run: "skill" },
+  ];
+  assert.equal(slashBubbleCommand("/not-a-command", known), undefined);
+  assert.equal(spaceAroundSlashBubbles("please /not-a-command check the folder", known), "please /not-a-command check the folder");
+  assert.deepEqual(
+    slashBubbles("I ran /sandbox then /not-a-command and /workhorse-dev", known).map((bubble) => bubble.text),
+    ["/sandbox", "/workhorse-dev"],
+  );
+  const assistant = readFileSync(path.join(ROOT, "src", "ui", "SessionPane.tsx"), "utf8");
+  const userTurn = readFileSync(path.join(ROOT, "src", "ui", "UserTurn.tsx"), "utf8");
+  assert.match(assistant, /<MessageBody text=\{body\}/);
+  assert.match(userTurn, /<MessageBody text=\{visible\}/);
+  assert.match(readFileSync(path.join(ROOT, "src", "ui", "MessageBody.tsx"), "utf8"), /<SlashText /);
+  assert.equal(commandsForBubbles().some((command) => command.name === "/sandbox"), true);
+  const body = readFileSync(path.join(ROOT, "src", "ui", "MessageBody.tsx"), "utf8");
+  assert.match(body, /<SlashText /);
   assert.match(css, /\.palette code \{[^}]*color: var\(--command\)/);
+  assert.match(store, /payload\.name === "tip"/);
+  assert.match(drive, /tip\?: boolean/);
 });

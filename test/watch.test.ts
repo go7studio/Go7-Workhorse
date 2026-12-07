@@ -628,17 +628,17 @@ test("deskCallCatalog marks spent and Watch-held vendors as not callable", () =>
   assert.match(roster, /Workhorse chooses from callable bots by task fit and capacity/);
   assert.match(
     formatPlanLine({ leftoverPercent: 43, usedPercent: 57, period: "weekly" }),
-    /43% leftover of this week's plan overall \(57% used this week so far/,
+    /43% left of this week's plan overall \(the whole week pool, not this prompt\)/,
   );
   assert.match(formatPlanLine({ leftoverPercent: 43, usedPercent: 57, period: "weekly" }), /not this prompt/);
-  assert.equal(formatPlanLineVisible({ leftoverPercent: 43, usedPercent: 57, period: "weekly" }), "57% used · week");
+  assert.equal(formatPlanLineVisible({ leftoverPercent: 43, usedPercent: 57, period: "weekly" }), "43% left · week");
   assert.equal(
     formatPlanLineVisible({ leftoverPercent: 51, usedPercent: 49, period: "monthly" }),
-    "49% used · month",
+    "51% left · month",
   );
   assert.match(
     formatPlanLine({ leftoverPercent: 51, usedPercent: 49, period: "monthly" }),
-    /51% leftover of this month's plan overall \(49% used this month so far/,
+    /51% left of this month's plan overall \(the whole month pool, not this prompt\)/,
   );
   assert.doesNotMatch(roster, /only one bot/);
   assert.match(deskCallBlockFor(rows, { provider: "grok" }) ?? "", /leftover|Watch|bank|Do not wait/);

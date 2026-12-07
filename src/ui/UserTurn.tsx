@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { splitGoalCommand } from "../lib/commands";
+import { SlashText } from "./SlashText";
 import { attachmentLabel, groupAttachments, imageSrc, isPicture } from "../lib/images";
 import { peerPromptParts } from "../lib/session-bridge";
 import { useStoreSelector } from "../lib/store";
@@ -218,7 +219,7 @@ export const UserTurn = memo(function UserTurn({
           )}
           {goal ? (
             <p className="command-line">
-              <span className="chat-command">{goal.name}</span>
+              <SlashText text={goal.name} />
               {goal.rest}
             </p>
           ) : visible.trim() ? (

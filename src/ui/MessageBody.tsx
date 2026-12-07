@@ -12,6 +12,7 @@ import type { ChatImage } from "../lib/types";
 import { chatClip, chatPhoto, sendMediaNote, usePhotoEdit } from "./PhotoEdit";
 import { ImageZoom } from "./ImageZoom";
 import { MediaFocus } from "./MediaFocus";
+import { SlashText } from "./SlashText";
 
 function openWebUrl(url: string) {
   if (window.workhorse?.openExternal) {
@@ -224,8 +225,8 @@ function Inlines({
   return (
     <>
       {parts.map((part, index) => {
-        if (part.type === "strong") return <strong key={index}>{part.text}</strong>;
-        if (part.type === "em") return <em key={index}>{part.text}</em>;
+        if (part.type === "strong") return <strong key={index}><SlashText text={part.text} /></strong>;
+        if (part.type === "em") return <em key={index}><SlashText text={part.text} /></em>;
         if (part.type === "code") {
           if (looksLikePaneMedia(part.text)) {
             return (
@@ -301,18 +302,18 @@ function Inlines({
             >
               {part.children && part.children.length > 0 ? (
                 part.children.map((label, at) => {
-                  if (label.type === "strong") return <strong key={at}>{label.text}</strong>;
-                  if (label.type === "em") return <em key={at}>{label.text}</em>;
+                  if (label.type === "strong") return <strong key={at}><SlashText text={label.text} /></strong>;
+                  if (label.type === "em") return <em key={at}><SlashText text={label.text} /></em>;
                   if (label.type === "code") return <code key={at}>{label.text}</code>;
-                  return <span key={at}>{label.text}</span>;
+                  return <SlashText key={at} text={label.text} />;
                 })
               ) : (
-                part.text
+                <SlashText text={part.text} />
               )}
             </a>
           );
         }
-        return <span key={index}>{part.text}</span>;
+        return <SlashText key={index} text={part.text} />;
       })}
     </>
   );

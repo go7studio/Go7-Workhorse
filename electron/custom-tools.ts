@@ -458,6 +458,24 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
     },
   },
   {
+    name: "workhorse_bot_knowledge",
+    description:
+      "Read Settings → Bot knowledge for this desk. Returns domain scores, where each score came from, plan leftover, and the usage weight orchestration takes off each weekly, monthly, and 5h plan. Nothing is spawned or reserved. Keys and URLs are not returned. Call it to see who fits a domain and tier. Call workhorse_find_bots when you are staffing a squad.",
+    input_schema: {
+      type: "object",
+      properties: {
+        task: { type: "string", description: "Optional work, as a sentence. Domain and tier are read from it when you omit them." },
+        domain: { type: "string", description: "coding, computer-use, research, image-generation, writing, visual, data, or general. Default coding." },
+        domains: {
+          type: "array",
+          items: { type: "string" },
+          description: "Score these domains together, as the Settings pane does when more than one is selected.",
+        },
+        tier: { type: "string", description: "quick, balanced, or deep. Default balanced." },
+      },
+    },
+  },
+  {
     name: "workhorse_continue_mission",
     description:
       "Mission chats only. After a worker wave has reported, continue the mission with only the work that remains. Workhorse keeps the mission's criteria, exclusions, and coordinating brain.",
@@ -758,6 +776,7 @@ export function normalizeCustomToolName(name: string): string {
   if (lower === "workhorsecancelagent" || lower === "workhorse_cancelagent") return "workhorse_cancel_agent";
   if (lower === "workhorsequerycapacity" || lower === "workhorse_querycapacity") return "workhorse_query_capacity";
   if (lower === "workhorsemcpinventory" || lower === "workhorse_mcpinventory") return "workhorse_mcp_inventory";
+  if (lower === "workhorsebotknowledge" || lower === "workhorse_botknowledge") return "workhorse_bot_knowledge";
   if (lower === "listdir" || lower === "list_directory") return "list_dir";
   if (lower === "readfile" || lower === "read") return "read_file";
   if (lower === "editfile" || lower === "edit" || lower === "str_replace") return "edit_file";

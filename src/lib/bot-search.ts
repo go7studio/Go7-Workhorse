@@ -1,6 +1,6 @@
 import { STRICT_SCALE_NOTE } from "./bot-scores";
 import { priceLabel, runCostLabel } from "./model-prices";
-import { botKnowledgeSnapshot, ORCHESTRATION_TASK_DOMAINS, planLineFor } from "./domain-benchmark";
+import { botKnowledgePoolLabel, botKnowledgeSnapshot, orchestrationKnowledgeBrief, ORCHESTRATION_TASK_DOMAINS, planLineFor } from "./domain-benchmark";
 import {
   activeRouteLoad,
   inferRoutingTier,
@@ -59,6 +59,8 @@ export type FindBotsPick = {
   /** A custom bot's name on this desk. */
   bot?: string;
   label: string;
+  /** Which pool this row spends: "Claude", "Cursor · API", "Cursor · Composer". */
+  pool: string;
   /** The thinking level this pick would run at. */
   effort: string | null;
   fit: string;
@@ -89,7 +91,7 @@ export type FindBotsResult = {
   scores: string;
   picks: FindBotsPick[];
   squad: FindBotsPick[];
-  notPicked: Array<{ label: string; reason: string }>;
+  notPicked: Array<{ label: string; pool: string; reason: string }>;
   howToUse: string;
 };
 
@@ -157,6 +159,7 @@ export function findBots(input: FindBotsInput, desk: FindBotsDesk): FindBotsResu
       model: row.model,
       ...(bot ? { bot } : {}),
       label: row.label,
+      pool: botKnowledgePoolLabel(row.provider, row.model, bot),
       effort: terms.effort,
       fit: `${terms.domain} ${terms.fit.score}/100`,
       score: terms.fit.score,
@@ -215,7 +218,7 @@ export function findBots(input: FindBotsInput, desk: FindBotsDesk): FindBotsResu
       .filter((row) => !row.clearsBar)
       .sort((a, b) => notPickedRank(a) - notPickedRank(b))
       .slice(0, 12)
-      .map((row) => ({ label: row.label, reason: row.skip ?? `${row.score}/100` })),
+      .map((row) => ({ label: row.label, pool: row.loginLabel, reason: row.skip ?? `${row.score}/100` })),
     howToUse:
       squad.length > 0
         ? "Spawn one worker per squad row with workhorse_spawn_agent, passing that row's provider and model with the slice's prompt. A named row that clears the bar is kept. Leave provider and model unset to let the desk pick by the same terms. Plan terms describe each pool overall, never one spawn."
@@ -239,11 +242,114 @@ export function findBotsDigest(desk: FindBotsDesk, tier: RoutingTaskTier = "bala
   for (const domain of DIGEST_DOMAINS) {
     const picks = findBots({ domain, tier, squad: 1 }, desk).picks.slice(0, DIGEST_PICKS);
     if (picks.length === 0) continue;
-    lines.push(`- ${domain}: ${picks.map((pick) => `${pick.label} ${pick.score}/100, ${pick.runCost} a run`).join("; ")}`);
+    lines.push(`- ${domain}: ${picks.map((pick) => `${pick.label} (${pick.pool}) ${pick.score}/100, ${pick.runCost} a run`).join("; ")}`);
   }
   if (lines.length === 0) return [];
   return [
     `Who the desk would pick at ${tier}, best first, with each one's score out of 100 and what a typical run costs. workhorse_find_bots ranks any slice at any tier:`,
     ...lines,
   ];
+}
+
+/** One row of Settings → Bot knowledge, with the usage weight orchestration takes off. */
+export type BotKnowledgeAgentRow = {
+  provider: ProviderId;
+  model: string;
+  customBotId?: string;
+  label: string;
+  /** Which pool this row spends: "Claude", "Cursor · API", "Cursor · Composer". */
+  pool: string;
+  score: number;
+  source: string;
+  callable: boolean;
+  clearsBar: boolean;
+  rank?: number;
+  considerate?: number;
+  runCost?: string;
+  speed?: string;
+  planLine: string;
+  planVisibleLine: string;
+  planTerms?: string;
+  /** Points this week or month already used takes off, before the tier's plan weight. */
+  usagePoints: number;
+  /** Points the 5h window already used takes off, before the tier's plan weight. */
+  shortUsagePoints: number;
+  skip?: string;
+  why: string[];
+};
+
+/**
+ * workhorse_bot_knowledge: the Bot knowledge screen, for any agent.
+ * Same ranking an Orchestrate head is briefed with, plus the usage weight on
+ * every metered plan. Nothing here spawns, reserves, or returns a key or URL.
+ */
+export type BotKnowledgeAgentView = {
+  domain: TaskDomain;
+  domains?: TaskDomain[];
+  tier: RoutingTaskTier;
+  bar: number;
+  /** What this tier weighs, including a full week, month, and 5h window. */
+  weighs: string;
+  /** The same text an orchestrating head is given for this ask. */
+  brief: string;
+  models: BotKnowledgeAgentRow[];
+};
+
+export function botKnowledgeForAgents(
+  input: { task?: string; domain?: string; domains?: string[]; tier?: string },
+  desk: FindBotsDesk,
+): BotKnowledgeAgentView {
+  const task = typeof input.task === "string" ? input.task.trim().slice(0, TASK_CHARS) : "";
+  const named = Array.isArray(input.domains) ? [...new Set(input.domains.filter(isDomain))] : [];
+  const domain = isDomain(input.domain) ? input.domain : named[0] ?? (task ? inferTaskDomain(task) : "coding");
+  const domains = named.length > 0 ? [...new Set([domain, ...named])] : undefined;
+  const tier = isTier(input.tier) ? input.tier : task ? inferRoutingTier(task, [], { role: "worker" }) : "balanced";
+  const now = desk.now ?? Date.now();
+  const all = withRunDraws(routingCandidatesForDesk(desk.settings, desk.statuses, desk.plans), desk.draws);
+  const candidates = desk.narrow ? desk.narrow(all) : all;
+  const snapshot = botKnowledgeSnapshot({
+    settings: desk.settings,
+    routing: desk.settings.routing,
+    statuses: desk.statuses,
+    plans: desk.plans,
+    domain,
+    ...(domains && domains.length > 1 ? { domains } : {}),
+    tier,
+    prompt: task,
+    role: "worker",
+    now,
+    activeLoad: activeRouteLoad(desk.sessions, desk.recent ?? [], now),
+    candidates,
+    ...(desk.draws ? { draws: desk.draws } : {}),
+  });
+  return {
+    domain: snapshot.domain,
+    ...(snapshot.domains ? { domains: snapshot.domains } : {}),
+    tier: snapshot.tier,
+    bar: snapshot.bar,
+    weighs: orchestrationTierNote(snapshot.tier),
+    brief: orchestrationKnowledgeBrief(snapshot),
+    models: snapshot.models.map((row) => ({
+      provider: row.provider,
+      model: row.model,
+      ...(row.customBotId ? { customBotId: row.customBotId } : {}),
+      label: row.label,
+      pool: row.loginLabel,
+      score: row.score,
+      source: row.source,
+      callable: row.callable,
+      clearsBar: row.clearsBar,
+      ...(row.rank !== undefined ? { rank: row.rank } : {}),
+      ...(row.considerate !== undefined ? { considerate: row.considerate } : {}),
+      ...(row.runCost ? { runCost: row.runCost } : {}),
+      ...(row.speed ? { speed: row.speed } : {}),
+      planLine: row.planLine,
+      planVisibleLine: row.planVisibleLine,
+      ...(row.planTerms ? { planTerms: row.planTerms } : {}),
+      usagePoints: row.usagePoints ?? 0,
+      shortUsagePoints: row.shortUsagePoints ?? 0,
+      ...(row.skip ? { skip: row.skip } : {}),
+      why: row.why,
+    })),
+  };
 }

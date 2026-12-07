@@ -29,6 +29,8 @@ export type PeerAction =
   | "list-external-agents"
   /** Rank the desk's bots for a task and suggest a squad. See src/lib/bot-search.ts. */
   | "find-bots"
+  /** Read Settings → Bot knowledge: scores, plan terms, and usage weights. */
+  | "bot-knowledge"
   | "computer"
   | "viewer"
   /** Open a browser-rail page: start, review, terminal, preview, blender, or workshop. */
@@ -54,6 +56,13 @@ export type PeerAsk = {
   fromSessionId: string;
   toSessionId: string;
   message: string;
+  /**
+   * Send through the same path as the composer and return once the turn is
+   * accepted. The model keeps running after this reply.
+   */
+  deliver?: "send";
+  /** Cancel the live turn and send this text. Same path as the steer button. */
+  steer?: boolean;
   mode?: "ask" | "spawn" | "bots";
   exposureProfile?: import("../src/lib/types").McpExposureProfile;
   traceId?: string;
@@ -148,8 +157,10 @@ export type PeerAsk = {
   exclude?: string[];
   /** spawn: this chat's workers (by name) that must finish before this one starts. */
   after?: string[];
-  /** find-bots: the kind of work, when the caller knows it better than the task text says. */
+  /** find-bots and bot-knowledge: the kind of work, when the caller knows it better than the task text says. */
   domain?: string;
+  /** bot-knowledge: domains to score together, as the Settings pane does. */
+  domains?: string[];
   /** find-bots: inputs every pick must accept. */
   needs?: { images?: boolean; documents?: boolean; audio?: boolean; video?: boolean };
   files?: string[];

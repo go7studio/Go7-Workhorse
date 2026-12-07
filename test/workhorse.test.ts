@@ -3013,6 +3013,7 @@ test("session bridge lists, finds, and reads chats for peer tools", async () => 
     "workhorse_query_capacity",
     "workhorse_mcp_inventory",
     "workhorse_find_bots",
+    "workhorse_bot_knowledge",
     "workhorse_probe_runtime",
     "workhorse_plan",
     "workhorse_detect_custom",
@@ -7242,7 +7243,7 @@ test("Workhorse /goal and pulled skills join the Codex slash palette", () => {
   assert.deepEqual(splitGoalCommand("/loop verify the release"), { name: "/loop", rest: " verify the release" });
   assert.equal(splitGoalCommand("/plan"), null);
   assert.equal(splitGoalCommand("please /goal later"), null);
-  assert.match(readFileSync(path.join(ROOT, "src", "ui", "UserTurn.tsx"), "utf8"), /chat-command/);
+  assert.match(readFileSync(path.join(ROOT, "src", "ui", "UserTurn.tsx"), "utf8"), /SlashText/);
   assert.match(deskCss(), /\.chat-command/);
   assert.match(readFileSync(path.join(ROOT, "src", "styles", "tokens.css"), "utf8"), /--command:/);
   assert.equal(matchCommand("/skills", extras("codex"))?.run, "vendor");

@@ -571,7 +571,7 @@ const TOOLS = [
   {
     name: "workhorse_list_chats",
     description:
-      "List live chats and active/recent (24h) workers as compact JSON (use all=true for older workers, parents=true to omit workers, full=true for previews).",
+      "List live chats. Active and recent (24h) workers come back as compact JSON (all=true for older workers, parents=true to omit workers, full=true for previews).",
     inputSchema: {
       type: "object",
       properties: {
@@ -774,6 +774,25 @@ const TOOLS = [
           additionalProperties: false,
         },
         exclude: { type: "array", items: { type: "string" }, description: "Provider, model, or bot terms to leave out" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "workhorse_bot_knowledge",
+    description:
+      "Read Bot knowledge. Returns domain scores, where each score came from, plan leftover, and the usage weight orchestration takes off each weekly, monthly, and 5h plan. Nothing is spawned or reserved. Keys and URLs are not returned. Call it to see who fits a domain and tier. Call workhorse_find_bots when you are staffing a squad.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string", description: "Optional task text. Domain and tier are read from it when you omit them." },
+        domain: { type: "string", description: "The domain id. coding, computer-use, research, image-generation, writing, visual, data, or general. Default coding, the Bot knowledge screen." },
+        domains: {
+          type: "array",
+          items: { type: "string" },
+          description: "The domain ids. Score these domains together, as the Settings pane does when more than one is selected.",
+        },
+        tier: { type: "string", description: "quick, balanced, or deep. Default balanced." },
       },
       additionalProperties: false,
     },
@@ -1006,7 +1025,7 @@ const TOOLS = [
   {
     name: "workhorse_list_skills",
     description:
-      "List desk skills from Grok, Codex, Claude, Cursor, and Workhorse (name, origin, description). Call this when a request is an installed workflow or Workhorse skill radar listed a genuine match. Do not list skills for generic chat. Skills are instruction folders — reading one does not run its scripts.",
+      "List desk skills. Each row has a name, origin, and description from Grok, Codex, Claude, Cursor, and Workhorse. Call this when a request is an installed workflow or Workhorse skill radar listed a genuine match. Do not list skills for generic chat. Skills are instruction folders — reading one does not run its scripts.",
     inputSchema: {
       type: "object",
       properties: { origin: { type: "string", description: "Optional filter: grok, codex, claude, cursor, or workhorse" } },
@@ -1026,7 +1045,7 @@ const TOOLS = [
   {
     name: "workhorse_list_api_tools",
     description:
-      "List configured external API tools (e.g., Lovart, MiniMax Media, Fal.ai) enabled for this session, with their actions and methods. Keys stay in Workhorse vault.",
+      "List configured API tools. Examples include Lovart, MiniMax Media, and Fal.ai, with their actions and methods. Keys stay in the Workhorse vault.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -1896,6 +1915,32 @@ async function findBotsOnDesk(args: Record<string, unknown>, from?: string): Pro
         ...(squad ? { limit: squad } : {}),
         ...(exclude?.length ? { exclude } : {}),
         ...(needs && Object.keys(needs).length ? { needs } : {}),
+      },
+      from,
+    ),
+    { timeoutMs: 8_000, inbox: false },
+  );
+}
+
+/**
+ * The Bot knowledge screen, from the desk's live plans. Same rule as find-bots:
+ * no saved-file fallback, and no keys or URLs in the reply.
+ */
+async function botKnowledgeOnDesk(args: Record<string, unknown>, from?: string): Promise<string> {
+  const task = typeof args.task === "string" ? args.task.trim().slice(0, 4000) : "";
+  const tier = args.tier === "quick" || args.tier === "balanced" || args.tier === "deep" ? args.tier : undefined;
+  const domains = Array.isArray(args.domains)
+    ? args.domains.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).slice(0, 8)
+    : undefined;
+  return postBridge(
+    "/bots",
+    botsAsk(
+      {
+        action: "bot-knowledge",
+        message: task || "bot-knowledge",
+        ...(typeof args.domain === "string" ? { domain: args.domain } : {}),
+        ...(domains?.length ? { domains } : {}),
+        ...(tier ? { route: tier } : {}),
       },
       from,
     ),
@@ -3793,6 +3838,9 @@ async function callDeskTool(name: string, args: Record<string, unknown>, from?: 
   }
   if (name === "workhorse_find_bots") {
     return findBotsOnDesk(args, from);
+  }
+  if (name === "workhorse_bot_knowledge") {
+    return botKnowledgeOnDesk(args, from);
   }
   if (name === "workhorse_list_agents") {
     return listBots(from);

@@ -1773,6 +1773,71 @@ test("Grok Bot weekly leftover reads the local leftover fixture and missing/stal
   assert.equal(missing, undefined);
 });
 
+test("a dropped custom socket is tried once and the reply is kept", async () => {
+  let calls = 0;
+  const streamed = await streamCustomHttp(
+    { baseUrl: "https://spark.example/v1", apiKey: "sk-test", model: "deepseek-v4-flash-0731", api: "openai-completions" },
+    { messages: [{ role: "user", text: "steer" }], idleTimeoutMs: 0 },
+    {},
+    async () => {
+      calls += 1;
+      if (calls === 1) {
+        throw Object.assign(new TypeError("fetch failed"), {
+          cause: Object.assign(new Error("connect ECONNRESET"), { code: "ECONNRESET" }),
+        });
+      }
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"STEER_OK"}}]}\n\ndata: [DONE]\n\n',
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    },
+  );
+  assert.equal(calls, 2);
+  assert.equal(streamed.text, "STEER_OK");
+});
+
+test("a second dropped socket names the cause and does not loop", async () => {
+  let calls = 0;
+  await assert.rejects(
+    () =>
+      streamCustomHttp(
+        { baseUrl: "https://spark.example/v1", apiKey: "sk-test", model: "deepseek-v4-flash-0731", api: "openai-completions" },
+        { messages: [{ role: "user", text: "steer" }], idleTimeoutMs: 0 },
+        {},
+        async () => {
+          calls += 1;
+          throw Object.assign(new TypeError("fetch failed"), {
+            cause: Object.assign(new Error("connect ECONNRESET"), { code: "ECONNRESET" }),
+          });
+        },
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /fetch failed/);
+      assert.match(error.message, /ECONNRESET/);
+      return true;
+    },
+  );
+  assert.equal(calls, 2);
+});
+
+test("an aborted custom call is not retried after a dropped socket", async () => {
+  let calls = 0;
+  const signal = AbortSignal.abort();
+  await assert.rejects(() =>
+    streamCustomHttp(
+      { baseUrl: "https://spark.example/v1", apiKey: "sk-test", model: "deepseek-v4-flash-0731", api: "openai-completions" },
+      { messages: [{ role: "user", text: "steer" }], idleTimeoutMs: 0, signal },
+      {},
+      async () => {
+        calls += 1;
+        throw new TypeError("fetch failed");
+      },
+    ),
+  );
+  assert.equal(calls, 1);
+});
+
 test("Grok Bot probe fails closed when the local shim is down", async () => {
   const probe = await probeCustomHttp(
     { baseUrl: "http://127.0.0.1:8787/v1", apiKey: "local", model: "grok-bot", api: "openai-completions" },

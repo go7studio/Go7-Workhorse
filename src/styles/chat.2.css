@@ -1895,6 +1895,57 @@
   color: color-mix(in srgb, var(--command) 42%, transparent);
 }
 
+/* The pill is a layer behind the letters. Padding on the span would move those
+   letters off the caret, so the ring lives on ::before. Six pixels sits inside
+   the wider space beside the command, so "/" and the last letter are inside
+   the capsule and the next word is not. */
+.composer-slash-bubble {
+  position: relative;
+}
+
+.composer-slash-letters,
+.composer-slash-bubble .composer-slash-fill {
+  position: relative;
+  z-index: var(--z-raised);
+}
+
+.composer-slash-bubble::before {
+  content: "";
+  position: absolute;
+  z-index: var(--z-base);
+  top: -3px;
+  right: -6px;
+  bottom: -3px;
+  left: -6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--command) 24%, var(--bg-solid));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--command) 55%, transparent);
+}
+
+.composer-slash-bubble.is-hot::before {
+  background: color-mix(in srgb, var(--command) 38%, var(--bg-solid));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--command) 78%, transparent);
+}
+
+.slash-bubble {
+  display: inline;
+  padding: 2px 8px;
+  margin-inline: 0.28em;
+  border-radius: 999px;
+  color: var(--command);
+  background: color-mix(in srgb, var(--command) 24%, var(--bg-solid));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--command) 55%, transparent);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: help;
+}
+
+.slash-bubble.is-hot,
+.slash-bubble:hover {
+  background: color-mix(in srgb, var(--command) 38%, var(--bg-solid));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--command) 78%, transparent);
+}
+
 .composer textarea {
   flex: 0 0 auto;
   width: 100%;
@@ -1915,6 +1966,11 @@
 
 .composer textarea::placeholder {
   color: var(--text-tertiary);
+}
+
+.composer-paint,
+.composer-field textarea {
+  padding: 4px 10px;
 }
 
 .composer-tools {

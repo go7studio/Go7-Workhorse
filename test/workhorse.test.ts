@@ -7243,7 +7243,7 @@ test("Workhorse /goal and pulled skills join the Codex slash palette", () => {
   assert.deepEqual(splitGoalCommand("/loop verify the release"), { name: "/loop", rest: " verify the release" });
   assert.equal(splitGoalCommand("/plan"), null);
   assert.equal(splitGoalCommand("please /goal later"), null);
-  assert.match(readFileSync(path.join(ROOT, "src", "ui", "UserTurn.tsx"), "utf8"), /chat-command/);
+  assert.match(readFileSync(path.join(ROOT, "src", "ui", "UserTurn.tsx"), "utf8"), /SlashText/);
   assert.match(deskCss(), /\.chat-command/);
   assert.match(readFileSync(path.join(ROOT, "src", "styles", "tokens.css"), "utf8"), /--command:/);
   assert.equal(matchCommand("/skills", extras("codex"))?.run, "vendor");

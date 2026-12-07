@@ -1,8 +1,27 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { commandsForBubbles, slashBubbleCommand, slashBubbleLabel, slashDraftParts } from "../lib/commands";
-import { useStoreSelector } from "../lib/store-context";
-import type { Command } from "../lib/types";
+import { StoreRuntimeContext } from "../lib/store-context";
+import type { Command, DeskSkill } from "../lib/types";
 import { announceInfoTip, InfoPop, subscribeInfoTips, type InfoAnchor } from "./InfoTip";
+
+const EMPTY_SKILLS: DeskSkill[] = [];
+const subscribeNothing = () => () => {};
+
+/** File chips render this without a desk store. Skill commands need the store. */
+function useBubbleSkills(): DeskSkill[] {
+  const runtime = useContext(StoreRuntimeContext);
+  const cache = useRef<{ store: object; value: DeskSkill[] } | null>(null);
+  const read = useCallback(() => {
+    if (!runtime) return EMPTY_SKILLS;
+    const store = runtime.getSnapshot();
+    const hit = cache.current;
+    if (hit?.store === store) return hit.value;
+    const next = store.deskSkills;
+    cache.current = { store, value: next };
+    return next;
+  }, [runtime]);
+  return useSyncExternalStore(runtime?.subscribe ?? subscribeNothing, read, read);
+}
 
 const TIP_ID = "slash-bubble";
 
@@ -65,7 +84,7 @@ function SlashBubble({ name, hint }: { name: string; hint: string }) {
 
 /** Paint finished `/command` names as the same pill the composer uses. */
 export function SlashText({ text, commands }: { text: string; commands?: Command[] }) {
-  const skills = useStoreSelector((store) => store.deskSkills);
+  const skills = useBubbleSkills();
   const known = useMemo(() => commands ?? commandsForBubbles(skills), [commands, skills]);
   const parts = slashDraftParts(text);
   if (!parts.some((part) => part.command && slashBubbleCommand(part.text, known))) return <>{text}</>;

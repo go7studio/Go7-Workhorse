@@ -1901,13 +1901,18 @@
    the capsule and the next word is not. */
 .composer-slash-bubble {
   position: relative;
-  z-index: 0;
+}
+
+.composer-slash-letters,
+.composer-slash-bubble .composer-slash-fill {
+  position: relative;
+  z-index: var(--z-raised);
 }
 
 .composer-slash-bubble::before {
   content: "";
   position: absolute;
-  z-index: -1;
+  z-index: var(--z-base);
   top: -3px;
   right: -6px;
   bottom: -3px;

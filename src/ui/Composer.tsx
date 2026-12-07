@@ -1322,7 +1322,11 @@ export const Composer = memo(function Composer({
                   data-slash-hint={hint || undefined}
                   data-slash-label={bubble ? `What is ${part.text}?` : undefined}
                 >
-                  {bubble ? `${SLASH_MARK}${slashBubbleLabel(part.text)}` : part.text}
+                  {bubble ? (
+                    <span className="composer-slash-letters">{`${SLASH_MARK}${slashBubbleLabel(part.text)}`}</span>
+                  ) : (
+                    part.text
+                  )}
                   {filling ? <span className="composer-slash-fill">{slashFill}</span> : null}
                 </span>
               );

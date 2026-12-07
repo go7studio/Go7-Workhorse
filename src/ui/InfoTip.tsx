@@ -3,6 +3,82 @@ import { createPortal } from "react-dom";
 
 const OPEN_EVENT = "workhorse-info-tip-open";
 
+export function announceInfoTip(id: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: id }));
+}
+
+export function subscribeInfoTips(onOpen: (id: string) => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onEvent = (event: Event) => onOpen(String((event as CustomEvent<string>).detail ?? ""));
+  window.addEventListener(OPEN_EVENT, onEvent);
+  return () => window.removeEventListener(OPEN_EVENT, onEvent);
+}
+
+export type InfoAnchor = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+};
+
+/** The same card the `i` button opens, anchored to whatever is being explained. */
+export function InfoPop({
+  label,
+  text,
+  anchor,
+  onPointerEnter,
+  onPointerLeave,
+}: {
+  label: string;
+  text: string;
+  anchor: InfoAnchor | null;
+  onPointerEnter?: () => void;
+  onPointerLeave?: () => void;
+}) {
+  const popRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!anchor || !text.trim()) return;
+    const place = () => {
+      const popBox = popRef.current?.getBoundingClientRect();
+      setCoords(
+        placeInfoPop({
+          anchor,
+          pop: { width: popBox?.width || 256, height: popBox?.height || 72 },
+          viewport: { width: window.innerWidth, height: window.innerHeight },
+        }),
+      );
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [anchor, text]);
+
+  if (!anchor || !text.trim()) return null;
+  const popover = (
+    <div
+      ref={popRef}
+      role="tooltip"
+      aria-label={label}
+      className="info-tip-pop"
+      style={coords ? { top: coords.top, left: coords.left } : { top: 0, left: 0 }}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+    >
+      <p>{text}</p>
+    </div>
+  );
+  return typeof document !== "undefined" ? createPortal(popover, document.body) : popover;
+}
+
 export function placeInfoPop(input: {
   anchor: { left: number; top: number; right: number; bottom: number; width: number; height: number };
   pop: { width: number; height: number };
@@ -126,9 +202,7 @@ export function InfoTip({
           event.stopPropagation();
           setOpen((was) => {
             const next = !was;
-            if (next && typeof window !== "undefined") {
-              window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: tipId }));
-            }
+            if (next) announceInfoTip(tipId);
             return next;
           });
         }}

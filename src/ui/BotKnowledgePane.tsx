@@ -6,15 +6,17 @@ import {
 } from "../lib/domain-benchmark";
 import { activeRouteLoad } from "../lib/routing";
 import { useStore } from "../lib/store";
-import type { RoutingTaskTier, TaskDomain } from "../lib/types";
-import { measureRunDraws } from "../lib/usage";
+import type { ProviderId, RoutingTaskTier, TaskDomain } from "../lib/types";
+import { isLocalEndpoint, leftoverForCard, measureRunDraws, planWindowChip } from "../lib/usage";
 import { watchVendorStatuses } from "../lib/watch";
 import { BotKnowledgeRubricButton, BotKnowledgeRubricSheet, type RubricTarget } from "./BotKnowledgeRubric";
+import { FuelRing } from "./FuelRing";
+import { InfoTip } from "./InfoTip";
 
 const TIERS: { id: RoutingTaskTier; label: string }[] = [
-  { id: "quick", label: "Quick" },
+  { id: "quick", label: "Cheap" },
   { id: "balanced", label: "Balanced" },
-  { id: "deep", label: "Deep" },
+  { id: "deep", label: "Expensive" },
 ];
 
 const DOMAIN_LABEL: Record<TaskDomain, string> = {
@@ -32,48 +34,77 @@ function rowMotionKey(row: { provider: string; model: string; customBotId?: stri
   return `${row.provider}:${row.model}:${row.customBotId ?? ""}`;
 }
 
-/** Ten ticks, ten points each: the one a score or bar of 0–100 lands on. */
-function tickOf(points: number): number {
-  return Math.max(1, Math.round(points / 10));
-}
-
-function ScoreMark({ score, bar }: { score: number; bar: number }) {
-  const meets = score >= bar;
+function ScoreRing({ score, tone }: { score: number; tone: ProviderId }) {
   return (
-    <div className={`bk-score${meets ? " meets" : " below"}`}>
-      <strong>
-        {score}
-        <span>/100</span>
-      </strong>
-      <span className="bk-ticks" aria-hidden="true">
-        {Array.from({ length: 10 }, (_, index) => {
-          const step = index + 1;
-          const tone = [step <= Math.round(score / 10) ? "fill" : "", step === tickOf(bar) ? "bar" : ""].filter(Boolean).join(" ");
-          return <i key={step} className={tone} />;
-        })}
-      </span>
-    </div>
+    <span className="bk-score-ring">
+      <FuelRing
+        size={PLAN_RING}
+        stroke={PLAN_RING_STROKE}
+        tone={tone}
+        color="#9b87f5"
+        value={Math.max(0, Math.min(100, score)) / 100}
+        label={String(score)}
+        title={`${score} out of 100`}
+      />
+    </span>
   );
 }
 
-function PlanLeftover({ line, visible }: { line: string; visible: string }) {
-  const short5h = /^(\d+)% used · 5h$/.exec(visible);
-  const match =
-    /^(\d+)% leftover of this (\w+)'s plan overall \((\d+)% used this \2 so far — the whole \2 pool, not this prompt\)$/.exec(
-      line,
-    );
-  const leftover = short5h
-    ? Math.max(0, 100 - Number(short5h[1]))
-    : match
-      ? Number(match[1])
-      : null;
-  if (leftover === null) return <span className="bk-plan-line">{visible || line}</span>;
-  return (
-    <span className="bk-plan-meter">
-      <span className="bk-plan-track" aria-hidden="true">
-        <i style={{ width: `${leftover}%` }} />
+/** "Weekly: 6%" is already on the ring. The caption keeps the name only. */
+function planCaption(chip: string | undefined): string | undefined {
+  if (!chip) return undefined;
+  const text = chip
+    .split(" · ")
+    .map((part) => part.replace(/:\s*\d+%$/, "").trim())
+    .filter(Boolean)
+    .join(" · ");
+  return text || undefined;
+}
+
+function planPeriodWord(period: string): string {
+  if (period === "5h") return "5h";
+  if (period === "week") return "Week";
+  if (period === "month") return "Month";
+  return "Plan";
+}
+
+/** Usage rings are 104px, 8px stroke, 20px type. 80px keeps that ratio: stroke 6, type 15. */
+const PLAN_RING = 80;
+const PLAN_RING_STROKE = 6;
+
+function PlanLeftover({
+  line,
+  visible,
+  tone,
+  pool,
+  under,
+}: {
+  line: string;
+  visible: string;
+  tone: ProviderId;
+  pool: string;
+  under?: string;
+}) {
+  const short = /^(\d+)% left · (5h|week|month|plan)$/.exec(visible);
+  const long = /^(\d+)% left of this \w+'s plan overall/.exec(line);
+  const unloaded = /^(5h|week|month|plan) not loaded$/i.exec(visible);
+  const leftover = short ? Number(short[1]) : long ? Number(long[1]) : null;
+  const period = short?.[2] ?? (unloaded ? unloaded[1].toLowerCase() : null);
+  if (leftover === null) {
+    return (
+      <span className="bk-plan-ring is-unknown">
+        <FuelRing size={PLAN_RING} stroke={PLAN_RING_STROKE} tone={tone} unknown label="?" title={line || "Plan not loaded"} />
+        {pool ? <span className="bk-plan-pool">{pool}</span> : null}
+        {under || period ? <em>{under ?? planPeriodWord(period ?? "plan")}</em> : null}
       </span>
-      <span className="bk-plan-line">{visible}</span>
+    );
+  }
+  const caption = under ?? planPeriodWord(period ?? "plan");
+  return (
+    <span className="bk-plan-ring">
+      <FuelRing size={PLAN_RING} stroke={PLAN_RING_STROKE} tone={tone} value={leftover / 100} label={`${leftover}%`} title={line} />
+      {pool ? <span className="bk-plan-pool">{pool}</span> : null}
+      {caption ? <em>{caption}</em> : null}
     </span>
   );
 }
@@ -155,17 +186,25 @@ export function BotKnowledgePane() {
   return (
     <div className="settings-pane bot-knowledge-pane">
       <header className="settings-pane-head">
-        <h2>Bot knowledge</h2>
-        <p className="settings-pane-lead">Orchestrate uses this screen to choose which bots it can elect.</p>
+        <div className="bk-title-row">
+          <h2>Bot knowledge</h2>
+          <InfoTip
+            label="What is Bot knowledge?"
+            text="Orchestrate uses this screen to choose which bots it can elect. The pink ring on the left is the rating, out of 100. The ring on the right is how much of the plan is left. Scores are pulled from LMArena. Where LMArena has no score, the desk table or a family prior fills in."
+          />
+        </div>
       </header>
-      <div className="settings-group">
-        <div className="settings-row">
-          <div className="settings-row-copy">
-            <strong>Task domains</strong>
-            <p className="settings-row-hint">Pick one or more for this view; each spawn still uses one domain from the prompt.</p>
-          </div>
-          <div className="settings-control">
-            <span className="agent-chips bk-domain-chips" role="group" aria-label="Task domains">
+      <div className="settings-group bk-filters">
+        <div className="bk-filter-bar">
+          <div className="bk-filter-col">
+            <span className="bk-filter-label-row">
+              <span className="bk-filter-label">Categories</span>
+              <InfoTip
+                label="Categories"
+                text="Which kinds of work this list is scored for. Pick one or more. A spawn still uses the one category read from the prompt."
+              />
+            </span>
+            <span className="agent-chips bk-domain-chips" role="group" aria-label="Categories">
               {ORCHESTRATION_TASK_DOMAINS.map((id) => (
                 <button
                   key={id}
@@ -179,25 +218,33 @@ export function BotKnowledgePane() {
               ))}
             </span>
           </div>
-        </div>
-        <div className="settings-row bk-route-tier-row">
-          <div className="settings-row-copy">
-            <strong>Route tier</strong>
-          </div>
-          <div className="settings-control bk-route-tier-control">
-            <select value={tier} onChange={(event) => setTier(event.target.value as RoutingTaskTier)} aria-label="Route tier">
-              {TIERS.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-            <span className="bk-ticks bk-route-meter" aria-hidden="true">
-              {Array.from({ length: 10 }, (_, index) => {
-                const step = index + 1;
-                return <i key={step} className={step <= tickOf(bar) ? "fill" : ""} />;
-              })}
+          <div className="bk-filter-col bk-filter-depth">
+            <span className="bk-filter-label-row">
+              <span className="bk-filter-label">Depth</span>
+              <InfoTip
+                label="Depth"
+                text="How much a pick may spend. Cheap takes a fast, cheaper bot. Balanced weighs the score and the cost together. Expensive holds out for a high score."
+              />
             </span>
+            <label className="bk-tier-slider">
+              <input
+                type="range"
+                min={0}
+                max={2}
+                step={1}
+                value={TIERS.findIndex((item) => item.id === tier)}
+                aria-label="Depth"
+                aria-valuetext={TIERS.find((item) => item.id === tier)?.label}
+                onChange={(event) => setTier(TIERS[Number(event.target.value)]?.id ?? "balanced")}
+              />
+              <span className="bk-tier-marks">
+                {TIERS.map((item) => (
+                  <span key={item.id} className={item.id === tier ? "on" : ""}>
+                    {item.label}
+                  </span>
+                ))}
+              </span>
+            </label>
           </div>
         </div>
       </div>
@@ -207,7 +254,6 @@ export function BotKnowledgePane() {
             <tr>
               <th>Model</th>
               <th>Score</th>
-              <th>Source</th>
               <th>Callable</th>
               <th>Plan leftover</th>
             </tr>
@@ -215,15 +261,22 @@ export function BotKnowledgePane() {
           <tbody ref={tbodyRef}>
             {snapshot.models.map((row) => {
               const key = rowMotionKey(row);
-              const login = row.loginLabel ?? "";
+              const pool = row.loginLabel ?? "";
+              const local = row.provider === "custom" && isLocalEndpoint(settings.customBots.find((bot) => bot.id === row.customBotId)?.baseUrl);
+              const plan = leftoverForCard(
+                {
+                  focus: row.customBotId ? `bot:${row.customBotId}` : row.provider,
+                  provider: row.provider,
+                  key: row.provider === "cursor" ? row.model : (row.customBotId ?? row.provider),
+                },
+                plans,
+              );
+              const under = planCaption(planWindowChip(plan, { local, provider: row.provider }));
               const callableLabel = row.callableLabel ?? (row.callable ? "Callable" : "Not callable");
               return (
                 <tr key={key} data-row-key={key} className={row.score < bar ? "below-bar" : "meets-bar"}>
                   <td className="bk-name">
-                    <span className="bk-model-label">
-                      {row.label}
-                      {login ? <span className="bk-login-tag">{login}</span> : null}
-                    </span>
+                    <span className="bk-model-label">{row.label}</span>
                     {domains.length > 1 ? (
                       <span className="bk-row-domains" aria-label={`Domains: ${domains.map((id) => DOMAIN_LABEL[id]).join(", ")}`}>
                         {domains.map((id) => (
@@ -235,9 +288,8 @@ export function BotKnowledgePane() {
                     ) : null}
                   </td>
                   <td className="bk-score-cell">
-                    <ScoreMark score={row.score} bar={bar} />
+                    <ScoreRing score={row.score} tone={row.provider} />
                   </td>
-                  <td className="bk-source">{row.source}</td>
                   <td className="bk-row-actions">
                     <BotKnowledgeRubricButton
                       label={row.label}
@@ -256,7 +308,7 @@ export function BotKnowledgePane() {
                     </span>
                   </td>
                   <td className="bk-plan" aria-label={row.planLine}>
-                    <PlanLeftover line={row.planLine} visible={row.planVisibleLine ?? ""} />
+                    <PlanLeftover line={row.planLine} visible={row.planVisibleLine ?? ""} tone={row.provider} pool={pool} under={under} />
                   </td>
                 </tr>
               );

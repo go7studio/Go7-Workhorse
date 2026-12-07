@@ -15,12 +15,16 @@ import { providerById } from "./providers";
 import {
   effortForRoutingTier,
   orchestrationTierNote,
+  planUsageDeduction,
   rankRoutingCandidates,
   routingCandidatesForDesk,
   routingProfileForModel,
   routingResetMs,
   routingSkipReason,
+  shortUsageDeduction,
   weeklyDrawState,
+  PLAN_USAGE_POINTS,
+  SHORT_USAGE_POINTS,
   withRunDraws,
   type OrchestrationTerms,
   type RankedRoutingCandidate,
@@ -108,10 +112,14 @@ export type BotKnowledgeModelRow = {
   callableLabel: string;
   /** Selected task domains shown on this row (Bot knowledge multi-select). */
   rowDomains?: TaskDomain[];
-  /** Short plan line for Settings (used · month/week/5h). */
+  /** Short plan line for Settings (left · month/week/5h). */
   planVisibleLine: string;
-  /** Time to reset, pace, a tight 5h window and workers already on the pool, for a head's brief. */
+  /** Time to reset, pace, usage weight, a tight 5h window and workers already on the pool, for a head's brief. */
   planTerms?: string;
+  /** Points this week or month already used takes off, before the tier's plan weight. */
+  usagePoints?: number;
+  /** Points the 5h window already used takes off, before the tier's plan weight. */
+  shortUsagePoints?: number;
 };
 
 export type BotKnowledgeSnapshot = {
@@ -301,8 +309,19 @@ export function planTermsFor(
   else if (plan?.reserve) parts.push("inside the reserve");
   else if (plan?.pace) parts.push(plan.pace);
   const short = candidate.shortWindow?.usedPercent;
-  if (short !== undefined && short >= 50) parts.push(`5h window ${Math.round(short)}% used`);
+  if (short !== undefined && short >= 50) parts.push(`5h window ${Math.max(0, 100 - Math.round(short))}% left`);
   if (plan?.busy) parts.push(`${plan.busy} running here`);
+  const unmetered = Boolean(candidate.profile.local || candidate.paceUnmetered);
+  const usagePoints = plan
+    ? plan.usagePoints
+    : unmetered
+      ? 0
+      : planUsageDeduction(weeklyDrawState(candidate.capacity, now).usedPercent);
+  if (usagePoints > 0) parts.push(`usage −${usagePoints}`);
+  const shortPoints = plan
+    ? plan.shortUsagePoints
+    : shortUsageDeduction(candidate.shortWindow?.usedPercent, routingResetMs(candidate.shortWindow, now));
+  if (shortPoints > 0) parts.push(`5h weight −${shortPoints}`);
   return parts.join(" · ");
 }
 
@@ -413,6 +432,8 @@ export function botKnowledgeSnapshot(input: {
         const planTerms = planTermsFor(row, now, terms.plan);
         return planTerms ? { planTerms } : {};
       })(),
+      usagePoints: terms.plan.usagePoints,
+      shortUsagePoints: terms.plan.shortUsagePoints,
       rowDomains: scoreDomains,
       clearsBar: true,
       rank: index + 1,
@@ -456,6 +477,17 @@ export function botKnowledgeSnapshot(input: {
     const successor = ranked.find((row) => row.orchestration?.supersedes?.some((older) => sameRow(older, candidate)));
     const bot = input.settings.customBots.find((item) => item.id === candidate.customBotId);
     const planFields = planFieldsForModel(planInput, candidate, catalog, bot?.name);
+    const unmetered = Boolean(candidate.paceUnmetered || candidate.profile.local);
+    const usagePoints = unmetered || !input.routing.capacityAware ? 0 : planUsageDeduction(weeklyDrawState(candidate.capacity, now).usedPercent);
+    const shortUsagePoints = shortUsageDeduction(candidate.shortWindow?.usedPercent, routingResetMs(candidate.shortWindow, now));
+    const planTerms = planTermsFor(candidate, now, {
+      expiring: false,
+      reserve: false,
+      unmetered,
+      busy: 0,
+      usagePoints,
+      shortUsagePoints,
+    });
     rest.push({
       provider: candidate.provider,
       model: candidate.model,
@@ -466,6 +498,9 @@ export function botKnowledgeSnapshot(input: {
       origin: fit.origin,
       ...(agentic ? { agentic: agentic.score } : {}),
       ...planFields,
+      ...(planTerms ? { planTerms } : {}),
+      usagePoints,
+      shortUsagePoints,
       callable: !skip && planFields.callable,
       rowDomains: scoreDomains,
       clearsBar: false,
@@ -513,7 +548,7 @@ export function orchestrationKnowledgeBrief(snapshot: BotKnowledgeSnapshot): str
     ? `Scores: ${snapshot.scores.source} (${snapshot.scores.license})${snapshot.scores.newestPublished ? `, published ${snapshot.scores.newestPublished}` : ""}; rows without a public score use the desk table.`
     : "Scores: the desk's own table (no public leaderboard loaded yet).";
   const lines = [
-    "Bot knowledge (orchestration): scores and plan terms for this ask. Keys and URLs are not here.",
+    "Bot knowledge (orchestration): scores, plan terms, and usage weights for this ask. Keys and URLs are not here.",
     `Task domain: ${snapshot.domain}. Tier: ${snapshot.tier}. Bar: ${snapshot.bar}/100.`,
     scores,
     STRICT_SCALE_NOTE,
@@ -525,7 +560,7 @@ export function orchestrationKnowledgeBrief(snapshot: BotKnowledgeSnapshot): str
     lines.push("- (none can take this right now)");
   } else {
     for (const row of ranked.slice(0, 10)) {
-      lines.push(`${row.rank}. ${row.label} — ${snapshot.domain} ${row.score}/100 (${row.source}) — ${row.runCost ? `${row.runCost} a typical run${row.priced ? "" : " (price tier)"}` : "cost unknown"} · ${row.speed ?? "speed unknown"} — ${row.planLine}${row.planTerms ? ` · ${row.planTerms}` : ""}`);
+      lines.push(`${row.rank}. ${row.label} (${row.loginLabel}) — ${snapshot.domain} ${row.score}/100 (${row.source}) — ${row.runCost ? `${row.runCost} a typical run${row.priced ? "" : " (price tier)"}` : "cost unknown"} · ${row.speed ?? "speed unknown"} — ${row.planLine}${row.planTerms ? ` · ${row.planTerms}` : ""}`);
     }
     if (ranked.length > 10) lines.push(`…and ${ranked.length - 10} more`);
   }
@@ -537,9 +572,10 @@ export function orchestrationKnowledgeBrief(snapshot: BotKnowledgeSnapshot): str
     .sort((a, b) => order(a) - order(b))
     .slice(0, 8);
   if (below.length > 0) {
-    lines.push(`Not picked: ${below.map((row) => `${row.label} (${row.skip ?? `${row.score}/100`})`).join("; ")}.`);
+    lines.push(`Not picked: ${below.map((row) => `${row.label} (${row.loginLabel}): ${row.skip ?? `${row.score}/100`}`).join("; ")}.`);
   }
   lines.push(
+    `Usage weight: a full week or month takes ${PLAN_USAGE_POINTS} points off and a full 5h window takes ${SHORT_USAGE_POINTS}, then this tier multiplies plan terms. A 5h window past 90% can stall a worker on top of that. Call workhorse_bot_knowledge to read this screen for another domain or tier.`,
     "To staff several workers, call workhorse_find_bots with the task and a squad size: it returns picks with reasons and spreads them over pools.",
     "Name provider and model on a spawn to keep a pick that clears the bar. Leave them unset and the desk picks by these terms.",
     "Start every slice in this turn. When one needs another's result, such as a guide for new code, spawn it now with after set to that worker's name: the desk holds it and starts it when that worker is done. Once the reports are in, the desk starts no new work, so a slice left for later is never done.",

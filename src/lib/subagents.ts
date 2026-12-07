@@ -727,6 +727,7 @@ export const WORKER_DESK_TOOLS = [
   "workhorse_list_references",
   "workhorse_list_skills",
   "workhorse_read_skill",
+  "workhorse_bot_knowledge",
   "workhorse_list_api_tools",
   "workhorse_call_api_tool",
   "workhorse_chrome",
@@ -752,6 +753,7 @@ export const AUDITOR_DESK_TOOLS = [
   "workhorse_list_references",
   "workhorse_list_skills",
   "workhorse_read_skill",
+  "workhorse_bot_knowledge",
   "workhorse_list_api_tools",
   "workhorse_probe_runtime",
   // Auditors may inspect granted local outputs but never submit or cancel work.

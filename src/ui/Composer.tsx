@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { commandsForSession, composerEnterAction, filterPalette, highlightedSlashCommand, insertSlashCommand, slashDraftParts, slashFillSuffix, slashTokenAtCaret } from "../lib/commands";
+import { commandsForSession, composerEnterAction, filterPalette, highlightedSlashCommand, insertSlashCommand, logicalSlashDraft, presentSlashDraft, SLASH_MARK, slashBubbleCommand, slashBubbleLabel, slashDraftParts, slashFillSuffix, slashTokenAtCaret, spaceAroundSlashBubbles } from "../lib/commands";
 import { currentComposerDrive, subscribeComposerDrive } from "../lib/composer-drive";
 import { applyPaste } from "../lib/edit-menu";
 import {
@@ -29,6 +29,8 @@ import { vendorLeftoverBadge } from "../lib/orchestration-ui";
 import { useStoreSelector, type Store } from "../lib/store";
 import { sameComposerDesk, selectComposerDesk } from "../lib/store-select";
 import type { ChatImage, CrewMode, Settings } from "../lib/types";
+import { announceInfoTip, InfoPop, subscribeInfoTips, type InfoAnchor } from "./InfoTip";
+import { SlashText } from "./SlashText";
 import { isMediaNote, MediaFocus, MediaNoteCard, noteIsParked, videoNoteFor } from "./MediaFocus";
 import { parkMediaNote, usePhotoEdit } from "./PhotoEdit";
 import { crewModeLabel, hasCrewMode, orderedCrewModes, toggleCrewMode } from "../lib/workhorse-rules";
@@ -48,6 +50,8 @@ import {
   pickSpeechEngine,
   speechEngineAfterOsStartFailure,
 } from "../../electron/mic-host";
+
+const SLASH_TIP_ID = "composer-slash-bubble";
 
 type SpeechRec = {
   continuous: boolean;
@@ -320,6 +324,10 @@ export const Composer = memo(function Composer({
   const imagesRef = useRef(images);
   const caretRef = useRef(caret);
   const paintRef = useRef<HTMLDivElement>(null);
+  const slashTipClose = useRef<number | null>(null);
+  const [slashTip, setSlashTip] = useState<{ start: number; hint: string; label: string; anchor: InfoAnchor } | null>(null);
+  const slashTipRef = useRef(slashTip);
+  slashTipRef.current = slashTip;
   valueRef.current = value;
   imagesRef.current = images;
 
@@ -333,16 +341,22 @@ export const Composer = memo(function Composer({
     setCrewOpen(false);
     setCrewWidth(0);
     setShownCrew([]);
+    setSlashTip(null);
   }, [sessionId]);
 
+  useEffect(() => subscribeInfoTips((id) => {
+    if (id !== SLASH_TIP_ID) setSlashTip(null);
+  }), []);
+
   useEffect(() => {
-    const apply = (drive: { id: number; sessionId: string; text: string; caret: number; enter?: boolean; highlight?: number }) => {
+    const apply = (drive: { id: number; sessionId: string; text: string; caret: number; enter?: boolean; highlight?: number; tip?: boolean }) => {
       if (drive.sessionId !== sessionId) return;
       valueRef.current = drive.text;
       caretRef.current = drive.caret;
       setValue(drive.text);
       setCaret(drive.caret);
       setDismissedSlash(null);
+      setSlashTip(null);
       if (typeof drive.highlight === "number") setActive(drive.highlight);
       window.requestAnimationFrame(() => {
         const el = field.current;
@@ -350,6 +364,21 @@ export const Composer = memo(function Composer({
         el.focus({ preventScroll: true });
         el.setSelectionRange(drive.caret, drive.caret);
         if (drive.enter) pressEnterRef.current(false, false, drive.highlight);
+        if (!drive.tip) return;
+        window.requestAnimationFrame(() => {
+          const node = paintRef.current?.querySelector<HTMLElement>("[data-slash-hint]");
+          const hint = node?.dataset.slashHint ?? "";
+          const start = Number(node?.dataset.slashStart);
+          if (!node || !hint || !Number.isFinite(start)) return;
+          const box = node.getBoundingClientRect();
+          announceInfoTip(SLASH_TIP_ID);
+          setSlashTip({
+            start,
+            hint,
+            label: node.dataset.slashLabel || "What is this?",
+            anchor: { left: box.left, top: box.top, right: box.right, bottom: box.bottom, width: box.width, height: box.height },
+          });
+        });
       });
     };
     const pending = currentComposerDrive();
@@ -387,6 +416,8 @@ export const Composer = memo(function Composer({
     ? slashFillSuffix(slash.query, highlighted ? [highlighted] : [])
     : "";
   const canSend = Boolean(value.trim() || images.length);
+  const spaced = spaceAroundSlashBubbles(value, extras);
+  const shown = presentSlashDraft(value, extras);
 
   useEffect(() => {
     setActive(0);
@@ -1033,6 +1064,47 @@ export const Composer = memo(function Composer({
     submit(draft, action === "steer" ? "steer" : undefined);
   };
 
+  const cancelSlashTipClose = () => {
+    if (slashTipClose.current == null) return;
+    window.clearTimeout(slashTipClose.current);
+    slashTipClose.current = null;
+  };
+  const scheduleSlashTipClose = () => {
+    cancelSlashTipClose();
+    slashTipClose.current = window.setTimeout(() => setSlashTip(null), 180);
+  };
+  const openSlashTip = (node: HTMLElement) => {
+    const hint = node.dataset.slashHint ?? "";
+    const start = Number(node.dataset.slashStart);
+    if (!hint || !Number.isFinite(start)) return;
+    const box = node.getBoundingClientRect();
+    const anchor = { left: box.left, top: box.top, right: box.right, bottom: box.bottom, width: box.width, height: box.height };
+    const current = slashTipRef.current;
+    if (
+      current &&
+      current.start === start &&
+      current.hint === hint &&
+      Math.abs(current.anchor.left - anchor.left) < 1 &&
+      Math.abs(current.anchor.top - anchor.top) < 1
+    ) {
+      cancelSlashTipClose();
+      return;
+    }
+    cancelSlashTipClose();
+    announceInfoTip(SLASH_TIP_ID);
+    setSlashTip({ start, hint, label: node.dataset.slashLabel || "What is this?", anchor });
+  };
+  const slashBubbleAt = (clientX: number, clientY: number): HTMLElement | null => {
+    const nodes = paintRef.current?.querySelectorAll<HTMLElement>("[data-slash-hint]");
+    if (!nodes) return null;
+    for (const node of nodes) {
+      const box = node.getBoundingClientRect();
+      if (clientX < box.left - 4 || clientX > box.right + 4 || clientY < box.top - 4 || clientY > box.bottom + 4) continue;
+      return node;
+    }
+    return null;
+  };
+
   const pick = (command: (typeof matches)[number]) => {
     const current = slashTokenAtCaret(valueRef.current, caretRef.current);
     if (!current) return;
@@ -1093,7 +1165,7 @@ export const Composer = memo(function Composer({
                   title="Edit queued prompt"
                   onClick={() => editQueuedPrompt(item.id)}
                 >
-                  {item.text.trim() || "(image)"}
+                  {item.text.trim() ? <SlashText text={item.text.trim()} /> : "(image)"}
                 </button>
                 <button
                   type="button"
@@ -1235,27 +1307,34 @@ export const Composer = memo(function Composer({
         <div className="composer-paint" aria-hidden="true" ref={paintRef}>
           {(() => {
             let cursor = 0;
-            return slashDraftParts(value).map((part, index) => {
+            return slashDraftParts(spaced).map((part, index) => {
               const start = cursor;
               cursor += part.text.length;
               const filling = Boolean(slashFill) && part.command && slash && start === slash.start && cursor === slash.end;
-              return part.command ? (
-                <span key={index} className="composer-slash">
-                  {part.text}
+              const bubble = part.command && !filling ? slashBubbleCommand(part.text, extras) : undefined;
+              const hint = bubble?.hint.trim() ?? "";
+              if (!bubble && !filling) return <span key={index}>{part.text}</span>;
+              return (
+                <span
+                  key={index}
+                  className={bubble ? `composer-slash composer-slash-bubble${slashTip?.start === start ? " is-hot" : ""}` : "composer-slash"}
+                  data-slash-start={bubble ? start : undefined}
+                  data-slash-hint={hint || undefined}
+                  data-slash-label={bubble ? `What is ${part.text}?` : undefined}
+                >
+                  {bubble ? `${SLASH_MARK}${slashBubbleLabel(part.text)}` : part.text}
                   {filling ? <span className="composer-slash-fill">{slashFill}</span> : null}
                 </span>
-              ) : (
-                <span key={index}>{part.text}</span>
               );
             });
           })()}
-          {value.endsWith("\n") ? "\n" : null}
+          {shown.endsWith("\n") ? "\n" : null}
         </div>
         <textarea
           ref={field}
           data-composer-field="true"
           rows={1}
-          value={value}
+          value={shown}
           placeholder={composerFieldPlaceholder({
             recording,
             dropping: over,
@@ -1285,6 +1364,28 @@ export const Composer = memo(function Composer({
           }}
           onScroll={(event) => {
             if (paintRef.current) paintRef.current.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
+            const tip = slashTipRef.current;
+            if (!tip) return;
+            const node = paintRef.current?.querySelector<HTMLElement>(`[data-slash-start="${tip.start}"]`);
+            if (!node) return;
+            const box = node.getBoundingClientRect();
+            setSlashTip({
+              ...tip,
+              anchor: { left: box.left, top: box.top, right: box.right, bottom: box.bottom, width: box.width, height: box.height },
+            });
+          }}
+          onMouseMove={(event) => {
+            const node = slashBubbleAt(event.clientX, event.clientY);
+            event.currentTarget.style.cursor = node ? "help" : "";
+            if (!node) {
+              if (slashTipRef.current) scheduleSlashTipClose();
+              return;
+            }
+            openSlashTip(node);
+          }}
+          onMouseLeave={() => {
+            if (field.current) field.current.style.cursor = "";
+            if (slashTipRef.current) scheduleSlashTipClose();
           }}
           onSelect={(event) => {
             const next = event.currentTarget.selectionStart ?? event.currentTarget.value.length;
@@ -1305,12 +1406,13 @@ export const Composer = memo(function Composer({
             }
           }}
           onChange={(event) => {
-            const next = event.target.value;
+            const next = logicalSlashDraft(event.target.value);
             const nextCaret = event.target.selectionStart ?? next.length;
             valueRef.current = next;
             caretRef.current = nextCaret;
             setValue(next);
             setCaret(nextCaret);
+            setSlashTip(null);
           }}
           onKeyDown={(event) => {
             if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
@@ -1803,6 +1905,15 @@ export const Composer = memo(function Composer({
         )}
         </div>
         </form>
+        {slashTip ? (
+          <InfoPop
+            label={slashTip.label}
+            text={slashTip.hint}
+            anchor={slashTip.anchor}
+            onPointerEnter={cancelSlashTipClose}
+            onPointerLeave={scheduleSlashTipClose}
+          />
+        ) : null}
       </div>
       {(() => {
         const video = images.find((item) => item.id === videoEditorId && item.kind === "video");

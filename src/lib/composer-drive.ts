@@ -7,6 +7,8 @@ export type ComposerDrive = {
   enter?: boolean;
   /** Highlighted palette row. Enter uses this instead of the top match. */
   highlight?: number;
+  /** Open the description pop on the first finished command bubble. */
+  tip?: boolean;
 };
 
 let current: ComposerDrive | null = null;

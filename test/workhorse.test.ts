@@ -3013,6 +3013,7 @@ test("session bridge lists, finds, and reads chats for peer tools", async () => 
     "workhorse_query_capacity",
     "workhorse_mcp_inventory",
     "workhorse_find_bots",
+    "workhorse_bot_knowledge",
     "workhorse_probe_runtime",
     "workhorse_plan",
     "workhorse_detect_custom",

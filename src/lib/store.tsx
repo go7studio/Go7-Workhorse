@@ -264,7 +264,7 @@ import { botKnowledgeSnapshot, orchestrationKnowledgeBrief, ORCHESTRATION_TASK_D
 import type { TaskDomain } from "./types";
 import { applyBotScoresFeed, normalizeBotScoresFeed, type BotScoresView } from "./bot-scores";
 import { applyModelPrices, normalizeModelPricesFeed } from "./model-prices";
-import { findBots, findBotsDigest } from "./bot-search";
+import { botKnowledgeForAgents, findBots, findBotsDigest } from "./bot-search";
 import type { RoutingCandidate } from "./routing";
 import { orchestrationEnabled } from "./workhorse-rules";
 import type {
@@ -5356,6 +5356,63 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             /* host waiter may already have settled */
           }
         };
+        if (payload.deliver === "send" || payload.steer === true) {
+          let sessionId = payload.toSessionId?.trim() || "";
+          if (!sessionId || sessionId === "new") {
+            const model = (payload.model || "").trim();
+            const latest = stateRef.current;
+            const bot = (latest.settings.customBots ?? []).find(
+              (item) => item.enabled !== false && (item.model === model || (item.models ?? []).includes(model)),
+            );
+            if (!model || !bot) {
+              await replyAsk({ error: "That model is not on this desk." });
+              return;
+            }
+            const seat = inboundAccess({ desk: latest.settings.access });
+            const id = uid("sess");
+            const opened = openDraft(latest.sessions, {
+              id,
+              projectId: latest.activeProjectId,
+              provider: "custom",
+              model,
+              customBotId: bot.id,
+              effort: withEffort("custom", model, null),
+              title: (payload.chat || "").trim() || "Spark steer check",
+              mode: seat.mode,
+              sandbox: seat.sandbox,
+              environment: { kind: "local" },
+              securityPolicy: { network: "allowed", root: "allowed" },
+              status: "idle",
+              contextUsed: 0,
+              messages: [],
+              routingMode: "manual",
+            });
+            const next = {
+              ...latest,
+              sessions: opened.sessions,
+              activeSessionId: opened.session.id,
+              panel: null,
+              sheet: null,
+            };
+            stateRef.current = next;
+            flushSync(() => setState(next));
+            sessionId = id;
+          } else {
+            const latest = stateRef.current;
+            if (!latest.sessions.some((item) => item.id === sessionId)) {
+              await replyAsk({ error: "That chat is not on this desk." });
+              return;
+            }
+            if (latest.activeSessionId !== sessionId) {
+              const next = { ...latest, activeSessionId: sessionId, panel: null, sheet: null };
+              stateRef.current = next;
+              flushSync(() => setState(next));
+            }
+          }
+          const accepted = sendRef.current(payload.message, { sessionId, steer: payload.steer === true });
+          await replyAsk({ text: JSON.stringify({ ok: accepted !== false, sessionId }) });
+          return;
+        }
         const promptVendor = async (
           session: Session,
           text: string,
@@ -5562,8 +5619,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 command = chosen.name;
               }
               const enter = payload.name === "enter";
+              const tip = payload.name === "tip";
               const highlight = typeof payload.limit === "number" ? payload.limit : undefined;
-              const driven = driveComposer({ sessionId: session.id, text, caret, enter, highlight });
+              const driven = driveComposer({ sessionId: session.id, text, caret, enter, highlight, tip });
               const next = {
                 ...latest,
                 sessions: sessions.map((item) => (item.id === session.id ? { ...item, composerDraft: text } : item)),
@@ -5586,6 +5644,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   matches: shown.slice(0, 6).map((item) => item.name),
                   messages: session.messages.length,
                   enter,
+                  tip,
                   drive: driven.id,
                 }),
               });
@@ -5728,6 +5787,36 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   squad: payload.limit,
                   exclude: payload.exclude,
                   needs: payload.needs,
+                },
+                {
+                  settings: latest.settings,
+                  statuses: watchVendorStatuses({
+                    settings: latest.settings,
+                    usage: latest.usage,
+                    plans,
+                    permits: latest.watchPermits,
+                    dayMarks: latest.watchDayMarks,
+                  }),
+                  plans,
+                  sessions: latest.sessions,
+                  recent: recentRoutesRef.current,
+                  draws: measureRunDraws(latest.usage, latest.sessions),
+                  ...(allowlist ? { narrow: (rows: RoutingCandidate[]) => filterCandidatesBySpawnAllowlist(rows, allowlist) } : {}),
+                },
+              );
+              await replyAsk({ text: JSON.stringify(result, null, 2) });
+              return;
+            }
+            if (action === "bot-knowledge") {
+              const fromId = payload.fromSessionId?.trim() || "";
+              const allowlist = fromId ? spawnAllowlistForCaller(latest.sessions, fromId) : undefined;
+              const plans = latest.deskPlans ?? plansRef.current;
+              const result = botKnowledgeForAgents(
+                {
+                  task: payload.message === "bot-knowledge" ? "" : payload.message,
+                  domain: payload.domain,
+                  domains: payload.domains,
+                  tier: payload.route,
                 },
                 {
                   settings: latest.settings,

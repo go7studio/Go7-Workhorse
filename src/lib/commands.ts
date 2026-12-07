@@ -288,6 +288,109 @@ export function slashDraftParts(value: string): SlashDraftPart[] {
   return parts;
 }
 
+export type SlashBubble = {
+  start: number;
+  end: number;
+  text: string;
+  hint: string;
+  label: string;
+};
+
+/** A typed token that is a whole command name or alias. A prefix is not one. */
+export function slashBubbleCommand(token: string, commands: Command[]): Command | undefined {
+  const key = token.toLowerCase();
+  if (!key.startsWith("/") || key.length < 2) return undefined;
+  return commands.find((command) =>
+    [command.name, ...(command.aliases ?? [])].some((name) => name.toLowerCase() === key),
+  );
+}
+
+/** Desk, vendor, and skill commands, so a `/name` in a transcript can wear the same pill. */
+export function commandsForBubbles(skills: DeskSkill[] = []): Command[] {
+  return mergeCommands(COMMANDS, [
+    ...GROK_SHELL_COMMANDS,
+    ...CODEX_SHELL_COMMANDS,
+    ...CLAUDE_SHELL_COMMANDS,
+    ...commandsFromSkills(skills),
+  ]);
+}
+
+/** Finished `/command` tokens in a draft. The text the person typed stays the bubble label. */
+export function slashBubbles(value: string, commands: Command[]): SlashBubble[] {
+  const bubbles: SlashBubble[] = [];
+  let cursor = 0;
+  for (const part of slashDraftParts(value)) {
+    const start = cursor;
+    cursor += part.text.length;
+    if (!part.command) continue;
+    const command = slashBubbleCommand(part.text, commands);
+    if (!command?.hint.trim()) continue;
+    bubbles.push({
+      start,
+      end: cursor,
+      text: part.text,
+      hint: command.hint.trim(),
+      label: `What is ${part.text}?`,
+    });
+  }
+  return bubbles;
+}
+
+/** One wider space. It is one character, so the caret index does not move. */
+export const SLASH_GAP = "\u2002";
+
+/** Stands in for the leading slash inside a pill. Zero width, same index as `/`. */
+export const SLASH_MARK = "\u200b";
+
+/** The word shown in the pill. The stored draft still starts with `/`. */
+export function slashBubbleLabel(token: string): string {
+  return token.replace(/^\//, "");
+}
+
+export function plainSlashSpacing(value: string): string {
+  return value.replaceAll(SLASH_GAP, " ");
+}
+
+/**
+ * Widen only the spaces that touch a finished command.
+ * Every other gap stays a normal space, and the string stays the same length.
+ */
+export function spaceAroundSlashBubbles(value: string, commands: Command[]): string {
+  const plain = plainSlashSpacing(value);
+  const parts = slashDraftParts(plain).map((part) => ({ ...part }));
+  let out = "";
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (!part.command || !slashBubbleCommand(part.text, commands)) {
+      out += part.text;
+      continue;
+    }
+    if (out.endsWith(" ")) out = `${out.slice(0, -1)}${SLASH_GAP}`;
+    out += part.text;
+    const next = parts[i + 1];
+    if (next && next.text.startsWith(" ")) {
+      out += SLASH_GAP;
+      next.text = next.text.slice(1);
+    }
+  }
+  return out;
+}
+
+/** Composer display. A real command's slash becomes a zero-width mark so the pill reads as the word. */
+export function presentSlashDraft(value: string, commands: Command[]): string {
+  const spaced = spaceAroundSlashBubbles(value, commands);
+  let out = "";
+  for (const part of slashDraftParts(spaced)) {
+    if (part.command && slashBubbleCommand(part.text, commands)) out += SLASH_MARK + slashBubbleLabel(part.text);
+    else out += part.text;
+  }
+  return out;
+}
+
+export function logicalSlashDraft(value: string): string {
+  return plainSlashSpacing(value.replaceAll(SLASH_MARK, "/"));
+}
+
 /** Workhorse-handled runs return; these continue into the attached vendor prompt. */
 export function commandContinuesToVendor(run?: string): boolean {
   return run === "vendor" || run === "grok" || run === "skill";

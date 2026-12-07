@@ -167,6 +167,7 @@ export async function startWorkhorseBridge(
             raw.action === "list-external-agents" ||
             raw.action === "viewer" ||
             raw.action === "find-bots" ||
+            raw.action === "bot-knowledge" ||
             raw.action === "computer" ||
             raw.action === "browser-add" ||
             raw.action === "resize-browser" ||

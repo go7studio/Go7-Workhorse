@@ -3,10 +3,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { customHttpTools } from "../electron/custom-tools";
-import { findBots, findBotsDigest, FIND_BOTS_MAX_SQUAD, type FindBotsDesk } from "../src/lib/bot-search";
+import { botKnowledgeForAgents, findBots, findBotsDigest, FIND_BOTS_MAX_SQUAD, type FindBotsDesk } from "../src/lib/bot-search";
 import { orchestrationKnowledgeBrief, botKnowledgeSnapshot } from "../src/lib/domain-benchmark";
+import { routingProfileForModel, type RoutingCandidate } from "../src/lib/routing";
 import { normalizeSettings } from "../src/lib/settings";
-import type { GrokPlanUsage, Settings } from "../src/lib/types";
+import type { GrokPlanUsage, ProviderId, Settings } from "../src/lib/types";
 import { deskCallCatalog, formatDeskRoster } from "../src/lib/watch";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -114,13 +115,15 @@ test("the orchestrator's brief lists picks with their plan terms and points at f
   // The pool's leftover in the desk's words, then its reset and pace: a head plans around both.
   assert.match(
     brief,
-    /^1\. .+ — coding \d+\/100 \(.+\) — .+ — \d+% leftover of this week's plan overall \(\d+% used this week so far — the whole week pool, not this prompt\) · resets in 4d 0h/m,
+    /^1\. .+ — coding \d+\/100 \(.+\) — .+ — \d+% left of this week's plan overall \(the whole week pool, not this prompt\) · resets in 4d 0h/m,
   );
   assert.match(brief, /workhorse_find_bots/);
+  assert.match(brief, /workhorse_bot_knowledge/);
+  assert.match(brief, /usage −1\.6/);
   // A MiniMax head meant to "chain the docs slice after the fixes", waited for the reports, and never started it.
   assert.match(brief, /Start every slice in this turn\. When one needs another's result, .+ spawn it now with after set to that worker's name/);
   assert.match(brief, /Once the reports are in, the desk starts no new work, so a slice left for later is never done\./);
-  assert.match(brief, /Grok Bot \(Grok Bot never takes desk work\)/);
+  assert.match(brief, /Grok Bot \(Grok Bot\): Grok Bot never takes desk work/);
   assert.doesNotMatch(brief, /sk-test|api\.minimax\.io|127\.0\.0\.1/, "no keys or URLs in a brief");
 });
 
@@ -154,13 +157,77 @@ test("a chat that staffs workers gets who the desk would pick in the plain bot l
 test("a custom head gets find_bots and the mission tool; a custom worker does not", () => {
   const head = customHttpTools().map((tool) => tool.name);
   assert.ok(head.includes("workhorse_find_bots"));
+  assert.ok(head.includes("workhorse_bot_knowledge"));
   assert.ok(head.includes("workhorse_continue_mission"));
   const worker = customHttpTools([], { role: "worker" }).map((tool) => tool.name);
+  assert.ok(worker.includes("workhorse_bot_knowledge"), "a worker can read Bot knowledge");
   assert.ok(!worker.includes("workhorse_find_bots"));
   assert.ok(!worker.includes("workhorse_continue_mission"));
+  const auditor = customHttpTools([], { role: "auditor" }).map((tool) => tool.name);
+  assert.ok(auditor.includes("workhorse_bot_knowledge"));
+  assert.ok(!auditor.includes("workhorse_find_bots"));
   const bridge = readFileSync(path.join(ROOT, "electron", "workhorse-bridge.ts"), "utf8");
   assert.match(bridge, /raw\.action === "find-bots"/, "the bridge carries the find-bots action to the desk");
+  assert.match(bridge, /raw\.action === "bot-knowledge"/);
   const mcp = readFileSync(path.join(ROOT, "electron", "workhorse-mcp.ts"), "utf8");
   assert.match(mcp, /name: "workhorse_find_bots"/);
+  assert.match(mcp, /name: "workhorse_bot_knowledge"/);
   assert.match(mcp, /A squad row from workhorse_find_bots may be passed as provider and model/);
+});
+
+test("bot_knowledge is the screen, with a usage weight on every metered plan and no secrets", () => {
+  const view = botKnowledgeForAgents({}, desk());
+  assert.equal(view.domain, "coding");
+  assert.equal(view.tier, "balanced");
+  assert.match(view.brief, /workhorse_bot_knowledge/);
+  assert.match(view.weighs, /full week or month −8/);
+  const metered = view.models.find((row) => row.callable && row.usagePoints > 0);
+  assert.ok(metered, "a callable pool shows how much of its plan is already used");
+  assert.equal(metered!.usagePoints, 1.6, "20% of a week is 1.6 of the 8-point usage weight");
+  assert.match(metered!.planTerms ?? "", /usage −1\.6/);
+  const text = JSON.stringify(view);
+  assert.doesNotMatch(text, /sk-test|api\.minimax\.io|127\.0\.0\.1/);
+  const writing = botKnowledgeForAgents({ domain: "writing", tier: "deep" }, desk());
+  assert.equal(writing.domain, "writing");
+  assert.equal(writing.tier, "deep");
+  const claudeRow = view.models.find((row) => row.provider === "claude");
+  assert.equal(claudeRow?.pool, "Claude");
+  assert.match(view.brief, new RegExp(`${claudeRow!.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(Claude\\)`));
+});
+
+test("a Cursor Fable and a Claude Fable are named as different pools", () => {
+  const seated = (provider: ProviderId, model: string, label: string): RoutingCandidate => ({
+    provider,
+    model,
+    label,
+    connected: true,
+    profile: routingProfileForModel(provider, model),
+    capacity: { usedPercent: 20, resetsAt: "2026-08-17T00:00:00.000Z", period: "weekly", observedAt },
+  });
+  const snapshot = botKnowledgeSnapshot({
+    settings,
+    routing: settings.routing,
+    statuses: [],
+    plans: { claude: weekly(20), cursor: weekly(40) },
+    domain: "coding",
+    tier: "balanced",
+    now,
+    candidates: [
+      seated("cursor", "claude-fable-5-2", "Claude Fable 5.2"),
+      seated("claude", "claude-fable-5", "Fable 5"),
+      seated("cursor", "grok-4.7-high", "Cursor Grok 4.7"),
+    ],
+  });
+  const brief = orchestrationKnowledgeBrief(snapshot);
+  const cursorFable = snapshot.models.find((row) => row.model === "claude-fable-5-2");
+  const claudeFable = snapshot.models.find((row) => row.model === "claude-fable-5");
+  const cursorGrok = snapshot.models.find((row) => row.model === "grok-4.7-high");
+  assert.equal(cursorFable?.loginLabel, "Cursor · API");
+  assert.equal(claudeFable?.loginLabel, "Claude");
+  assert.equal(cursorGrok?.loginLabel, "Cursor · Composer");
+  assert.notEqual(cursorFable?.loginLabel, claudeFable?.loginLabel);
+  // The brief prints that same pool tag on every row it names.
+  assert.match(brief, /Fable 5 \(Claude\)/);
+  assert.equal(`${cursorFable!.label} (${cursorFable!.loginLabel})`, "Claude Fable 5.2 (Cursor · API)");
+  assert.equal(`${cursorGrok!.label} (${cursorGrok!.loginLabel})`, "Cursor Grok 4.7 (Cursor · Composer)");
 });

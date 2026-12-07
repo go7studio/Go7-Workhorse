@@ -124,8 +124,8 @@ test("Sol on Codex and Cursor get distinct login labels on the row", () => {
     assert.equal(cursorSol.callable, true);
     assert.match(codexSol.callableLabel, /weekly pool empty/i);
     assert.match(cursorSol.planLine, /month/i);
-    assert.equal(cursorSol.planVisibleLine, "25% used · month");
-    assert.equal(codexSol.planVisibleLine, "100% used · week");
+    assert.equal(cursorSol.planVisibleLine, "75% left · month");
+    assert.equal(codexSol.planVisibleLine, "0% left · week");
   } finally {
     resetVendorCatalog();
   }
@@ -145,7 +145,7 @@ test("formatPlanLineVisible shows 5h use when the burst window blocks", () => {
   };
   assert.equal(
     formatPlanLineVisible({ leftoverPercent: 60, usedPercent: 40, period: "weekly" }, plan, 0.5),
-    "100% used · 5h",
+    "0% left · 5h",
   );
 });
 

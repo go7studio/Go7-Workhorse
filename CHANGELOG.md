@@ -8,6 +8,19 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.14](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.13...v0.8.14) (2026-12-07)
+
+
+### Features
+
+* show plan leftover and let agents read bot knowledge ([912f861](https://github.com/go7studio/Go7-Workhorse/commit/912f8615e98dee0886a69c882b7fd4e385c5bf2f))
+* show plan leftover and let agents read bot knowledge ([439f6c3](https://github.com/go7studio/Go7-Workhorse/commit/439f6c3448541e0359a90686a70e4241f3942c23))
+
+
+### Bug Fixes
+
+* keep the bot knowledge tool list inside the worker budget ([aa9b196](https://github.com/go7studio/Go7-Workhorse/commit/aa9b196d35bc1912e5a07ecaa6796b49d88cbdc5))
+
 ## [0.8.13](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.12...v0.8.13) (2026-12-06)
 
 

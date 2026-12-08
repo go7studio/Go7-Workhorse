@@ -437,6 +437,7 @@ import {
   withFinishedTurnSubagentStatus,
   resolveAgentStatus,
   workerStatusSnapshot,
+  workerSliceFromTitle,
   workerTaskTitle,
   continueWorkerRun,
   vendorDisplayName,
@@ -973,17 +974,21 @@ export function hydrateInterruptedPathLeases(raw: unknown, sessions: Session[]):
  * chat's finished mission came to swallow every later delegation.
  */
 export function livePassForSpawn(
-  sessions: Pick<Session, "id" | "parentId" | "agentRun">[],
+  sessions: Pick<Session, "id" | "parentId" | "agentRun" | "title" | "workerName">[],
   callerId: string,
   mission: Pick<MissionIteration, "id" | "iteration">,
-): Pick<Session, "id" | "parentId" | "agentRun"> | undefined {
-  const pass = sessions.find(
-    (session) =>
-      session.parentId === callerId &&
-      session.agentRun?.mission?.id === mission.id &&
-      session.agentRun?.mission?.iteration === mission.iteration,
-  );
-  return pass?.agentRun?.status === "running" ? pass : undefined;
+  requestedSlice?: string,
+): Pick<Session, "id" | "parentId" | "agentRun" | "title" | "workerName"> | undefined {
+  const want = requestedSlice?.trim().toLowerCase() ?? "";
+  return sessions.find((session) => {
+    if (session.parentId !== callerId) return false;
+    if (session.agentRun?.status !== "running") return false;
+    if (session.agentRun.mission?.id !== mission.id) return false;
+    if (session.agentRun.mission?.iteration !== mission.iteration) return false;
+    if (!want) return true;
+    const existingSlice = workerSliceFromTitle(session.title ?? "", session.workerName).trim().toLowerCase();
+    return !existingSlice || existingSlice === want;
+  });
 }
 
 /**
@@ -7206,7 +7211,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             }
             if (spawnMission) {
               const mission = spawnMission;
-              const existingPass = livePassForSpawn(latest.sessions, caller.id, mission);
+              const requestedSlice =
+                (typeof payload.description === "string" && payload.description.trim()) ||
+                spawnSliceLabel(String(payload.message ?? "")) ||
+                String(payload.message ?? "").trim().slice(0, 120);
+              const existingPass = livePassForSpawn(latest.sessions, caller.id, mission, requestedSlice);
               if (existingPass) {
                 await replyAsk({
                   text: JSON.stringify(

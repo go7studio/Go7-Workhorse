@@ -242,13 +242,21 @@ test("continuation never inherits an automatically selected retired Opus", async
   }
 });
 
-test("only a pass that is still running holds a spawn back", () => {
-  const pass = (status: string) =>
-    ([{ id: "w", parentId: "parent", agentRun: { status, startedAt: 1, mission: STALE } }] as unknown as Session[]);
+test("only a pass running the same slice holds a spawn back; distinct slices fan out in parallel", () => {
+  const pass = (status: string, title = "Casper · Complete street-brawl baseline verification") =>
+    ([{ id: "w", parentId: "parent", workerName: "Casper", title, agentRun: { status, startedAt: 1, mission: STALE } }] as unknown as Session[]);
   assert.equal(livePassForSpawn(pass("running"), "parent", STALE)?.id, "w");
+  assert.equal(livePassForSpawn(pass("running"), "parent", STALE, "complete street-brawl baseline verification")?.id, "w");
+  assert.equal(livePassForSpawn(pass("running"), "parent", STALE, "Fold in prism-breaker game"), undefined);
   for (const done of ["completed", "failed", "interrupted", "timed-out", "cancelled", "budget-exceeded"]) {
     assert.equal(livePassForSpawn(pass(done), "parent", STALE), undefined, `${done} is last wave's work`);
   }
+  const mixedWave = [
+    { id: "w_done", parentId: "parent", workerName: "Otis", title: "Otis · Audit", agentRun: { status: "completed", startedAt: 1, mission: STALE } },
+    { id: "w_live", parentId: "parent", workerName: "Casper", title: "Casper · Complete street-brawl baseline verification", agentRun: { status: "running", startedAt: 2, mission: STALE } },
+  ] as unknown as Session[];
+  assert.equal(livePassForSpawn(mixedWave, "parent", STALE, "Complete street-brawl baseline verification")?.id, "w_live");
+  assert.equal(livePassForSpawn(mixedWave, "parent", STALE, "Fold in prism-breaker game"), undefined);
   assert.equal(livePassForSpawn(pass("running"), "someone-else", STALE), undefined, "another chat's pass is not this one");
   assert.equal(livePassForSpawn(pass("running"), "parent", { ...STALE, iteration: 2 }), undefined, "a different pass is not a duplicate");
 });
@@ -262,6 +270,18 @@ test("a pass a worker already carried to an end is spent", () => {
   assert.equal(missionPassAlreadyCarried(rows("completed"), "parent", STALE), true);
   assert.equal(missionPassAlreadyCarried(rows("budget-exceeded"), "parent", STALE), true, "any end counts, not just a clean one");
   assert.equal(missionPassAlreadyCarried(rows("running"), "parent", STALE), false, "a pass still going has not been carried");
+  assert.equal(
+    missionPassAlreadyCarried(
+      [
+        { id: "w1", parentId: "parent", agentRun: { status: "completed", startedAt: 1, mission: { id: STALE.id, iteration: 1 } } },
+        { id: "w2", parentId: "parent", agentRun: { status: "running", startedAt: 2, mission: { id: STALE.id, iteration: 1 } } },
+      ],
+      "parent",
+      STALE,
+    ),
+    false,
+    "a multi-worker pass stays open while a sibling is still running",
+  );
   assert.equal(missionPassAlreadyCarried(rows("completed"), "someone-else", STALE), false, "another chat's worker is not this chat's pass");
   assert.equal(missionPassAlreadyCarried(rows("completed"), "parent", { ...STALE, iteration: 2 }), false, "a later pass is still to run");
   assert.equal(missionPassAlreadyCarried(undefined, "parent", STALE), false);

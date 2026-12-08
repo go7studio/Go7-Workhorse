@@ -560,6 +560,15 @@ const TOOLS = [
         tokenBudget: { type: "number", description: "Ignored." },
         isolation: { type: "string", description: "worktree or shared" },
         folder: { type: "string", description: "Optional absolute working folder" },
+        paths: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional replacement file/folder path scope for the next pass; omit to inherit prior pass paths, pass [] to lift restrictions",
+        },
+        verifyCommand: {
+          type: "string",
+          description: "Optional replacement verification command for the next pass",
+        },
         wait: { type: "boolean", description: "Ignored on Link." },
         fromSessionId: { type: "string", description: "Required parent chat id." },
         idempotencyKey: { type: "string", description: "Unique retry key per follow-up." },
@@ -2962,14 +2971,45 @@ function missionContinuationSourceFolder(session: Session | undefined): string {
   return callerExecutionFolder(session, callerProjectFolder(session));
 }
 
+function resolveContinuationWorkerIds(
+  sessions: readonly Session[],
+  parentId: string,
+  rawIds: readonly string[],
+): string[] {
+  const byId = new Set(sessions.map((session) => session.id));
+  const children = sessions.filter((session) => session.parentId === parentId);
+  const resolved: string[] = [];
+  for (const entry of rawIds) {
+    if (byId.has(entry)) {
+      resolved.push(entry);
+      continue;
+    }
+    const needle = entry.toLowerCase();
+    const matches = children
+      .filter((child) => {
+        const name = (child.workerName ?? workerNameFromTitle(child.title ?? "") ?? "").trim().toLowerCase();
+        const title = (child.title ?? "").trim().toLowerCase();
+        return name === needle || title === needle;
+      })
+      .sort((a, b) => {
+        const am = a.agentRun?.mission ? 1 : 0;
+        const bm = b.agentRun?.mission ? 1 : 0;
+        if (bm !== am) return bm - am;
+        return (b.agentRun?.startedAt ?? 0) - (a.agentRun?.startedAt ?? 0);
+      });
+    resolved.push(matches[0]?.id ?? entry);
+  }
+  return [...new Set(resolved)];
+}
+
 async function continueMission(args: Record<string, unknown>, from?: string): Promise<string> {
   const parentId = typeof args.fromSessionId === "string" ? args.fromSessionId.trim() : fromSessionId(from);
-  const previousWorkerIds = Array.isArray(args.previousWorkerIds)
+  const rawWorkerIds = Array.isArray(args.previousWorkerIds)
     ? [...new Set(args.previousWorkerIds.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim()))]
     : [];
   const remainingWork = typeof args.remainingWork === "string" ? args.remainingWork.trim() : "";
   const missing = [
-    ...(previousWorkerIds.length === 0 ? ["previousWorkerIds"] : []),
+    ...(rawWorkerIds.length === 0 ? ["previousWorkerIds"] : []),
     ...(args.previousPass === undefined || args.previousPass === null ? ["previousPass"] : []),
     ...(!remainingWork ? ["remainingWork"] : []),
     ...(!parentId ? ["fromSessionId"] : []),
@@ -2979,6 +3019,10 @@ async function continueMission(args: Record<string, unknown>, from?: string): Pr
     ? Math.floor(args.previousPass)
     : 0;
   if (previousPass < 1) throw new Error("previousPass must be a positive number");
+  const initialSessions = (readState().sessions ?? [])
+    .map((row) => normalizeSession(row))
+    .filter((session): session is NonNullable<typeof session> => session !== null);
+  const previousWorkerIds = resolveContinuationWorkerIds(initialSessions, parentId, rawWorkerIds);
   const raise = missionRaiseFromArgs(args);
   const snapshotText = await awaitAgents(parentId, undefined, false, undefined, previousWorkerIds);
   let snapshot: { running?: string[]; reports?: AwaitMissionReport[] };
@@ -3133,7 +3177,12 @@ async function continueMission(args: Record<string, unknown>, from?: string): Pr
       skills: union("skills"),
       capabilities: union("capabilities"),
       tools: union("tools"),
-      paths: union("paths"),
+      paths: Array.isArray(args.paths)
+        ? args.paths.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim())
+        : union("paths"),
+      ...(typeof args.verifyCommand === "string" && args.verifyCommand.trim()
+        ? { verifyCommand: args.verifyCommand.trim() }
+        : {}),
       exclude: union("exclusions"),
       timeoutSeconds: typeof args.timeoutSeconds === "number" ? args.timeoutSeconds : undefined,
       tokenBudget: typeof args.tokenBudget === "number" ? args.tokenBudget : undefined,

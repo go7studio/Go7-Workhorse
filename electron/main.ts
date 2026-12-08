@@ -2746,8 +2746,8 @@ app.whenReady().then(async () => {
       if (!validDir) {
         return { ok: false, exitCode: 1, output: "Invalid working directory for verify.", timedOut: false };
       }
-      const rawTimeout = typeof row.timeoutMs === "number" && Number.isFinite(row.timeoutMs) ? row.timeoutMs : 30_000;
-      const timeoutMs = Math.max(2_000, Math.min(60_000, Math.round(rawTimeout)));
+      const rawTimeout = typeof row.timeoutMs === "number" && Number.isFinite(row.timeoutMs) ? row.timeoutMs : 120_000;
+      const timeoutMs = Math.max(2_000, Math.min(180_000, Math.round(rawTimeout)));
       const shellBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
       const shellArgs = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-lc", command];
       return await new Promise((resolve) => {

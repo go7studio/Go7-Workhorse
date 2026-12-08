@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   CustomSessionHost,
   TOKEN_LIMIT_TOOL_NUDGE,
@@ -405,7 +406,7 @@ test("customPromptHistorySlice offloads historical file text onto disk paths, re
 });
 
 test("join-turn failures use vendorFailedMessage instead of masking every error as a rate limit, and /compact auto-loads sidecar", () => {
-  const storePath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "src", "lib", "store.tsx");
+  const storePath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "lib", "store.tsx");
   const storeSource = fs.readFileSync(storePath, "utf8");
 
   assert.doesNotMatch(

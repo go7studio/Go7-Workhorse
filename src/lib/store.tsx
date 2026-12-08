@@ -424,6 +424,8 @@ import {
   predecessorStillWaiting,
   routingDecisionMatchesSpawn,
   constrainRouteCandidatesForSpawn,
+  localBotModelConflictError,
+  filterLocalHostModelConflicts,
   spawnContinuationHowToUse,
   afterBlockedReason,
   afterBriefFor,
@@ -581,6 +583,20 @@ import type {
   WatchSettings,
   RoutingSettings,
 } from "./types";
+
+/** Authoritative concrete model ID for this turn's preface; omits auto/blank picks. */
+function sessionPrefaceActiveModel(
+  session: Pick<Session, "provider" | "model" | "customBotId">,
+  settings: Pick<AppState["settings"], "customBots" | "llms">,
+): string | undefined {
+  if (session.provider === "custom") {
+    const bot = customBotForSession(settings.customBots, session);
+    const id = (session.model || bot?.model || settings.llms.custom.model || "").trim();
+    return id && id.toLowerCase() !== "auto" ? id : undefined;
+  }
+  const id = (session.model || "").trim();
+  return id && id.toLowerCase() !== "auto" ? id : undefined;
+}
 
 const EMPTY: AppState = {
   theme: "system",
@@ -4184,6 +4200,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             promptText = deskLeadPrompt(assignment, originalText);
           }
         }
+        const activeCustomBot = customBotForSession(stateRef.current.settings.customBots, session);
+        const activeModel = sessionPrefaceActiveModel(session, stateRef.current.settings);
         const prefaceInput: PrefaceInput = {
           sessionId: session.id,
           cwd,
@@ -4194,6 +4212,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           computer: session.computer,
           surface: session.provider === "custom" ? "http" : session.provider === "cursor" ? "cursor" : "mcp",
           role: deskRoleOf(session),
+          activeModel,
           desk: {
             title: session.title,
             projectName: project?.name,
@@ -4203,8 +4222,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               effort: session.effort,
               fastMode: session.fastMode,
               mode: session.mode,
-              botName: customBotForSession(stateRef.current.settings.customBots, session)?.name,
+              botName: activeCustomBot?.name,
             }),
+            model: activeModel,
             preview: chatPreview(working),
             ...(session.parentId
               ? {}
@@ -5476,6 +5496,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             computer: session.computer,
             surface: session.provider === "custom" ? "http" : session.provider === "cursor" ? "cursor" : "mcp",
             role,
+            activeModel: sessionPrefaceActiveModel(session, snapshot.settings),
           };
           const preface = buildSessionPreface(prefaceInput);
           const promptInput = {
@@ -5786,6 +5807,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               });
               return;
             }
+            const narrowBotsForCaller = (
+              latestState: AppState,
+              callerId: string,
+              callerSession: Session | undefined,
+            ) => {
+              const allowlist = callerId ? spawnAllowlistForCaller(latestState.sessions, callerId) : undefined;
+              return {
+                allowlist,
+                narrow: (rows: RoutingCandidate[]) =>
+                  filterLocalHostModelConflicts(
+                    allowlist ? filterCandidatesBySpawnAllowlist(rows, allowlist) : rows,
+                    latestState.settings.customBots,
+                    latestState.sessions,
+                    callerSession,
+                  ),
+              };
+            };
             if (action === "list") {
               const catalog = deskCallCatalog({
                 settings: latest.settings,
@@ -5795,10 +5833,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 dayMarks: latest.watchDayMarks,
               });
               const fromId = payload.fromSessionId?.trim() || "";
-              const allowlist = fromId ? spawnAllowlistForCaller(latest.sessions, fromId) : undefined;
               // A chat that staffs workers gets who the desk would pick, with
               // scores and prices, in the list it actually reads.
               const listing = latest.sessions.find((item) => item.id === fromId);
+              const { allowlist, narrow } = narrowBotsForCaller(latest, fromId, listing);
               const plans = latest.deskPlans ?? plansRef.current;
               const ranked = listing && orchestrationEnabled(listing.crewModes)
                 ? findBotsDigest({
@@ -5814,7 +5852,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                     sessions: latest.sessions,
                     recent: recentRoutesRef.current,
                     draws: measureRunDraws(latest.usage, latest.sessions),
-                    ...(allowlist ? { narrow: (rows: RoutingCandidate[]) => filterCandidatesBySpawnAllowlist(rows, allowlist) } : {}),
+                    narrow,
                   })
                 : [];
               await replyAsk({ text: formatDeskRoster(filterCatalogBySpawnAllowlist(catalog, allowlist), { ranked }) });
@@ -5822,7 +5860,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             }
             if (action === "find-bots") {
               const fromId = payload.fromSessionId?.trim() || "";
-              const allowlist = fromId ? spawnAllowlistForCaller(latest.sessions, fromId) : undefined;
+              const listing = latest.sessions.find((item) => item.id === fromId);
+              const { narrow } = narrowBotsForCaller(latest, fromId, listing);
               const plans = latest.deskPlans ?? plansRef.current;
               const result = findBots(
                 {
@@ -5846,7 +5885,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   sessions: latest.sessions,
                   recent: recentRoutesRef.current,
                   draws: measureRunDraws(latest.usage, latest.sessions),
-                  ...(allowlist ? { narrow: (rows: RoutingCandidate[]) => filterCandidatesBySpawnAllowlist(rows, allowlist) } : {}),
+                  narrow,
                 },
               );
               await replyAsk({ text: JSON.stringify(result, null, 2) });
@@ -7390,18 +7429,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const spawnAllowlist = spawnAllowlistForCaller(latest.sessions, caller.id);
             const runDraws = orchestrationBench ? measureRunDraws(latest.usage, latest.sessions) : undefined;
             const routeCandidates = routeSpawn
-              ? filterCandidatesBySpawnAllowlist(
-                  constrainRouteCandidatesForSpawn(
-                    withRunDraws(
-                      routingCandidatesForDesk(latest.settings, routeStatuses, latest.deskPlans ?? plansRef.current),
-                      runDraws,
+              ? filterLocalHostModelConflicts(
+                  filterCandidatesBySpawnAllowlist(
+                    constrainRouteCandidatesForSpawn(
+                      withRunDraws(
+                        routingCandidatesForDesk(latest.settings, routeStatuses, latest.deskPlans ?? plansRef.current),
+                        runDraws,
+                      ),
+                      {
+                        provider: payload.provider,
+                        ...(rankCoordinatorPick ? {} : { model: payload.model }),
+                      },
                     ),
-                    {
-                      provider: payload.provider,
-                      ...(rankCoordinatorPick ? {} : { model: payload.model }),
-                    },
+                    spawnAllowlist,
                   ),
-                  spawnAllowlist,
+                  latest.settings.customBots,
+                  latest.sessions,
+                  caller,
                 )
               : [];
             // A coordinator that read the desk (workhorse_find_bots) and named a
@@ -7707,6 +7751,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 };
               }
               if (spec.provider === "custom") {
+                const localModelConflict = localBotModelConflictError({
+                  spec,
+                  customBots: latest.settings.customBots,
+                  sessions: latest.sessions,
+                  parent,
+                });
+                if (localModelConflict) {
+                  return {
+                    decision: routeDecision,
+                    reusedWorker,
+                    spec,
+                    routedWorkerIsRouted,
+                    spawnModelLabel,
+                    blocked: { error: localModelConflict, recordPeerAsk: false, scope: "model" as const },
+                  };
+                }
                 const custom = customBotForSession(latest.settings.customBots, {
                   customBotId: spec.customBotId,
                   model: spec.model,

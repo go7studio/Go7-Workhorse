@@ -178,3 +178,14 @@ test("an open Changes chip pads the transcript so it stays off the last markdown
   assert.match(transcript, /\.transcript\.has-changes\s*\{[^}]*padding-bottom:\s*68px/);
   assert.match(css, /\.session-edits-slot\.open[\s\S]*bottom:\s*calc\(var\(--composer-input, 80px\) \+ var\(--notices-dock, 0px\) \+ 16px\)/);
 });
+
+test("live Thinking and Working folds avoid remounting, vertical hops, clipping, and anchor fighting", () => {
+  const popout = read("src/ui/WorkPopout.tsx");
+  const css = deskCss();
+  assert.doesNotMatch(popout, /key=\{\`\$\{id\}-\$\{live \? "live" : "idle"\}\`\}/);
+  assert.match(popout, /className=\{\`work-come\$\{open \? " is-open" : ""\}\$\{settled \? " is-settled" : ""\}\`\}/);
+  assert.match(popout, /<span className="work-summary-text">\{summary\}<\/span>/);
+  assert.match(css, /\.transcript\.follow-latest \.work-pop,\s*\n\.transcript\.follow-latest \.turn\.live\s*\{[^}]*overflow-anchor:\s*none/);
+  assert.match(cssBlock(css, ".work-come.is-settled"), /max-height:\s*none/);
+  assert.match(cssBlock(css, ".work-pop > summary"), /font-variant-numeric:\s*tabular-nums/);
+});

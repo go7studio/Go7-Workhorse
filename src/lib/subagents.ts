@@ -1,7 +1,7 @@
 import { JUDGE_NOTE, judgeRunKey, normalizeJudgeFailure, normalizeJudgeVerdict, reportSaysFor, type ReportSays, type RunJudgeOutcome } from "./judge";
 import { isExternalAgentAddress } from "./agent-runtime";
 import { crewTurnInFlight } from "./crew-live";
-import { isGrokBotModel, isGrokBotName } from "./custom-http-identity";
+import { isGrokBotModel, isGrokBotName, isGrokBotUrl } from "./custom-http-identity";
 import { uid } from "./id";
 import { cursorUsageLane } from "./cursor-lane";
 import { defaultModel, findChoice, findChoiceOnProvider, modelsFor, normalizeModelId, parseEffort, withEffort } from "./models";
@@ -22,6 +22,7 @@ import type {
   FileLease,
   MissionCaps,
   MissionIteration,
+  ModelRoutingProfile,
   PermissionMode,
   ProviderId,
   RoutingDecision,
@@ -34,7 +35,7 @@ import type {
   WorkerSeed,
   SandboxProfile,
 } from "./types";
-import { sessionSpend } from "./usage";
+import { isLocalEndpoint, isPrivateOrTailnetHost, sessionSpend } from "./usage";
 import { beginAssignmentBudget } from "./worker-budget";
 import { isTerminalRunStatus } from "./worker-settled";
 import {
@@ -76,6 +77,9 @@ export type CustomBotHint = {
   name: string;
   model: string;
   models?: string[];
+  baseUrl?: string;
+  routingProfile?: Pick<ModelRoutingProfile, "local"> | { local?: boolean };
+  routingProfiles?: Record<string, { local?: boolean } | undefined>;
 };
 
 export type ResolvedSpawn = {
@@ -2251,9 +2255,91 @@ function approvedModelOnBot(bot: CustomBotHint, rawModel: string): string | unde
   return customBotHintModels(bot).find((item) => item.toLowerCase() === target);
 }
 
-function resolveCustomBotModel(bot: CustomBotHint, rawModel: string): string {
+/** True when a custom bot is hosted on local/LAN/Tailscale hardware (never Grok Bot). */
+export function isLocalCustomBot(
+  bot: Pick<CustomBotHint, "baseUrl" | "routingProfile" | "routingProfiles"> | undefined,
+): boolean {
+  if (!bot) return false;
+  if (bot.baseUrl && isGrokBotUrl(bot.baseUrl)) return false;
+  if (bot.routingProfile?.local === true) return true;
+  if (Object.values(bot.routingProfiles ?? {}).some((profile) => profile?.local === true)) return true;
+  return Boolean(bot.baseUrl && (isLocalEndpoint(bot.baseUrl) || isPrivateOrTailnetHost(bot.baseUrl)));
+}
+
+/**
+ * The resident model currently held in GPU memory on a single-slot multi-model
+ * local host (e.g., DGX Spark). Parallel requests on that active model run
+ * concurrently, whereas requesting another model forces a weight swap.
+ */
+type LocalSessionHint = Pick<Session, "provider" | "model" | "customBotId" | "archivedAt"> & {
+  status?: Session["status"];
+  agentRun?: Session["agentRun"];
+};
+
+export function activeLocalBotModel(
+  bot: CustomBotHint | undefined,
+  sessions: LocalSessionHint[],
+  parent?: Pick<Session, "provider" | "customBotId" | "model"> | null,
+): string | null {
+  if (!bot || !isLocalCustomBot(bot) || customBotHintModels(bot).length <= 1) return null;
+  if (parent?.provider === "custom" && parent.customBotId === bot.id && parent.model?.trim()) {
+    return parent.model.trim();
+  }
+  const active = sessions.find(
+    (session) =>
+      typeof session.archivedAt !== "number" &&
+      session.provider === "custom" &&
+      session.customBotId === bot.id &&
+      (session.status === "running" || session.agentRun?.status === "running") &&
+      Boolean(session.model?.trim()),
+  );
+  return active?.model?.trim() || null;
+}
+
+/** Blocks spawning a different model onto an active single-resident multi-model local bot. */
+export function localBotModelConflictError(input: {
+  spec: { provider: ProviderId; model: string; customBotId?: string };
+  customBots: CustomBotHint[] | undefined;
+  sessions: LocalSessionHint[];
+  parent?: Pick<Session, "provider" | "customBotId" | "model"> | null;
+}): string | null {
+  if (input.spec.provider !== "custom" || !input.spec.customBotId) return null;
+  const bot = input.customBots?.find((item) => item.id === input.spec.customBotId);
+  const resident = activeLocalBotModel(bot, input.sessions, input.parent);
+  if (!resident || !bot) return null;
+  const requested = input.spec.model.trim();
+  if (!requested || requested.toLowerCase() === resident.toLowerCase()) return null;
+  return `${bot.name} is currently serving ${resident}. Local multi-model hosts can run parallel workers on the active model (${resident}), but cannot spawn a different model (${requested}) without unloading weights. Spawn on ${resident} or pick another vendor.`;
+}
+
+/** Excludes conflicting alternate models on an active local multi-model custom bot while keeping the active resident model callable in parallel. */
+export function filterLocalHostModelConflicts<
+  T extends Pick<RoutingCandidate, "provider" | "model" | "customBotId">,
+>(
+  candidates: T[],
+  customBots: CustomBotHint[] | undefined,
+  sessions: LocalSessionHint[],
+  parent?: Pick<Session, "provider" | "customBotId" | "model"> | null,
+): T[] {
+  if (!customBots?.length) return candidates;
+  return candidates.filter(
+    (candidate) =>
+      localBotModelConflictError({
+        spec: {
+          provider: candidate.provider,
+          model: candidate.model,
+          customBotId: candidate.customBotId,
+        },
+        customBots,
+        sessions,
+        parent,
+      }) === null,
+  );
+}
+
+function resolveCustomBotModel(bot: CustomBotHint, rawModel: string, preferredFallback?: string | null): string {
   const trimmed = rawModel.trim();
-  if (!trimmed) return bot.model;
+  if (!trimmed) return preferredFallback?.trim() || bot.model;
   const approved = approvedModelOnBot(bot, trimmed);
   if (approved) return approved;
   throw new Error(
@@ -2354,7 +2440,12 @@ function explicitModelHint(
 
 export function resolveSpawnSpec(
   input: SpawnRequest,
-  sessions: Array<Pick<Session, "id" | "title" | "provider" | "model" | "effort" | "customBotId" | "archivedAt">>,
+  sessions: Array<
+    Pick<Session, "id" | "title" | "provider" | "model" | "effort" | "customBotId" | "archivedAt"> & {
+      status?: Session["status"];
+      agentRun?: Session["agentRun"];
+    }
+  >,
   parent?: Pick<Session, "provider" | "effort" | "customBotId" | "model"> | null,
   customBots?: CustomBotHint[],
 ): ResolvedSpawn {
@@ -2387,7 +2478,9 @@ export function resolveSpawnSpec(
       ? exactCustomBot(customBots, rawModel) ?? (chat ? exactCustomBot(customBots, chat) : undefined)
       : undefined);
   if (assignedCustom && explicit !== "grok") {
-    const resolvedModel = resolveCustomBotModel(assignedCustom, rawModel);
+    const resident = activeLocalBotModel(assignedCustom, sessions, parent);
+    const parentModel = parent?.provider === "custom" && parent.customBotId === assignedCustom.id ? parent.model : undefined;
+    const resolvedModel = resolveCustomBotModel(assignedCustom, rawModel, resident ?? parentModel);
     return {
       provider: "custom",
       model: resolvedModel,
@@ -2439,7 +2532,9 @@ export function resolveSpawnSpec(
         : undefined)
     : undefined;
   if (custom) {
-    const resolvedModel = resolveCustomBotModel(custom, rawModel);
+    const resident = activeLocalBotModel(custom, sessions, parent);
+    const parentModel = parent?.provider === "custom" && parent.customBotId === custom.id ? parent.model : undefined;
+    const resolvedModel = resolveCustomBotModel(custom, rawModel, resident ?? parentModel);
     return {
       provider: "custom",
       model: resolvedModel,
@@ -2469,12 +2564,18 @@ export function resolveSpawnSpec(
         customBots?.[0]
       : undefined;
   if (parentCustom) {
+    const resident = activeLocalBotModel(parentCustom, sessions, parent);
+    const parentModel =
+      parent?.provider === "custom" && (!parent.customBotId || parent.customBotId === parentCustom.id)
+        ? parent.model?.trim()
+        : undefined;
+    const resolvedModel = rawModel || resident || parentModel || parentCustom.model;
     return {
       provider: "custom",
-      model: input.model?.trim() || parentCustom.model,
+      model: resolvedModel,
       customBotId: parentCustom.id,
-      effort: withEffort("custom", parentCustom.model, parseEffort(input.effort ?? "") ?? parent?.effort ?? "medium"),
-      title: subagentLabel("custom", parentCustom.model, input.description || parentCustom.name),
+      effort: withEffort("custom", resolvedModel, parseEffort(input.effort ?? "") ?? parent?.effort ?? "medium"),
+      title: subagentLabel("custom", resolvedModel, input.description || parentCustom.name),
     };
   }
 

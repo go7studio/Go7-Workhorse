@@ -177,27 +177,47 @@ function useRevealOpen(reveal: boolean, delay: number) {
   const [open, setOpen] = useState(false);
   const fold = useRef<HTMLDetailsElement>(null);
   const did = useRef(false);
+  const userToggled = useRef(false);
+  const programOpen = useRef<boolean | null>(null);
   useLayoutEffect(() => {
-    if (!reveal || did.current) return;
-    const openNow = () => {
+    if (reveal) {
       if (did.current) return;
-      did.current = true;
-      if (fold.current) {
-        fold.current.dataset.autoOpen = "1";
-        fold.current.open = true;
+      const openNow = () => {
+        if (did.current) return;
+        did.current = true;
+        if (fold.current) {
+          fold.current.dataset.autoOpen = "1";
+          programOpen.current = true;
+          fold.current.open = true;
+        }
+        setOpen(true);
+      };
+      // A finished open has no delay, so the body is in the first paint.
+      if (delay <= 0) {
+        openNow();
+        return;
       }
-      setOpen(true);
-    };
-    // A finished open has no delay, so the body is in the first paint.
-    if (delay <= 0) {
-      openNow();
-      return;
+      const timer = window.setTimeout(openNow, delay);
+      return () => window.clearTimeout(timer);
     }
-    const timer = window.setTimeout(openNow, delay);
-    return () => window.clearTimeout(timer);
+    if (did.current && !userToggled.current) {
+      did.current = false;
+      if (fold.current?.open) {
+        fold.current.dataset.autoOpen = "1";
+        programOpen.current = false;
+        fold.current.open = false;
+      }
+      setOpen(false);
+    }
   }, [reveal, delay]);
   const onToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
-    setOpen(event.currentTarget.open);
+    const next = event.currentTarget.open;
+    if (programOpen.current === next) {
+      programOpen.current = null;
+    } else {
+      userToggled.current = true;
+    }
+    setOpen(next);
   };
   return { open, onToggle, fold };
 }
@@ -293,30 +313,30 @@ function Arrive({
 }
 
 function Tagline({ text, instant = false }: { text: string; instant?: boolean }) {
-  const [shown, setShown] = useState(text);
   const [on, setOn] = useState(instant);
   useLayoutEffect(() => {
-    if (text !== shown) {
-      if (!instant) setOn(false);
-      const id = window.setTimeout(() => setShown(text), 160);
-      return () => window.clearTimeout(id);
-    }
     if (instant) return;
     const id = requestAnimationFrame(() => setOn(true));
     return () => cancelAnimationFrame(id);
-  }, [text, shown, instant]);
-  return <span className={`work-label work-tagline${on ? " is-in" : ""}`}>{shown}</span>;
+  }, [instant]);
+  return <span className={`work-label work-tagline${on ? " is-in" : ""}`}>{text}</span>;
 }
 
 function ComeOut({ max, ms = 160, children }: { max: number; ms?: number; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [settled, setSettled] = useState(false);
   useLayoutEffect(() => {
     const id = requestAnimationFrame(() => setOpen(true));
     return () => cancelAnimationFrame(id);
   }, []);
+  useEffect(() => {
+    if (!open || settled) return;
+    const timer = window.setTimeout(() => setSettled(true), ms + 24);
+    return () => window.clearTimeout(timer);
+  }, [open, settled, ms]);
   return (
     <div
-      className={`work-come${open ? " is-open" : ""}`}
+      className={`work-come${open ? " is-open" : ""}${settled ? " is-settled" : ""}`}
       style={{
         ["--come-max" as string]: `${max}px`,
         ...(ms === 160 ? {} : { transition: `max-height ${ms}ms var(--ease), opacity ${ms}ms var(--ease)` }),
@@ -346,14 +366,14 @@ function ThoughtBlock({
   const { open, onToggle, fold } = useRevealOpen(reveal, openDelay);
   return (
     <details
-      key={`${id}-${live ? "live" : "idle"}`}
+      key={id}
       ref={fold}
       className={`work-fold${live ? " thought-live" : ""}`}
       onToggle={onToggle}
     >
       <summary className={`work-label${live ? " thought-live-label" : ""}`}>{live ? "Thinking" : "Thought"}</summary>
       {open ? (
-        <ComeOut max={Math.min(220 + text.length, 640)} ms={smooth ? 480 : 160}>
+        <ComeOut max={smooth ? Math.min(220 + text.length, 640) : 320} ms={smooth ? 480 : 160}>
           <div className="thought">
             <MessageBody text={unsquashSentences(text)} />
           </div>
@@ -773,7 +793,7 @@ export const WorkPopout = memo(function WorkPopout({
       }}
     >
       <summary>
-        {summary}
+        <span className="work-summary-text">{summary}</span>
         {stamp}
       </summary>
       {bodyOpen && hasInner ? (
@@ -807,7 +827,7 @@ export const WorkPopout = memo(function WorkPopout({
                 rowIndex={rowIndex}
                 active={active}
                 reveal={review || active}
-                delay={review || !active ? 0 : 160}
+                delay={0}
                 openDelay={review || !active ? 0 : 200}
                 smooth={review}
                 visible={visible}

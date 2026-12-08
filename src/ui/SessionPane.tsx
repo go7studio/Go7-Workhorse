@@ -620,7 +620,7 @@ export function SessionPane() {
       if (skipPin) return;
       if (typing) return;
       composerHold = false;
-      if (shouldPinLatest(followBottom.current, userMoved.current)) pinToLatest(thread);
+      if (shouldPinLatest(followBottom.current, userMoved.current)) pinLatest.request();
     };
     const observer = new ResizeObserver(pin);
     thread.addEventListener("toggle", onToggle, true);

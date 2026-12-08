@@ -12,7 +12,7 @@ import {
   type CursorWatchKey,
 } from "./cursor-lane";
 import { agyGroupPlan, agyWatchKey, isAgyWatchKey } from "./agy-usage";
-import { isGrokBotUrl } from "./custom-http-identity";
+import { isGrokBotUrl, isLocalCustomUrl } from "./custom-http-identity";
 import { estimateMessageTokens } from "./context-stats";
 import type { TypicalRun } from "./model-prices";
 import type { CustomBot, GrokPlanProduct, GrokPlanUsage, LlmLink, ProviderId, Session, Settings, UsageDraft, UsageEvent, UsagePlanWindow, UsageRange, UsageSource } from "./types";
@@ -1105,6 +1105,11 @@ export function isLocalEndpoint(baseUrl: string | undefined): boolean {
   } catch {
     return false;
   }
+}
+
+/** Loopback, mDNS (.local), LAN RFC1918/internal, or Tailscale (.ts.net / 100.64/10) host; excludes Grok Bot. */
+export function isPrivateOrTailnetHost(baseUrl: string | undefined): boolean {
+  return Boolean(baseUrl?.trim()) && isLocalCustomUrl(baseUrl!);
 }
 
 export type PlanAllowance =

@@ -5571,14 +5571,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const action = payload.action ?? (payload.message === "create" || payload.message === "delete" ? payload.message : "list");
             if (action === "draft") {
               const typed = payload.message === "draft" ? "" : payload.message;
+              const wanted = (payload.chat || "").trim();
               const project = latest.projects.find((item) => Boolean(projectFolderPaths(item, folderExists)[0])) ?? null;
-              if (!project) {
+              if (!wanted && !project) {
                 await replyAsk({ error: "No project has a linked folder." });
                 return;
               }
-              let session = latest.sessions.find((item) => item.projectId === project.id && item.title === "Slash preview" && !item.parentId);
+              const folded = wanted.toLowerCase();
+              let session = wanted
+                ? latest.sessions.find((item) => item.id === wanted)
+                  ?? latest.sessions.find((item) => item.title.toLowerCase() === folded && !item.parentId)
+                  ?? latest.sessions.find((item) => item.title.toLowerCase() === folded)
+                : latest.sessions.find((item) => item.projectId === project?.id && item.title === "Slash preview" && !item.parentId);
               let sessions = latest.sessions;
+              if (wanted && !session) {
+                await replyAsk({ error: "No chat matches that name." });
+                return;
+              }
               if (!session) {
+                if (!project) {
+                  await replyAsk({ error: "No project has a linked folder." });
+                  return;
+                }
                 const provider = "grok" as const;
                 const model = defaultModel(provider).id;
                 const seat = inboundAccess({ desk: latest.settings.access });
@@ -5625,7 +5639,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const next = {
                 ...latest,
                 sessions: sessions.map((item) => (item.id === session.id ? { ...item, composerDraft: text } : item)),
-                activeProjectId: project.id,
+                activeProjectId: session.projectId,
                 activeSessionId: session.id,
                 panel: null as null,
                 sheet: null as null,
@@ -5634,6 +5648,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               flushSync(() => setState(next));
               setComposerDraft(session.id, text, [], true);
               await new Promise((resolve) => window.setTimeout(resolve, 240));
+              const thread = document.querySelector(".transcript");
+              const field = document.querySelector("[data-composer-field]");
               await replyAsk({
                 text: JSON.stringify({
                   ok: true,
@@ -5646,6 +5662,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   enter,
                   tip,
                   drive: driven.id,
+                  scrollTop: thread instanceof HTMLElement ? Math.round(thread.scrollTop) : null,
+                  scrollHeight: thread instanceof HTMLElement ? thread.scrollHeight : null,
+                  clientHeight: thread instanceof HTMLElement ? thread.clientHeight : null,
+                  fieldHeight: field instanceof HTMLElement ? field.offsetHeight : null,
                 }),
               });
               return;

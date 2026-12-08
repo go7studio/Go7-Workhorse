@@ -68,6 +68,7 @@ import { useSessionViewer } from "./useSessionViewer";
 import {
   countTurnsAboveViewport,
   createPinScheduler,
+  composerResizeShouldHold,
   followLatestTurn,
   pinnedToLatest,
   pinToLatest,
@@ -588,9 +589,37 @@ export function SessionPane() {
       if (!node.closest(".tool-line-btn") && !node.closest(".work-pop") && !node.closest(".work-fold")) return;
       holdOffPin();
     };
+    let seenWrap = 0;
+    let seenClient = 0;
+    let seenScroll = 0;
+    let composerHold = false;
+    let holdFrame = 0;
     const pin = () => {
-      sizeThread(thread);
+      const wrapH = wrap instanceof HTMLElement ? wrap.offsetHeight : 0;
+      const composerDelta = seenWrap === 0 ? 0 : wrapH - seenWrap;
+      const contentDelta = seenScroll === 0 ? 0 : thread.scrollHeight - seenScroll;
+      const viewportDelta = seenClient === 0 ? 0 : seenClient - thread.clientHeight;
+      const hold = seenWrap !== 0 && composerResizeShouldHold({ composerDelta, contentDelta, viewportDelta });
+      if (hold) {
+        composerHold = true;
+        if (holdFrame) window.cancelAnimationFrame(holdFrame);
+        holdFrame = window.requestAnimationFrame(() => {
+          composerHold = false;
+          holdFrame = 0;
+        });
+      }
+      // Resizing the draft must not restack the thread. sizeThread shrinks the
+      // min-height, and a short message pinned to that bottom walks up with
+      // every new line. A second observation in this frame has no composer
+      // delta left, and pinning that pass is the snap back down.
+      const typing = hold || (composerHold && contentDelta <= Math.max(0, viewportDelta) + 2);
+      if (!typing) sizeThread(thread);
+      seenWrap = wrapH;
+      seenClient = thread.clientHeight;
+      seenScroll = thread.scrollHeight;
       if (skipPin) return;
+      if (typing) return;
+      composerHold = false;
       if (shouldPinLatest(followBottom.current, userMoved.current)) pinToLatest(thread);
     };
     const observer = new ResizeObserver(pin);
@@ -609,6 +638,7 @@ export function SessionPane() {
       thread.removeEventListener("toggle", onToggle, true);
       thread.removeEventListener("click", onOpenDetail, true);
       if (skipClear) window.clearTimeout(skipClear);
+      if (holdFrame) window.cancelAnimationFrame(holdFrame);
       for (const timer of settle) window.clearTimeout(timer);
     };
   }, [session?.id]);

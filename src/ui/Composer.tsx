@@ -123,12 +123,19 @@ export function pinComposerInput(col: { getBoundingClientRect: () => { bottom: n
 export function fitComposerField(el: HTMLTextAreaElement, value: string, paneHeight?: number): void {
   if (!value) {
     el.style.height = "";
+    el.style.overflowY = "";
     return;
   }
   const pane = paneHeight ?? (el.closest(".session-col") as HTMLElement | null)?.clientHeight ?? 0;
   const cap = composerMaxHeightPx(pane);
+  // A scrollbar during the measure wraps an extra line, the next measure
+  // drops it, and the field (and the transcript above it) bounce.
+  el.style.overflowY = "hidden";
   el.style.height = "0px";
-  el.style.height = `${Math.min(el.scrollHeight, cap)}px`;
+  const needed = el.scrollHeight;
+  const next = Math.min(needed, cap);
+  el.style.height = `${next}px`;
+  el.style.overflowY = needed > cap ? "auto" : "hidden";
 }
 
 /** A blank field is no ceiling. Only a positive number caps a mission. */

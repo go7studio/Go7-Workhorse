@@ -24,6 +24,24 @@ export function shouldPinLatest(following: boolean, userScrollPending: boolean):
 }
 
 /**
+ * The composer dock grows and shrinks from the bottom of the column. That
+ * changes the thread's viewport, not the transcript. Pinning on that resize
+ * walks the open message up on every wrapped line, and the next clamp can
+ * walk it back down.
+ *
+ * A real transcript growth (a token, an image, a fold) is larger than the
+ * viewport the composer just took, and still pins.
+ */
+export function composerResizeShouldHold(input: {
+  composerDelta: number;
+  contentDelta: number;
+  viewportDelta: number;
+}): boolean {
+  if (Math.abs(input.composerDelta) <= 1) return false;
+  return input.contentDelta <= Math.max(0, input.viewportDelta) + 2;
+}
+
+/**
  * Worked and Thought open themselves when a chat lands. That growth must
  * not swallow the pin. A fold the person opens after this window still holds
  * the view still.

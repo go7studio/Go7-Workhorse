@@ -9,6 +9,7 @@ import {
   captureScrollAnchor,
   captureViewportLock,
   countTurnsAboveViewport,
+  composerResizeShouldHold,
   followLatestTurn,
   shouldPinLatest,
   keepScrollThroughPrepend,
@@ -28,6 +29,32 @@ import {
 } from "../src/lib/transcript-scroll";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+test("a composer resize does not walk the open message, a new turn still pins", () => {
+  assert.equal(
+    composerResizeShouldHold({ composerDelta: 22, contentDelta: 0, viewportDelta: 22 }),
+    true,
+    "one more wrapped line only shrinks the viewport",
+  );
+  assert.equal(
+    composerResizeShouldHold({ composerDelta: -22, contentDelta: 0, viewportDelta: -18 }),
+    true,
+    "deleting a line gives the viewport back and must not jump to the end",
+  );
+  assert.equal(
+    composerResizeShouldHold({ composerDelta: 0, contentDelta: 40, viewportDelta: 0 }),
+    false,
+    "transcript growth still follows the latest turn",
+  );
+  assert.equal(
+    composerResizeShouldHold({ composerDelta: 22, contentDelta: 80, viewportDelta: 22 }),
+    false,
+    "a turn that arrives while the draft grows still pins",
+  );
+  assert.equal(composerResizeShouldHold({ composerDelta: 1, contentDelta: 0, viewportDelta: 1 }), false);
+  const pane = readFileSync(path.join(ROOT, "src", "ui", "SessionPane.tsx"), "utf8");
+  assert.match(pane, /composerResizeShouldHold/);
+});
 
 test("shouldPinLatest waits for onScroll after wheel or touch", () => {
   assert.equal(shouldPinLatest(true, false), true);

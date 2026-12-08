@@ -438,6 +438,7 @@ import {
   continueWorkerRun,
   vendorDisplayName,
   workerReportedBlocked,
+  isRetryableWorkerError,
 } from "./subagents";
 import {
   applySessionModelChange,
@@ -8442,8 +8443,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 ? await window.workhorse.listGitChanges(childCwd, spawnHead || undefined)
                 : [];
               let reply = "";
-              try {
-                const brief = vendorTextForSpawn({
+              const brief = vendorTextForSpawn({
                   seed: spawnSeed,
                   handoff: spawnHandoff,
                   fromTitle: parent.title?.trim() || "another agent",
@@ -8488,21 +8488,67 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   }
                   loaded.push(...settled.loaded);
                 }
-                reply = await promptVendor(
-                  child,
-                  withLoadedSkills(brief, loaded),
-                  latest.settings.mcpServers,
-                  spawnImages,
-                  Boolean(priorWorker && payload.mission),
-                );
-              } catch (error) {
-                const liveRun = stateRef.current.sessions.find((item) => item.id === childId)?.agentRun;
-                if (liveRun?.status === "budget-exceeded") {
-                  terminalFailure = "budget-exceeded";
-                  recordChildTerminal(childId, childCorrelationId, "budget-exceeded", liveRun.error);
+                const childPrompt = withLoadedSkills(brief, loaded);
+                const maxAttempts = 2;
+                let lastRetryMessage = "";
+                for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+                  try {
+                    const attemptChild =
+                      attempt === 0
+                        ? child
+                        : stateRef.current.sessions.find((item) => item.id === childId) ?? child;
+                    const attemptText =
+                      attempt === 0
+                        ? childPrompt
+                        : `${childPrompt}\n\nNote: your previous attempt hit a transient error (${lastRetryMessage}). Inspect current files on disk first so you do not redo completed work, and use smaller edits if a large tool call timed out.`;
+                    reply = await promptVendor(
+                      attemptChild,
+                      attemptText,
+                      latest.settings.mcpServers,
+                      spawnImages,
+                      Boolean(priorWorker && payload.mission) || attempt > 0,
+                    );
+                    break;
+                  } catch (error) {
+                    const liveRun = stateRef.current.sessions.find((item) => item.id === childId)?.agentRun;
+                    if (liveRun?.status === "budget-exceeded") {
+                      terminalFailure = "budget-exceeded";
+                      recordChildTerminal(childId, childCorrelationId, "budget-exceeded", liveRun.error);
+                      throw error;
+                    }
+                    const msg = error instanceof Error ? error.message : String(error);
+                    lastRetryMessage = msg;
+                    if (
+                      attempt + 1 >= maxAttempts ||
+                      readChildTerminal() ||
+                      !isRetryableWorkerError(error)
+                    ) {
+                      throw error;
+                    }
+                    setState((current) => ({
+                      ...current,
+                      sessions: current.sessions.map((item) =>
+                        item.id === childId
+                          ? {
+                              ...item,
+                              messages: [
+                                ...item.messages,
+                                {
+                                  id: uid("msg"),
+                                  role: "system" as const,
+                                  kind: "compact" as const,
+                                  text: `Transient error (${msg}) — retrying once automatically.`,
+                                  createdAt: Date.now(),
+                                },
+                              ],
+                            }
+                          : item,
+                      ),
+                    }));
+                    await new Promise((resolve) => setTimeout(resolve, 1_500));
+                    if (readChildTerminal()) throw error;
+                  }
                 }
-                throw error;
-              }
               const abortedAfterPrompt = readChildTerminal();
               if (abortedAfterPrompt) {
                 settleAbortedChild(abortedAfterPrompt);

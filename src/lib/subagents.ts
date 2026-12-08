@@ -3774,3 +3774,20 @@ export function subagentTurns(
   }
   return rows;
 }
+
+/** True for transient worker runtime errors (stream timeouts, malformed tool-call parsing, dropped sockets, 502/503/504) that should retry once automatically. */
+export function isRetryableWorkerError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error ?? "")).trim();
+  if (!msg) return false;
+  if (
+    /abort|cancel|stopped|budget|upgrade your plan|quota|billing|rate.?limit|authentication|unauthorized|forbidden|not connected|not approved|model_not_found|http\s*(400|401|402|403|404)\b/i.test(
+      msg,
+    )
+  ) {
+    return false;
+  }
+  if (error instanceof Error && error.name === "TimeoutError") return true;
+  return /timed?\s*out|malformed\b.*\btool\s*call|text outside a parameter|upstream_unavailable|render_busy|model is unavailable|dropped|terminated|econnreset|epipe|etimedout|fetch failed|http\s*(502|503|504)\b/i.test(
+    msg,
+  );
+}

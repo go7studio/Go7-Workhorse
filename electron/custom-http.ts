@@ -8,7 +8,7 @@ import { inferCustomApi, type CustomApiKind } from "./custom-login";
 import { contextFromModelList, knownContextWindow as catalogContextWindow } from "../src/lib/provider-catalog";
 import fs from "node:fs";
 import path from "node:path";
-import { customHttpIdentityHeaders, grokBotShimDownMessage } from "../src/lib/custom-http-identity";
+import { customHttpIdentityHeaders, grokBotShimDownMessage, isGrokBotUrl } from "../src/lib/custom-http-identity";
 import { grokBotLoopbackApiKey, grokBotShimSecretsPath, parseGrokBotShimSecrets, type GrokBotShimSecrets } from "../src/lib/grok-bot-shim";
 import {
   customHttpTools,
@@ -953,7 +953,14 @@ export function decodeSse(buffer: string): { events: string[]; rest: string } {
 export const CUSTOM_PROBE_TIMEOUT_MS = 15_000;
 export const CUSTOM_MODEL_TEST_TIMEOUT_MS = 30_000;
 export const CUSTOM_STREAM_IDLE_TIMEOUT_MS = 120_000;
+export const CUSTOM_LOCAL_STREAM_IDLE_TIMEOUT_MS = 300_000;
 export const CUSTOM_LOCAL_LOAD_TIMEOUT_MS = 240_000;
+
+export function defaultStreamIdleTimeoutMs(baseUrl: string): number {
+  return isPrivateOrTailnetHost(baseUrl) && !isGrokBotUrl(baseUrl)
+    ? CUSTOM_LOCAL_STREAM_IDLE_TIMEOUT_MS
+    : CUSTOM_STREAM_IDLE_TIMEOUT_MS;
+}
 
 export function isPrivateOrTailnetHost(baseUrl: string): boolean {
   let host: string;
@@ -1147,7 +1154,7 @@ export async function streamCustomHttp(
     ...customHttpIdentityHeaders(baseUrl),
   };
 
-  const idleTimeoutMs = input.idleTimeoutMs ?? CUSTOM_STREAM_IDLE_TIMEOUT_MS;
+  const idleTimeoutMs = input.idleTimeoutMs ?? defaultStreamIdleTimeoutMs(baseUrl);
 
   const run = async (
     payload: Record<string, unknown>,

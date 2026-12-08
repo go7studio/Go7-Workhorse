@@ -8,6 +8,20 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.16](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.15...v0.8.16) (2026-12-08)
+
+
+### Bug Fixes
+
+* allow orchestrator retries on failed waves and local model joins ([9936499](https://github.com/go7studio/Go7-Workhorse/commit/9936499553cf673db95d4ac1a6e3e414fa505693))
+* **custom,orchestration:** recover malformed tool calls, extend local stream idle timeout, and retry transient worker errors ([445c7ad](https://github.com/go7studio/Go7-Workhorse/commit/445c7add6d2addba8a12bd1272cbdd0d39bce0d0))
+* **custom,orchestration:** recover malformed tool calls, extend local stream idle timeout, and retry transient worker errors ([076778d](https://github.com/go7studio/Go7-Workhorse/commit/076778d3897c63b4b99db698493f5642a0173bd2))
+* **custom:** raise OpenAI max_tokens for Qwen/local reasoning and nudge smaller writes on length truncation ([a5d20ef](https://github.com/go7studio/Go7-Workhorse/commit/a5d20ef96f6a63c25faae95fb085c44ca5d04cec))
+* omit default max_tokens on local and OpenAI-compatible requests ([7000b96](https://github.com/go7studio/Go7-Workhorse/commit/7000b9662e60b1d3b0e99e1a5115f67c648f5256))
+* **preface:** stamp active model ID so mid-chat model switches override stale history ([66dd88a](https://github.com/go7studio/Go7-Workhorse/commit/66dd88a2903580f84ce9c29287a5e6d19fd42c6a))
+* **spark,ui:** allow parallel workers on active local model, block weight swaps, and smooth live Thinking/Working UI ([22e27bf](https://github.com/go7studio/Go7-Workhorse/commit/22e27bf032af1e55d6de4e67e1cf8f8e125c9488))
+* **spark,ui:** lock local hosts to active model in parallel and smooth live work folds ([b32d3ff](https://github.com/go7studio/Go7-Workhorse/commit/b32d3ff6b04e56284594fc22968465b3ca024cf8))
+
 ## [0.8.15](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.14...v0.8.15) (2026-12-08)
 
 

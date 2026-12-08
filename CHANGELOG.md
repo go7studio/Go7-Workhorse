@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.19](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.18...v0.8.19) (2026-12-08)
+
+
+### Bug Fixes
+
+* raise verify timeout, match split verify runs, and ease mission continuation ([572a53d](https://github.com/go7studio/Go7-Workhorse/commit/572a53d1678e8fa9e2f0819165b0127a33cac112))
+* raise verify timeout, match split verify runs, and ease mission continuation ([aa9af26](https://github.com/go7studio/Go7-Workhorse/commit/aa9af262ecb8a064794830aa87845415f537f0e6))
+
 ## [0.8.18](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.17...v0.8.18) (2026-12-08)
 
 

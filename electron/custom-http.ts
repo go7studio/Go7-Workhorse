@@ -297,20 +297,31 @@ export function customMaxTokens(model: string, effort?: EffortLevel | string | n
   return budget + REPLY_TOKENS;
 }
 
-/** Reasoning + buffered SGLang tool calls share `max_tokens`, so local/Qwen reasoning models need headroom above 8192. */
+function isOfficialDeepSeekUrl(baseUrl?: string): boolean {
+  const trimmed = baseUrl?.trim();
+  if (!trimmed) return false;
+  try {
+    const host = new URL(/^[a-z]+:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`).hostname.toLowerCase();
+    return host === "api.deepseek.com" || host.endsWith(".api.deepseek.com");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Let local/self-hosted and OpenAI-compatible servers use the full remaining
+ * context window by omitting `max_tokens` unless the caller sets an explicit
+ * ceiling or calls official DeepSeek (which defaults to 4K if omitted).
+ */
 export function openAiDefaultMaxTokens(
   model: string,
   effort?: EffortLevel | string | null,
   baseUrl?: string,
-): number {
-  const qwen4 = /qwen(?:[^a-z0-9]+)?4(?!\d)/i.test(model);
-  const qwen38 = /qwen(?:[^a-z0-9]+)?3[._]8(?!\d)/i.test(model);
-  const deepSeekOfficial = /(?:^|\.)api\.deepseek\.com(?=\/|$)/i.test(baseUrl ?? "");
-  const localDeepSeekV4 = !deepSeekOfficial && /^deepseek-v4-(?:pro|flash)-/i.test(model);
-  if (qwen4 || qwen38 || localDeepSeekV4) {
-    return effort === "off" || effort === "low" || effort === "minimal" ? 16_384 : 32_768;
+): number | undefined {
+  if (isOfficialDeepSeekUrl(baseUrl)) {
+    return Math.max(8192, customMaxTokens(model, effort));
   }
-  return Math.max(8192, customMaxTokens(model, effort));
+  return undefined;
 }
 
 function imageBlock(image: ChatImage): Record<string, unknown> {
@@ -579,14 +590,15 @@ export function buildOpenAiBody(input: {
       content: parts.length > 1 || (item.images?.length ?? 0) > 0 ? parts : item.text || "",
     });
   }
+  const maxTokens =
+    input.maxTokens && input.maxTokens > 0
+      ? input.maxTokens
+      : openAiDefaultMaxTokens(input.model, input.effort, input.baseUrl);
   const body: Record<string, unknown> = {
     model: input.model,
     stream: true,
     stream_options: { include_usage: true },
-    max_tokens:
-      input.maxTokens && input.maxTokens > 0
-        ? input.maxTokens
-        : openAiDefaultMaxTokens(input.model, input.effort, input.baseUrl),
+    ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
     messages,
     tools: customHttpToolsOpenAi(input.tools, { role: input.role }),
   };

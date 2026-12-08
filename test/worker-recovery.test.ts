@@ -146,23 +146,18 @@ test("CustomSessionHost recovers once from stream idle timeout and never retries
   assert.equal(abortCalls, 1);
 });
 
-test("buildOpenAiBody gives Qwen4, Qwen3.8, and local DeepSeek V4 higher max_tokens ceilings without altering official DeepSeek or explicit overrides", () => {
-  assert.equal(
-    buildOpenAiBody({ model: "qwen4-35b-a3b", effort: "high", baseUrl: SPARK_CONFIG.baseUrl, messages: [] }).max_tokens,
-    32_768,
-  );
-  assert.equal(
-    buildOpenAiBody({ model: "qwen4-35b-a3b", effort: "off", baseUrl: SPARK_CONFIG.baseUrl, messages: [] }).max_tokens,
-    16_384,
-  );
-  assert.equal(
-    buildOpenAiBody({ model: "qwen3.8-27b", effort: "high", baseUrl: SPARK_CONFIG.baseUrl, messages: [] }).max_tokens,
-    32_768,
-  );
-  assert.equal(
-    buildOpenAiBody({ model: "deepseek-v4-flash-0731", effort: "high", baseUrl: SPARK_CONFIG.baseUrl, messages: [] }).max_tokens,
-    32_768,
-  );
+test("buildOpenAiBody omits max_tokens on local and generic OpenAI endpoints while keeping official DeepSeek and explicit overrides", () => {
+  for (const request of [
+    { model: "qwen4-35b-a3b", effort: "high", baseUrl: SPARK_CONFIG.baseUrl, messages: [] },
+    { model: "qwen4-35b-a3b", effort: "off", baseUrl: SPARK_CONFIG.baseUrl, messages: [] },
+    { model: "qwen3.8-27b", effort: "high", baseUrl: SPARK_CONFIG.baseUrl, messages: [] },
+    { model: "deepseek-v4-flash-0731", effort: "high", baseUrl: SPARK_CONFIG.baseUrl, messages: [] },
+    { model: "openai/gpt-oss-120b", effort: "high", baseUrl: "https://openrouter.ai/api/v1", messages: [] },
+  ]) {
+    const body = buildOpenAiBody(request);
+    assert.equal("max_tokens" in body, false);
+    assert.equal(body.max_tokens, undefined);
+  }
   assert.equal(
     buildOpenAiBody({ model: "deepseek-v4-pro", effort: "high", baseUrl: "https://api.deepseek.com", messages: [] }).max_tokens,
     8_192,

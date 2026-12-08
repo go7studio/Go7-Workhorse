@@ -119,6 +119,9 @@ type SafetyPause = "elapsed" | "emergency-calls" | "repeated-tools" | "failed-to
 const CONTINUE_NUDGE =
   "Continue. You said you would keep looking — run the next tool now. Do not stop after announcing a search.";
 
+export const TOKEN_LIMIT_TOOL_NUDGE =
+  "Your previous response hit the output token limit (finish_reason=length) before completing its tool call, so nothing was written. Do not write the entire file in one huge tool call — split the work into smaller write_file / edit_file steps and call the first tool now.";
+
 /** True when the model asked the user to pick or invited a next prompt — do not auto-continue. */
 export function looksLikeWaitingOnUser(text: string): boolean {
   const hay = text.trim();
@@ -672,10 +675,17 @@ export class CustomSessionHost {
               safetyPause = "no-tool-progress";
               break;
             }
+            const truncatedBeforeTool = tokenLimited && !result.text.trim();
             messages = [
               ...messages,
-              { role: "assistant", text: result.text || text, reasoning: result.thought },
-              { role: "user", text: CONTINUE_NUDGE },
+              truncatedBeforeTool
+                ? {
+                    role: "assistant" as const,
+                    text: "(response truncated at max_tokens before completing a tool call)",
+                    ...(result.thought ? { reasoning: result.thought } : {}),
+                  }
+                : { role: "assistant" as const, text: result.text || text, reasoning: result.thought },
+              { role: "user" as const, text: truncatedBeforeTool ? TOKEN_LIMIT_TOOL_NUDGE : CONTINUE_NUDGE },
             ];
             messages = compactCustomTurnTranscript(messages, baseMessageCount, this.safety.maxTranscriptChars);
             continue;

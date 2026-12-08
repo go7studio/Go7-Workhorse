@@ -3,12 +3,14 @@ import os from "node:os";
 import { test } from "node:test";
 import {
   CustomSessionHost,
+  TOKEN_LIMIT_TOOL_NUDGE,
   isMalformedToolCallError,
   isStreamIdleTimeoutError,
 } from "../electron/custom-host";
 import {
   CUSTOM_LOCAL_STREAM_IDLE_TIMEOUT_MS,
   CUSTOM_STREAM_IDLE_TIMEOUT_MS,
+  buildOpenAiBody,
   defaultStreamIdleTimeoutMs,
 } from "../electron/custom-http";
 import { isRetryableWorkerError } from "../src/lib/subagents";
@@ -142,4 +144,56 @@ test("CustomSessionHost recovers once from stream idle timeout and never retries
   const abortedResult = await abortHost.prompt(sparkPrompt("abort-case", "stop"), () => {});
   assert.equal(abortedResult.stopReason, "cancelled");
   assert.equal(abortCalls, 1);
+});
+
+test("buildOpenAiBody gives Qwen4, Qwen3.8, and local DeepSeek V4 higher max_tokens ceilings without altering official DeepSeek or explicit overrides", () => {
+  assert.equal(
+    buildOpenAiBody({ model: "qwen4-35b-a3b", effort: "high", baseUrl: SPARK_CONFIG.baseUrl, messages: [] }).max_tokens,
+    32_768,
+  );
+  assert.equal(
+    buildOpenAiBody({ model: "qwen4-35b-a3b", effort: "off", baseUrl: SPARK_CONFIG.baseUrl, messages: [] }).max_tokens,
+    16_384,
+  );
+  assert.equal(
+    buildOpenAiBody({ model: "qwen3.8-27b", effort: "high", baseUrl: SPARK_CONFIG.baseUrl, messages: [] }).max_tokens,
+    32_768,
+  );
+  assert.equal(
+    buildOpenAiBody({ model: "deepseek-v4-flash-0731", effort: "high", baseUrl: SPARK_CONFIG.baseUrl, messages: [] }).max_tokens,
+    32_768,
+  );
+  assert.equal(
+    buildOpenAiBody({ model: "deepseek-v4-pro", effort: "high", baseUrl: "https://api.deepseek.com", messages: [] }).max_tokens,
+    8_192,
+  );
+  assert.equal(
+    buildOpenAiBody({ model: "qwen4-35b-a3b", effort: "high", maxTokens: 12_345, baseUrl: SPARK_CONFIG.baseUrl, messages: [] }).max_tokens,
+    12_345,
+  );
+});
+
+test("CustomSessionHost explicitly nudges smaller writes when finish_reason=length truncates a buffered tool call", async () => {
+  let calls = 0;
+  const host = new CustomSessionHost(
+    async (_config, input) => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          text: "",
+          thought: "Writing entire Street Brawl HTML in one call...",
+          stopReason: "length",
+          toolUses: [],
+        };
+      }
+      assert.equal(input.messages.at(-1)?.text, TOKEN_LIMIT_TOOL_NUDGE);
+      assert.match(input.messages.at(-2)?.text ?? "", /truncated at max_tokens/);
+      return { text: "Split into write_file + edit_file steps and verified." };
+    },
+    { executeTool: async (use) => ({ id: use.id, name: use.name, content: "ok" }) },
+  );
+
+  const result = await host.prompt(sparkPrompt("length-tool-truncation", "build street brawl"), () => {});
+  assert.equal(calls, 2);
+  assert.equal(result.text, "Split into write_file + edit_file steps and verified.");
 });

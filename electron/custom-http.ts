@@ -296,6 +296,22 @@ export function customMaxTokens(model: string, effort?: EffortLevel | string | n
   return budget + REPLY_TOKENS;
 }
 
+/** Reasoning + buffered SGLang tool calls share `max_tokens`, so local/Qwen reasoning models need headroom above 8192. */
+export function openAiDefaultMaxTokens(
+  model: string,
+  effort?: EffortLevel | string | null,
+  baseUrl?: string,
+): number {
+  const qwen4 = /qwen(?:[^a-z0-9]+)?4(?!\d)/i.test(model);
+  const qwen38 = /qwen(?:[^a-z0-9]+)?3[._]8(?!\d)/i.test(model);
+  const deepSeekOfficial = /(?:^|\.)api\.deepseek\.com(?=\/|$)/i.test(baseUrl ?? "");
+  const localDeepSeekV4 = !deepSeekOfficial && /^deepseek-v4-(?:pro|flash)-/i.test(model);
+  if (qwen4 || qwen38 || localDeepSeekV4) {
+    return effort === "off" || effort === "low" || effort === "minimal" ? 16_384 : 32_768;
+  }
+  return Math.max(8192, customMaxTokens(model, effort));
+}
+
 function imageBlock(image: ChatImage): Record<string, unknown> {
   return {
     type: "image",
@@ -566,7 +582,10 @@ export function buildOpenAiBody(input: {
     model: input.model,
     stream: true,
     stream_options: { include_usage: true },
-    max_tokens: input.maxTokens && input.maxTokens > 0 ? input.maxTokens : Math.max(8192, customMaxTokens(input.model, input.effort)),
+    max_tokens:
+      input.maxTokens && input.maxTokens > 0
+        ? input.maxTokens
+        : openAiDefaultMaxTokens(input.model, input.effort, input.baseUrl),
     messages,
     tools: customHttpToolsOpenAi(input.tools, { role: input.role }),
   };

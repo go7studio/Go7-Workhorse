@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.18](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.17...v0.8.18) (2026-12-08)
+
+
+### Bug Fixes
+
+* report real join errors, bound chat history attachments, and allow compact with sidecar ([0b4692b](https://github.com/go7studio/Go7-Workhorse/commit/0b4692b878025dacf551e1cbd0bd784e60b7c567))
+* report real join errors, bound chat history attachments, and allow compact with sidecar ([0e6d9ac](https://github.com/go7studio/Go7-Workhorse/commit/0e6d9acc3c6437eabd783189b958d4c0b33a3ae6))
+
 ## [0.8.17](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.16...v0.8.17) (2026-12-08)
 
 

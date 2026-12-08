@@ -580,6 +580,20 @@ import type {
   RoutingSettings,
 } from "./types";
 
+/** Authoritative concrete model ID for this turn's preface; omits auto/blank picks. */
+function sessionPrefaceActiveModel(
+  session: Pick<Session, "provider" | "model" | "customBotId">,
+  settings: Pick<AppState["settings"], "customBots" | "llms">,
+): string | undefined {
+  if (session.provider === "custom") {
+    const bot = customBotForSession(settings.customBots, session);
+    const id = (session.model || bot?.model || settings.llms.custom.model || "").trim();
+    return id && id.toLowerCase() !== "auto" ? id : undefined;
+  }
+  const id = (session.model || "").trim();
+  return id && id.toLowerCase() !== "auto" ? id : undefined;
+}
+
 const EMPTY: AppState = {
   theme: "system",
   projects: [],
@@ -4161,6 +4175,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             promptText = deskLeadPrompt(assignment, originalText);
           }
         }
+        const activeCustomBot = customBotForSession(stateRef.current.settings.customBots, session);
+        const activeModel = sessionPrefaceActiveModel(session, stateRef.current.settings);
         const prefaceInput: PrefaceInput = {
           sessionId: session.id,
           cwd,
@@ -4171,6 +4187,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           computer: session.computer,
           surface: session.provider === "custom" ? "http" : session.provider === "cursor" ? "cursor" : "mcp",
           role: deskRoleOf(session),
+          activeModel,
           desk: {
             title: session.title,
             projectName: project?.name,
@@ -4180,8 +4197,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               effort: session.effort,
               fastMode: session.fastMode,
               mode: session.mode,
-              botName: customBotForSession(stateRef.current.settings.customBots, session)?.name,
+              botName: activeCustomBot?.name,
             }),
+            model: activeModel,
             preview: chatPreview(working),
             ...(session.parentId
               ? {}
@@ -5451,6 +5469,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             computer: session.computer,
             surface: session.provider === "custom" ? "http" : session.provider === "cursor" ? "cursor" : "mcp",
             role,
+            activeModel: sessionPrefaceActiveModel(session, snapshot.settings),
           };
           const preface = buildSessionPreface(prefaceInput);
           const promptInput = {

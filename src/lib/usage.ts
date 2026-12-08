@@ -12,7 +12,7 @@ import {
   type CursorWatchKey,
 } from "./cursor-lane";
 import { agyGroupPlan, agyWatchKey, isAgyWatchKey } from "./agy-usage";
-import { isGrokBotUrl } from "./custom-http-identity";
+import { isGrokBotUrl, isLocalCustomUrl } from "./custom-http-identity";
 import { estimateMessageTokens } from "./context-stats";
 import type { TypicalRun } from "./model-prices";
 import type { CustomBot, GrokPlanProduct, GrokPlanUsage, LlmLink, ProviderId, Session, Settings, UsageDraft, UsageEvent, UsagePlanWindow, UsageRange, UsageSource } from "./types";
@@ -1109,29 +1109,7 @@ export function isLocalEndpoint(baseUrl: string | undefined): boolean {
 
 /** Loopback, mDNS (.local), LAN RFC1918/internal, or Tailscale (.ts.net / 100.64/10) host; excludes Grok Bot. */
 export function isPrivateOrTailnetHost(baseUrl: string | undefined): boolean {
-  if (!baseUrl?.trim() || isGrokBotUrl(baseUrl)) return false;
-  let host: string;
-  try {
-    host = new URL(baseUrl).hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  } catch {
-    return false;
-  }
-  if (!host) return false;
-  if (host === "localhost" || host === "::1" || host === "0.0.0.0") return true;
-  if (host.endsWith(".ts.net") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".lan")) {
-    return true;
-  }
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (!ipv4) return false;
-  const octets = ipv4.slice(1).map(Number);
-  if (octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
-  const [a, b] = octets;
-  if (a === 127 || a === 10) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  // Tailscale CGNAT (RFC 6598: 100.64.0.0/10)
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  return false;
+  return Boolean(baseUrl?.trim()) && isLocalCustomUrl(baseUrl!);
 }
 
 export type PlanAllowance =

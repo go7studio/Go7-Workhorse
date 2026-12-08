@@ -119,6 +119,9 @@ type SafetyPause = "elapsed" | "emergency-calls" | "repeated-tools" | "failed-to
 const CONTINUE_NUDGE =
   "Continue. You said you would keep looking — run the next tool now. Do not stop after announcing a search.";
 
+export const TOKEN_LIMIT_TOOL_NUDGE =
+  "Your previous response hit the output token limit (finish_reason=length) before completing its tool call, so nothing was written. Do not write the entire file in one huge tool call — split the work into smaller write_file / edit_file steps and call the first tool now.";
+
 /** True when the model asked the user to pick or invited a next prompt — do not auto-continue. */
 export function looksLikeWaitingOnUser(text: string): boolean {
   const hay = text.trim();
@@ -301,6 +304,16 @@ export function compactCustomTurnTranscript(
     base.push({ role: "user", text: checkpoint });
   }
   return [...base, ...messages.slice(recentStart)];
+}
+
+export function isMalformedToolCallError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return /malformed\b.*\btool\s*call|invalid\s+tool\s*call|tool[_ ]call.*parse|text outside a parameter/i.test(msg);
+}
+
+export function isStreamIdleTimeoutError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return (error instanceof Error && error.name === "TimeoutError") || /custom model stream timed out/i.test(msg);
 }
 
 function safetyPauseMessage(reason: SafetyPause): string {
@@ -503,6 +516,8 @@ export class CustomSessionHost {
     let failedToolRounds = 0;
     let unfulfilledContinuations = 0;
     let previousContinuation = "";
+    let malformedToolRetries = 0;
+    let streamTimeoutRetries = 0;
     let safetyPause: SafetyPause | null = null;
     // Every HTTP call in the tool loop is its own bill, and goes out on its own
     // tagged `request` so the store adds them. Folding them into one snapshot
@@ -557,35 +572,90 @@ export class CustomSessionHost {
         modelCalls += 1;
         let roundChunkStarted = false;
         let emittedRoundText = false;
-        const result = await this.stream(
-          {
-            ...input.config,
-            model: input.model || input.config.model,
-          },
-          {
-            messages,
-            preface,
-            effort: input.effort,
-            signal: abort.signal,
-            tools: mcpTools,
-            role,
-            sessionUser: input.sessionId,
-          },
-          {
-            onChunk: (chunk) => {
-              if (!chunk) return;
-              emittedRoundText = true;
-              const out = !roundChunkStarted && text ? `\n\n${chunk.trimStart()}` : chunk;
-              roundChunkStarted = true;
-              text += out;
-              emit({ type: "chunk", sessionId: input.sessionId, text: out, textMode: "delta" });
+        let roundText = "";
+        let roundThought = "";
+        let result: Awaited<ReturnType<typeof streamCustomHttp>>;
+        try {
+          result = await this.stream(
+            {
+              ...input.config,
+              model: input.model || input.config.model,
             },
-            onThought: (chunk) => {
-              if (!chunk) return;
-              emit({ type: "thought", sessionId: input.sessionId, text: chunk, textMode: "delta" });
+            {
+              messages,
+              preface,
+              effort: input.effort,
+              signal: abort.signal,
+              tools: mcpTools,
+              role,
+              sessionUser: input.sessionId,
             },
-          },
-        );
+            {
+              onChunk: (chunk) => {
+                if (!chunk) return;
+                emittedRoundText = true;
+                roundText += chunk;
+                const out = !roundChunkStarted && text ? `\n\n${chunk.trimStart()}` : chunk;
+                roundChunkStarted = true;
+                text += out;
+                emit({ type: "chunk", sessionId: input.sessionId, text: out, textMode: "delta" });
+              },
+              onThought: (chunk) => {
+                if (!chunk) return;
+                roundThought += chunk;
+                emit({ type: "thought", sessionId: input.sessionId, text: chunk, textMode: "delta" });
+              },
+            },
+          );
+        } catch (error) {
+          if (abort.signal.aborted) throw error;
+          const msg = error instanceof Error ? error.message : String(error);
+          if (isMalformedToolCallError(error) && malformedToolRetries < 2) {
+            malformedToolRetries += 1;
+            emit({
+              type: "thought",
+              sessionId: input.sessionId,
+              text: `\nRecovering from malformed tool call (${msg}); retrying cleanly…`,
+              textMode: "delta",
+            });
+            messages = [
+              ...messages,
+              ...(roundText.trim() || roundThought.trim()
+                ? [{ role: "assistant" as const, text: roundText.trim() || "(incomplete tool call)", ...(roundThought.trim() ? { reasoning: roundThought.trim() } : {}) }]
+                : []),
+              {
+                role: "user" as const,
+                text: `Your previous tool call failed host parsing (${msg}). Retry the tool call cleanly using valid parameter tags/JSON, and split very large edits into smaller calls if needed.`,
+              },
+            ];
+            messages = compactCustomTurnTranscript(messages, baseMessageCount, this.safety.maxTranscriptChars);
+            continue;
+          }
+          if (isStreamIdleTimeoutError(error) && streamTimeoutRetries < 1) {
+            streamTimeoutRetries += 1;
+            emit({
+              type: "thought",
+              sessionId: input.sessionId,
+              text: `\nModel stream timed out (${msg}); retrying once…`,
+              textMode: "delta",
+            });
+            messages = [
+              ...messages,
+              ...(roundText.trim() || roundThought.trim()
+                ? [{ role: "assistant" as const, text: roundText.trim() || "(timed-out turn)", ...(roundThought.trim() ? { reasoning: roundThought.trim() } : {}) }]
+                : []),
+              {
+                role: "user" as const,
+                text: `The previous model stream timed out before finishing (${msg}). Continue cleanly — if you were writing a very large file in one tool call, split it into smaller write_file/edit_file steps.`,
+              },
+            ];
+            messages = compactCustomTurnTranscript(messages, baseMessageCount, this.safety.maxTranscriptChars);
+            continue;
+          }
+          throw error;
+        }
+        malformedToolRetries = 0;
+        streamTimeoutRetries = 0;
         if (!emittedRoundText && result.text) {
           text = text ? `${text}\n\n${result.text.trimStart()}` : result.text;
         }
@@ -605,10 +675,17 @@ export class CustomSessionHost {
               safetyPause = "no-tool-progress";
               break;
             }
+            const truncatedBeforeTool = tokenLimited && !result.text.trim();
             messages = [
               ...messages,
-              { role: "assistant", text: result.text || text, reasoning: result.thought },
-              { role: "user", text: CONTINUE_NUDGE },
+              truncatedBeforeTool
+                ? {
+                    role: "assistant" as const,
+                    text: "(response truncated at max_tokens before completing a tool call)",
+                    ...(result.thought ? { reasoning: result.thought } : {}),
+                  }
+                : { role: "assistant" as const, text: result.text || text, reasoning: result.thought },
+              { role: "user" as const, text: truncatedBeforeTool ? TOKEN_LIMIT_TOOL_NUDGE : CONTINUE_NUDGE },
             ];
             messages = compactCustomTurnTranscript(messages, baseMessageCount, this.safety.maxTranscriptChars);
             continue;

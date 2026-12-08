@@ -185,7 +185,7 @@ import {
   projectForSpawn,
 } from "./project";
 import { isParentTakeoverTool, isWriteToolTitle, projectEdits, workerChangedFiles, writePathFromToolEvent } from "./project-edits";
-import { isGrokBotModel, isGrokBotName } from "./custom-http-identity";
+import { isGrokBotModel, isGrokBotName, isLocalCustomUrl } from "./custom-http-identity";
 import { workerCanReassign, workerCanRetry } from "./orchestration-ui";
 import { assessWorkerVerification, unverifiedResult, verificationFromExec } from "./worker-verify";
 import { GEMINI_LOGIN_REMOVED, isProviderId, providerById } from "./providers";
@@ -343,6 +343,7 @@ import {
   VENDOR_ENDED_UNFINISHED,
   applyJoinRateLimitRetry,
   isJoinAssistantTurn,
+  isLocalCustomSession,
   finishedAssignmentSpawnError,
   JOIN_MAX_ATTEMPTS,
   looksLikeJoinPrompt,
@@ -440,6 +441,7 @@ import {
   continueWorkerRun,
   vendorDisplayName,
   workerReportedBlocked,
+  isRetryableWorkerError,
 } from "./subagents";
 import {
   applySessionModelChange,
@@ -826,6 +828,24 @@ export type Store = AppState & {
   /** People sharing a project across desks through its journal. Not the crew tray. */
   team: TeamDeskApi;
 };
+
+function isLocalCustomTarget(
+  bots: readonly import("./types").CustomBot[],
+  hint: { provider?: string; model?: string; chat?: string; bot?: string },
+): boolean {
+  if (hint.provider && hint.provider !== "custom") return false;
+  const candidates = [hint.bot, hint.model, hint.chat]
+    .map((value) => (typeof value === "string" ? value.trim().toLowerCase() : ""))
+    .filter(Boolean);
+  if (candidates.length === 0) return false;
+  return bots.some((bot) => {
+    if (!isLocalCustomUrl(bot.baseUrl)) return false;
+    const names = [bot.id, bot.name, bot.model, ...(bot.models ?? [])]
+      .map((item) => item?.trim().toLowerCase())
+      .filter((item): item is string => Boolean(item));
+    return candidates.some((query) => names.includes(query));
+  });
+}
 
 type SendOptions = {
   replaceUserId?: string;
@@ -2203,7 +2223,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const summarizeLineup = useCallback((sessionId: string) => {
     const current = stateRef.current;
-    const prompt = buildLineupJoinPrompt(current.sessions, sessionId, current.usage);
+    const parentSession = current.sessions.find((item) => item.id === sessionId);
+    const prompt = buildLineupJoinPrompt(current.sessions, sessionId, current.usage, {
+      localModel: isLocalCustomSession(parentSession, current.settings.customBots),
+    });
     if (!prompt) return;
     sendRef.current(prompt, { sessionId, hideUser: true, joinAttempt: 1 });
   }, []);
@@ -4891,7 +4914,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const matchesWave =
               !item.joinLineupId || !latestParent?.lineup?.id || item.joinLineupId === latestParent.lineup.id;
             const rebuiltJoin = matchesWave
-              ? buildLineupJoinPrompt(latestSessions, session.id, stateRef.current.usage)
+              ? buildLineupJoinPrompt(latestSessions, session.id, stateRef.current.usage, {
+                  localModel: isLocalCustomSession(latestParent, stateRef.current.settings.customBots),
+                })
               : null;
             if (!rebuiltJoin) {
               flushing.current.delete(session.id);
@@ -7143,7 +7168,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               await replyAsk({ error: exposure === "external-runtime" ? "context_required" : "no parent chat to attach this subagent to" });
               return;
             }
-            const finishedAssignment = finishedAssignmentSpawnError(caller);
+            const localSpawn =
+              isLocalCustomSession(caller, latest.settings.customBots) ||
+              isLocalCustomTarget(latest.settings.customBots, payload);
+            const finishedAssignment = finishedAssignmentSpawnError(caller, { localModel: localSpawn });
             if (finishedAssignment) {
               await replyAsk({ error: finishedAssignment });
               return;
@@ -8078,7 +8106,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             // Folder/lease preparation awaited I/O. Cancellation may have
             // closed the assignment while this request was preparing.
             const currentParent = stateRef.current.sessions.find((item) => item.id === parent.id) ?? inboundHost;
-            const closedAssignment = currentParent ? finishedAssignmentSpawnError(currentParent) : "The parent chat no longer exists.";
+            const postIoBots = stateRef.current.settings.customBots;
+            const localPostIo =
+              isLocalCustomSession(currentParent, postIoBots) ||
+              (spec.provider === "custom" &&
+                Boolean(spec.customBotId && postIoBots.some((bot) => bot.id === spec.customBotId && isLocalCustomUrl(bot.baseUrl))));
+            const closedAssignment = currentParent
+              ? finishedAssignmentSpawnError(currentParent, { localModel: localPostIo })
+              : "The parent chat no longer exists.";
             if (closedAssignment) {
               await replyAsk({ error: closedAssignment });
               return;
@@ -8502,8 +8537,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 ? await window.workhorse.listGitChanges(childCwd, spawnHead || undefined)
                 : [];
               let reply = "";
-              try {
-                const brief = vendorTextForSpawn({
+              const brief = vendorTextForSpawn({
                   seed: spawnSeed,
                   handoff: spawnHandoff,
                   fromTitle: parent.title?.trim() || "another agent",
@@ -8548,21 +8582,67 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   }
                   loaded.push(...settled.loaded);
                 }
-                reply = await promptVendor(
-                  child,
-                  withLoadedSkills(brief, loaded),
-                  latest.settings.mcpServers,
-                  spawnImages,
-                  Boolean(priorWorker && payload.mission),
-                );
-              } catch (error) {
-                const liveRun = stateRef.current.sessions.find((item) => item.id === childId)?.agentRun;
-                if (liveRun?.status === "budget-exceeded") {
-                  terminalFailure = "budget-exceeded";
-                  recordChildTerminal(childId, childCorrelationId, "budget-exceeded", liveRun.error);
+                const childPrompt = withLoadedSkills(brief, loaded);
+                const maxAttempts = 2;
+                let lastRetryMessage = "";
+                for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+                  try {
+                    const attemptChild =
+                      attempt === 0
+                        ? child
+                        : stateRef.current.sessions.find((item) => item.id === childId) ?? child;
+                    const attemptText =
+                      attempt === 0
+                        ? childPrompt
+                        : `${childPrompt}\n\nNote: your previous attempt hit a transient error (${lastRetryMessage}). Inspect current files on disk first so you do not redo completed work, and use smaller edits if a large tool call timed out.`;
+                    reply = await promptVendor(
+                      attemptChild,
+                      attemptText,
+                      latest.settings.mcpServers,
+                      spawnImages,
+                      Boolean(priorWorker && payload.mission) || attempt > 0,
+                    );
+                    break;
+                  } catch (error) {
+                    const liveRun = stateRef.current.sessions.find((item) => item.id === childId)?.agentRun;
+                    if (liveRun?.status === "budget-exceeded") {
+                      terminalFailure = "budget-exceeded";
+                      recordChildTerminal(childId, childCorrelationId, "budget-exceeded", liveRun.error);
+                      throw error;
+                    }
+                    const msg = error instanceof Error ? error.message : String(error);
+                    lastRetryMessage = msg;
+                    if (
+                      attempt + 1 >= maxAttempts ||
+                      readChildTerminal() ||
+                      !isRetryableWorkerError(error)
+                    ) {
+                      throw error;
+                    }
+                    setState((current) => ({
+                      ...current,
+                      sessions: current.sessions.map((item) =>
+                        item.id === childId
+                          ? {
+                              ...item,
+                              messages: [
+                                ...item.messages,
+                                {
+                                  id: uid("msg"),
+                                  role: "system" as const,
+                                  kind: "compact" as const,
+                                  text: `Transient error (${msg}) — retrying once automatically.`,
+                                  createdAt: Date.now(),
+                                },
+                              ],
+                            }
+                          : item,
+                      ),
+                    }));
+                    await new Promise((resolve) => setTimeout(resolve, 1_500));
+                    if (readChildTerminal()) throw error;
+                  }
                 }
-                throw error;
-              }
               const abortedAfterPrompt = readChildTerminal();
               if (abortedAfterPrompt) {
                 settleAbortedChild(abortedAfterPrompt);

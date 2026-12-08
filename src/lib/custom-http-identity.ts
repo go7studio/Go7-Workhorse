@@ -95,6 +95,37 @@ export function grokBotShimDownMessage(baseUrl: string, error: unknown): string 
   return "Grok Bot shim is down. Do not guess another host.";
 }
 
+/** Whether a custom HTTP base URL points at loopback, private RFC1918 LAN, or a Tailscale tailnet. */
+export function isPrivateOrTailnetHost(baseUrl: string): boolean {
+  let host: string;
+  try {
+    host = new URL(baseUrl).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  } catch {
+    return false;
+  }
+  if (!host) return false;
+  if (host === "localhost" || host === "::1" || host === "0.0.0.0") return true;
+  if (host.endsWith(".ts.net") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".lan")) {
+    return true;
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4) return false;
+  const octets = ipv4.slice(1).map(Number);
+  if (octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+  const [a, b] = octets;
+  if (a === 127 || a === 10) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  // Tailscale CGNAT (RFC 6598: 100.64.0.0/10)
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+/** True for self-hosted / LAN / Tailscale custom HTTP endpoints, excluding the local Grok Bot shim. */
+export function isLocalCustomUrl(baseUrl: string): boolean {
+  return isPrivateOrTailnetHost(baseUrl) && !isGrokBotUrl(baseUrl);
+}
+
 export function customHttpIdentityHeaders(baseUrl: string): Record<string, string> {
   const headers: Record<string, string> = {
     "User-Agent": workhorseUserAgent(),

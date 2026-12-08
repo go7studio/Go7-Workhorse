@@ -1,7 +1,6 @@
 import { peelAskMarkup, peelThinkTags } from "../src/lib/markdown";
 import type { ChatImage, EffortLevel, ModelInputCapabilities } from "../src/lib/types";
 import { grokBotSessionUser } from "../src/lib/grok-bot-shim";
-import { isPrivateOrTailnetHost } from "../src/lib/usage";
 import { readImagesForTextModel } from "./image-text";
 import { discoverSenseModel, perceiveMedia } from "./media-sense";
 import { attachmentTextForModel, isPicture } from "../src/lib/images";
@@ -9,7 +8,8 @@ import { inferCustomApi, type CustomApiKind } from "./custom-login";
 import { contextFromModelList, knownContextWindow as catalogContextWindow } from "../src/lib/provider-catalog";
 import fs from "node:fs";
 import path from "node:path";
-import { customHttpIdentityHeaders, grokBotShimDownMessage } from "../src/lib/custom-http-identity";
+import { customHttpIdentityHeaders, grokBotShimDownMessage, isLocalCustomUrl, isPrivateOrTailnetHost } from "../src/lib/custom-http-identity";
+export { isLocalCustomUrl, isPrivateOrTailnetHost };
 import { grokBotLoopbackApiKey, grokBotShimSecretsPath, parseGrokBotShimSecrets, type GrokBotShimSecrets } from "../src/lib/grok-bot-shim";
 import {
   customHttpTools,
@@ -297,6 +297,33 @@ export function customMaxTokens(model: string, effort?: EffortLevel | string | n
   return budget + REPLY_TOKENS;
 }
 
+function isOfficialDeepSeekUrl(baseUrl?: string): boolean {
+  const trimmed = baseUrl?.trim();
+  if (!trimmed) return false;
+  try {
+    const host = new URL(/^[a-z]+:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`).hostname.toLowerCase();
+    return host === "api.deepseek.com" || host.endsWith(".api.deepseek.com");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Let local/self-hosted and OpenAI-compatible servers use the full remaining
+ * context window by omitting `max_tokens` unless the caller sets an explicit
+ * ceiling or calls official DeepSeek (which defaults to 4K if omitted).
+ */
+export function openAiDefaultMaxTokens(
+  model: string,
+  effort?: EffortLevel | string | null,
+  baseUrl?: string,
+): number | undefined {
+  if (isOfficialDeepSeekUrl(baseUrl)) {
+    return Math.max(8192, customMaxTokens(model, effort));
+  }
+  return undefined;
+}
+
 function imageBlock(image: ChatImage): Record<string, unknown> {
   return {
     type: "image",
@@ -563,11 +590,15 @@ export function buildOpenAiBody(input: {
       content: parts.length > 1 || (item.images?.length ?? 0) > 0 ? parts : item.text || "",
     });
   }
+  const maxTokens =
+    input.maxTokens && input.maxTokens > 0
+      ? input.maxTokens
+      : openAiDefaultMaxTokens(input.model, input.effort, input.baseUrl);
   const body: Record<string, unknown> = {
     model: input.model,
     stream: true,
     stream_options: { include_usage: true },
-    max_tokens: input.maxTokens && input.maxTokens > 0 ? input.maxTokens : Math.max(8192, customMaxTokens(input.model, input.effort)),
+    ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
     messages,
     tools: customHttpToolsOpenAi(input.tools, { role: input.role }),
   };
@@ -954,9 +985,14 @@ export function decodeSse(buffer: string): { events: string[]; rest: string } {
 export const CUSTOM_PROBE_TIMEOUT_MS = 15_000;
 export const CUSTOM_MODEL_TEST_TIMEOUT_MS = 30_000;
 export const CUSTOM_STREAM_IDLE_TIMEOUT_MS = 120_000;
+export const CUSTOM_LOCAL_STREAM_IDLE_TIMEOUT_MS = 300_000;
 export const CUSTOM_LOCAL_LOAD_TIMEOUT_MS = 240_000;
 
-export { isPrivateOrTailnetHost };
+export function defaultStreamIdleTimeoutMs(baseUrl: string): number {
+  return isLocalCustomUrl(baseUrl)
+    ? CUSTOM_LOCAL_STREAM_IDLE_TIMEOUT_MS
+    : CUSTOM_STREAM_IDLE_TIMEOUT_MS;
+}
 
 function withTimeoutScope(
   timeoutMs: number,
@@ -1125,7 +1161,7 @@ export async function streamCustomHttp(
     ...customHttpIdentityHeaders(baseUrl),
   };
 
-  const idleTimeoutMs = input.idleTimeoutMs ?? CUSTOM_STREAM_IDLE_TIMEOUT_MS;
+  const idleTimeoutMs = input.idleTimeoutMs ?? defaultStreamIdleTimeoutMs(baseUrl);
 
   const run = async (
     payload: Record<string, unknown>,

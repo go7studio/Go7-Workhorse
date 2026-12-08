@@ -2389,14 +2389,18 @@ export function missionPassAlreadyCarried(
   mission: { id: string; iteration: number },
 ): boolean {
   if (!callerId || !Array.isArray(sessions)) return false;
-  return sessions.some((row) => {
-    if (!row || typeof row !== "object") return false;
+  let hasEnded = false;
+  let hasRunning = false;
+  for (const row of sessions) {
+    if (!row || typeof row !== "object") continue;
     const item = row as { parentId?: unknown; agentRun?: { status?: unknown; mission?: { id?: unknown; iteration?: unknown } } };
-    if (item.parentId !== callerId) return false;
+    if (item.parentId !== callerId) continue;
     const run = item.agentRun;
-    if (!run || run.status === "running") return false;
-    return run.mission?.id === mission.id && run.mission?.iteration === mission.iteration;
-  });
+    if (!run || run.mission?.id !== mission.id || run.mission?.iteration !== mission.iteration) continue;
+    if (run.status === "running") hasRunning = true;
+    else hasEnded = true;
+  }
+  return hasEnded && !hasRunning;
 }
 
 function callerSession(from?: string): SpawnCaller | undefined {

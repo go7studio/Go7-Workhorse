@@ -549,6 +549,7 @@
 
 .work-pop > summary .turn-stamp {
   margin-left: 8px;
+  flex: 0 0 auto;
 }
 
 .work-stamp,
@@ -813,15 +814,32 @@
   overflow-anchor: auto;
 }
 
+.transcript.follow-latest .work-pop,
+.transcript.follow-latest .turn.live {
+  overflow-anchor: none;
+}
+
 .work-pop > summary {
   cursor: pointer;
+  display: flex;
+  align-items: center;
   width: fit-content;
+  max-width: 100%;
   padding: 3px 0;
   font-size: var(--text-13);
   font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: var(--text-secondary);
   list-style: none;
   transition: color 180ms var(--ease);
+}
+
+.work-summary-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .work-pop[data-state="done"] > summary {
@@ -839,6 +857,7 @@
 .work-pop > summary::before {
   content: "";
   display: inline-block;
+  flex: 0 0 auto;
   width: 5px;
   height: 5px;
   margin-right: 7px;
@@ -910,25 +929,21 @@
 
 .work-arrive {
   opacity: 0;
-  transform: translateY(8px);
-  transition: opacity 420ms var(--ease), transform 420ms var(--ease);
+  transition: opacity 180ms var(--ease);
 }
 
 .work-arrive.is-in {
   opacity: 1;
-  transform: none;
 }
 
 .work-tagline {
   display: inline-block;
   opacity: 0;
-  transform: translateY(4px);
-  transition: opacity 280ms var(--ease), transform 280ms var(--ease);
+  transition: opacity 180ms var(--ease);
 }
 
 .work-tagline.is-in {
   opacity: 1;
-  transform: none;
 }
 
 .work-come {
@@ -941,6 +956,12 @@
 .work-come.is-open {
   max-height: var(--come-max, 220px);
   opacity: 1;
+}
+
+.work-come.is-settled {
+  max-height: none;
+  overflow: visible;
+  transition: none;
 }
 
 .work-body .thought {

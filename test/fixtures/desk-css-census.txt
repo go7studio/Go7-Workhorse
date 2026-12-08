@@ -331,7 +331,7 @@ aac2a48830c9  .turn.live
 c44e5d3e866b  .turn-who .dot
 3611bde2da7a  .turn-stamp
 0c09c5ad1d32  .turn-who .turn-stamp
-af9d89b200e4  .work-pop > summary .turn-stamp
+67d8afb136c5  .work-pop > summary .turn-stamp
 229713c33b51  .work-stamp, .work-pop + .turn-stamp, .turn.assistant > .turn-stamp
 d529e1f5d1cf  .say
 4fa00029d5b1  .turn.user
@@ -372,11 +372,13 @@ a9fd68747ac5  .turn.reply .say.streaming
 b3ae9340bed0  .thought-live
 8496ce868e37  .thought-live-label
 61245e079f11  .work-pop
-b8c8f1c6b5ae  .work-pop > summary
+d84741c5bc68  .transcript.follow-latest .work-pop, .transcript.follow-latest .turn.live
+a979f5ebb2fe  .work-pop > summary
+f887a5361943  .work-summary-text
 a9fd68747ac5  .work-pop[data-state="done"] > summary
 73750255c6d0  .work-pop[data-state="failed"] > summary
 6e22c58a7a6a  .work-pop > summary::-webkit-details-marker
-c341ff4261e1  .work-pop > summary::before
+fbb7af5c9b2b  .work-pop > summary::before
 71d924e2d065  .work-pop[open] > summary::before
 10e743865424  .work-draft
 dd54efae43e6  .work-draft-label
@@ -384,12 +386,13 @@ bd4c95de08aa  .work-draft-text
 31304a6a148d  @keyframes work-dissolve
 91467debf00c  .work-body
 241e8b295eb9  .work-label, .work-fold > summary, .work-tagline
-d0f1573aae1b  .work-arrive
-694e73dfc47a  .work-arrive.is-in
-824a775fe72d  .work-tagline
-694e73dfc47a  .work-tagline.is-in
+bf568839f1ce  .work-arrive
+e0f6e463b00c  .work-arrive.is-in
+68ce5be8d3c2  .work-tagline
+e0f6e463b00c  .work-tagline.is-in
 e6b3fabcd933  .work-come
 f8929d68dbb3  .work-come.is-open
+56eca18a1874  .work-come.is-settled
 5d5dd8e3a10a  .work-body .thought
 c9ba435a4b08  .work-step[data-kind="thought"] .thought-live
 87c688c10487  .work-fold
@@ -522,8 +525,15 @@ ba25378ca9be  .composer-field
 1655cdd811b3  .composer-paint
 0d68ef5f549f  .composer-slash
 33aaa0581657  .composer-slash-fill
+4fa00029d5b1  .composer-slash-bubble
+4aa43d7e841d  .composer-slash-letters, .composer-slash-bubble .composer-slash-fill
+f0c1dc338ee3  .composer-slash-bubble::before
+9c53dd64e408  .composer-slash-bubble.is-hot::before
+20ff0c9ebcdb  .slash-bubble
+9c53dd64e408  .slash-bubble.is-hot, .slash-bubble:hover
 8ecdf9dd0b91  .composer textarea
 2564c4b8b13c  .composer textarea::placeholder
+daabed0a81e4  .composer-paint, .composer-field textarea
 ad1457a05bb2  .composer-tools
 476623ea15e2  .composer-tools-spacer
 6ba5c29da8a9  .composer textarea:placeholder-shown
@@ -1340,6 +1350,39 @@ b2c6553a4d72  .settings-control > input
 5d121e7bd644  .settings-control .actions
 301414120b49  .bot-knowledge-pane
 02419cffd4a2  .bot-knowledge-pane .settings-pane-head h2
+4d15d63f7dcb  .bk-title-row
+20ae16361338  .bot-knowledge-pane .bk-filters
+823ec9aa4805  .bk-filter-bar
+4da2639e9151  .bk-filter-bar .bk-domain-chips
+55f14b30c637  .bk-filter-col
+632d501c0722  .bk-filter-depth
+8da89a75a781  .bk-filter-label-row
+8eef6b65517f  .bk-filter-label
+5633f01d8786  .bot-knowledge-pane .bot-knowledge-table td.bk-score-cell
+335f737d79d4  .bk-tier-slider
+76b0b76d92dc  .bk-tier-slider input[type="range"]
+a2748ecdc2d1  .bk-tier-slider input[type="range"]::-webkit-slider-runnable-track
+fbcfed96ca3b  .bk-tier-slider input[type="range"]::-webkit-slider-thumb
+aa50a55a8f0b  .bk-tier-marks
+491f3ac3bdca  .bk-tier-marks span
+30d49c720de1  .bk-tier-marks span:nth-child(1)
+87ef736ccdbf  .bk-tier-marks span:nth-child(2)
+4cad928a75c0  .bk-tier-marks span:nth-child(3)
+63655545e0c9  .bk-tier-marks .on
+8d035f8835da  .bot-knowledge-pane .bot-knowledge-table
+740ec417ea56  .bot-knowledge-pane .bot-knowledge-table tbody
+c400ede1bb26  .bot-knowledge-pane .bot-knowledge-table tr
+acad3dbfbdfe  .bot-knowledge-pane .bot-knowledge-table tbody tr + tr
+fe45d93837ea  .bot-knowledge-pane .bot-knowledge-table td.bk-name
+f3027813fecd  .bot-knowledge-pane .bk-model-label
+2025474a1d2b  .bot-knowledge-pane .bot-knowledge-table td.bk-plan
+8fe8e1fe071c  .bot-knowledge-pane .bot-knowledge-table td.bk-row-actions
+149d28932820  .bk-plan-ring
+7c073b147d15  .bk-plan-pool
+ca2b706ebbd7  .bk-plan-ring em
+d50ca3ac0cb0  .bk-plan-ring .fuel-ring
+0d866eec3764  .bk-plan-ring .fuel-ring strong
+2564c4b8b13c  .bk-plan-ring.is-unknown .fuel-ring strong
 b0e443c5ea81  .bot-knowledge-pane .settings-pane-lead, .bot-knowledge-pane .bk-scale p, .bot-knowledge-pane .bk-empty
 f6279acc7326  .bot-knowledge-pane .settings-pane-lead
 a821db6449a7  .bot-knowledge-pane .bk-empty

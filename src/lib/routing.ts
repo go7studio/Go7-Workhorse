@@ -638,6 +638,8 @@ export function routingProfileForModel(
     // An unannounced GLM sits with the family, not above it and not at the
     // unrated mid-field.
     base = profile(7, 3, 2, { strengths: CODE });
+  } else if (slug.includes("qwen4") || slug.includes("qwen-4")) {
+    base = profile(8, 4, 2, { strengths: CODE });
   } else if (slug.includes("qwen3.8")) {
     // Synthetic's syn:small:vision. The vendor calls it a small but capable
     // coding and vision model that drains rate limits slowly.

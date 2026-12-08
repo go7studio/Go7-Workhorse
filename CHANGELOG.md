@@ -8,6 +8,16 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.17](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.16...v0.8.17) (2026-12-08)
+
+
+### Bug Fixes
+
+* **mission:** allow distinct parallel slices inside a live mission pass ([f1ce9e6](https://github.com/go7studio/Go7-Workhorse/commit/f1ce9e694caba4943d21983706d273cf95f6c940))
+* **mission:** allow distinct parallel slices inside a live mission pass ([978f259](https://github.com/go7studio/Go7-Workhorse/commit/978f25997fae894a54b4041789796818be66085c))
+* prevent duplicate attachment inlining and recover from custom context overflow ([17c5d2f](https://github.com/go7studio/Go7-Workhorse/commit/17c5d2f1a92133dd4251676a36dbe6a7d816ca44))
+* prevent duplicate attachment inlining and recover from custom context overflow ([a2530e7](https://github.com/go7studio/Go7-Workhorse/commit/a2530e782eb27d593fc1663e12c37d25ebd8c64a))
+
 ## [0.8.16](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.15...v0.8.16) (2026-12-08)
 
 

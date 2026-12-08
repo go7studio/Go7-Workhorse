@@ -5567,6 +5567,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   session.customBotId ?? ("id" in custom ? custom.id : undefined),
                   session.contextWindow,
                 ),
+                {
+                  reserveChars:
+                    preface.length +
+                    text.length +
+                    Math.min((images ?? []).reduce((sum, img) => sum + (img.text?.length ?? 0), 0), 64_000) +
+                    32_000,
+                },
               ),
               mcpServers: runtimeMcpServers,
               securityPolicy: session.securityPolicy,

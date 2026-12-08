@@ -41,8 +41,18 @@ export function customHistoryCharCap(windowTokens?: number): number {
 }
 
 /** The messages a custom bot will see again. The context estimate uses this same slice. */
-export function customReplaySlice(messages: ChatMessage[], windowTokens?: number): CustomHistoryMessage[] {
-  return customChatHistory(messages, { maxChars: customHistoryCharCap(windowTokens) });
+export function customReplaySlice(
+  messages: ChatMessage[],
+  windowTokens?: number,
+  options?: { reserveChars?: number },
+): CustomHistoryMessage[] {
+  const baseCap = customHistoryCharCap(windowTokens);
+  const reserveChars = options?.reserveChars;
+  const maxChars =
+    typeof reserveChars === "number" && Number.isFinite(reserveChars) && reserveChars > 0
+      ? Math.max(4_000, Math.floor(baseCap * 0.75) - Math.floor(reserveChars))
+      : baseCap;
+  return customChatHistory(messages, { maxChars });
 }
 
 /**

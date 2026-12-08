@@ -316,6 +316,76 @@ export function isStreamIdleTimeoutError(error: unknown): boolean {
   return (error instanceof Error && error.name === "TimeoutError") || /custom model stream timed out/i.test(msg);
 }
 
+export function isContextLengthError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return /longer than the model'?s context length|maximum context length|context[_ ]length[_ ]exceeded|prompt is too long|too many tokens|exceeds? (?:the )?(?:max(?:imum)? )?context/i.test(
+    msg,
+  );
+}
+
+/**
+ * Offload remaining inlined attachment text onto disk paths, compact older
+ * in-turn tool messages, and drop the oldest replayed history turns so a
+ * custom HTTP turn that hit a context-length HTTP 400 can retry cleanly.
+ */
+export function shrinkMessagesForContextRetry(
+  messages: CustomChatMessage[],
+  baseMessageCount: number,
+  attempt: number,
+): { messages: CustomChatMessage[]; baseMessageCount: number; changed: boolean } {
+  let next = messages.map((m) => ({ ...m }));
+  let nextBase = Math.min(baseMessageCount, next.length);
+  let changed = false;
+
+  for (let i = 0; i < next.length; i += 1) {
+    const imgs = next[i]!.images;
+    if (!imgs?.length) continue;
+    let imagesChanged = false;
+    const updatedImages = imgs.map((img) => {
+      if (!img.text || img.directory || img.text.startsWith("Direct attention:")) return img;
+      if (img.sourcePath) {
+        imagesChanged = true;
+        return { ...img, kind: img.kind ?? ("file" as const), text: undefined };
+      }
+      if (attempt >= 2 && img.text.length > 4_000) {
+        imagesChanged = true;
+        return {
+          ...img,
+          text: `${img.text.slice(0, 4_000)}\n… [truncated ${img.text.length - 4_000} chars to fit model context]`,
+        };
+      }
+      return img;
+    });
+    if (imagesChanged) {
+      next[i] = { ...next[i]!, images: updatedImages };
+      changed = true;
+    }
+  }
+
+  if (next.length > nextBase) {
+    const beforeChars = transcriptChars(next);
+    const compacted = compactCustomTurnTranscript(next, nextBase, attempt === 1 ? 48_000 : 16_000);
+    if (compacted.length < next.length || transcriptChars(compacted) < beforeChars) {
+      next = compacted;
+      changed = true;
+    }
+  }
+
+  if (nextBase > 1) {
+    let drop = attempt === 1 ? Math.max(1, Math.ceil((nextBase - 1) / 2)) : nextBase - 1;
+    if (attempt === 1) {
+      while (drop < nextBase - 1 && next[drop]?.role === "assistant") drop += 1;
+    }
+    if (drop > 0) {
+      next = next.slice(drop);
+      nextBase -= drop;
+      changed = true;
+    }
+  }
+
+  return { messages: next, baseMessageCount: nextBase, changed };
+}
+
 function safetyPauseMessage(reason: SafetyPause): string {
   if (reason === "repeated-tools") {
     return "Workhorse paused because the same tool action kept returning the same result. Your work was not marked complete; adjust the request or send Continue to try a different approach.";
@@ -485,7 +555,7 @@ export class CustomSessionHost {
         ...(turnImages.length > 0 ? { images: turnImages } : {}),
       },
     ];
-    const baseMessageCount = messages.length;
+    let baseMessageCount = messages.length;
     const preface = customPrefaceForLimits(input.preface, input.mode, input.sandbox, input.computer);
     /*
      * The folder this turn works in, checked the way every other vendor host
@@ -518,6 +588,7 @@ export class CustomSessionHost {
     let previousContinuation = "";
     let malformedToolRetries = 0;
     let streamTimeoutRetries = 0;
+    let contextOverflowRetries = 0;
     let safetyPause: SafetyPause | null = null;
     // Every HTTP call in the tool loop is its own bill, and goes out on its own
     // tagged `request` so the store adds them. Folding them into one snapshot
@@ -652,10 +723,26 @@ export class CustomSessionHost {
             messages = compactCustomTurnTranscript(messages, baseMessageCount, this.safety.maxTranscriptChars);
             continue;
           }
+          if (isContextLengthError(error) && contextOverflowRetries < 2) {
+            contextOverflowRetries += 1;
+            const shrunk = shrinkMessagesForContextRetry(messages, baseMessageCount, contextOverflowRetries);
+            if (shrunk.changed) {
+              messages = shrunk.messages;
+              baseMessageCount = shrunk.baseMessageCount;
+              emit({
+                type: "thought",
+                sessionId: input.sessionId,
+                text: `\nInput exceeded the model context window (${msg}); trimmed older history and offloaded large file bytes to disk paths, retrying…`,
+                textMode: "delta",
+              });
+              continue;
+            }
+          }
           throw error;
         }
         malformedToolRetries = 0;
         streamTimeoutRetries = 0;
+        contextOverflowRetries = 0;
         if (!emittedRoundText && result.text) {
           text = text ? `${text}\n\n${result.text.trimStart()}` : result.text;
         }

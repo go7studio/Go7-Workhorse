@@ -347,6 +347,45 @@ function joinedRead(attachment: ChatImage, reads?: ReadonlyMap<string, string>):
   return parts.join("\n");
 }
 
+export const MAX_INLINE_ATTACHMENT_CHARS = 64_000;
+
+/**
+ * Cap total inlined text across attachments on a single custom HTTP message so
+ * multi-file folder drops do not blow the model context window. Overflow files
+ * that already live on disk keep a `Linked file ...` path reference instead.
+ */
+export function boundInlineAttachments(
+  images: readonly ChatImage[],
+  maxInlineChars = MAX_INLINE_ATTACHMENT_CHARS,
+): ChatImage[] {
+  let remaining = Math.max(0, maxInlineChars);
+  return images.map((attachment) => {
+    if (!attachment.text || attachment.directory || attachment.text.startsWith("Direct attention:")) {
+      return attachment;
+    }
+    if (attachment.text.length <= remaining) {
+      remaining -= attachment.text.length;
+      return attachment;
+    }
+    if (attachment.sourcePath) {
+      return { ...attachment, kind: attachment.kind ?? "file", text: undefined };
+    }
+    if (remaining >= 2_000) {
+      const kept = remaining;
+      remaining = 0;
+      return {
+        ...attachment,
+        text: `${attachment.text.slice(0, kept)}\n… [truncated ${attachment.text.length - kept} chars to fit model context]`,
+      };
+    }
+    remaining = 0;
+    return {
+      ...attachment,
+      text: `[omitted ${attachment.text.length} chars to fit model context]`,
+    };
+  });
+}
+
 function anthropicAttachmentBlocks(
   attachment: ChatImage,
   inputs?: Partial<ModelInputCapabilities>,
@@ -374,7 +413,7 @@ function anthropicAttachmentBlocks(
   }
   return [
     { type: "text", text: attachmentTextForModel(attachment, allowImages, joinedRead(attachment, reads)) },
-    ...(attachment.text ? [{ type: "text", text: attachment.text }] : []),
+    ...(attachment.directory && attachment.text ? [{ type: "text", text: attachment.text }] : []),
     ...(allowImages ? (attachment.derivedImages ?? []).filter((frame) => frame.data).map(imageBlock) : []),
   ];
 }
@@ -404,7 +443,7 @@ function openAiAttachmentBlocks(
   }
   return [
     { type: "text", text: attachmentTextForModel(attachment, allowImages, joinedRead(attachment, reads)) },
-    ...(attachment.text ? [{ type: "text", text: attachment.text }] : []),
+    ...(attachment.directory && attachment.text ? [{ type: "text", text: attachment.text }] : []),
     ...(allowImages
       ? (attachment.derivedImages ?? []).filter((frame) => frame.data).map((frame) => ({
           type: "image_url",
@@ -495,7 +534,9 @@ export function buildAnthropicBody(input: {
       }
       const blocks: Record<string, unknown>[] = [];
       if (item.text.trim()) blocks.push({ type: "text", text: item.text });
-      for (const image of item.images ?? []) blocks.push(...anthropicAttachmentBlocks(image, input.inputs, input.reads));
+      for (const image of boundInlineAttachments(item.images ?? [])) {
+        blocks.push(...anthropicAttachmentBlocks(image, input.inputs, input.reads));
+      }
       return { role: "user", content: blocks.length > 0 ? blocks : [{ type: "text", text: item.text || "" }] };
     });
   markPriorTurnCache(messages);
@@ -584,7 +625,9 @@ export function buildOpenAiBody(input: {
     }
     const parts: Record<string, unknown>[] = [];
     if (item.text.trim()) parts.push({ type: "text", text: item.text });
-    for (const image of item.images ?? []) parts.push(...openAiAttachmentBlocks(image, input.inputs, input.reads));
+    for (const image of boundInlineAttachments(item.images ?? [])) {
+      parts.push(...openAiAttachmentBlocks(image, input.inputs, input.reads));
+    }
     messages.push({
       role: "user",
       content: parts.length > 1 || (item.images?.length ?? 0) > 0 ? parts : item.text || "",

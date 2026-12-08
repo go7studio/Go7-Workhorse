@@ -185,7 +185,7 @@ import {
   projectForSpawn,
 } from "./project";
 import { isParentTakeoverTool, isWriteToolTitle, projectEdits, workerChangedFiles, writePathFromToolEvent } from "./project-edits";
-import { isGrokBotModel, isGrokBotName } from "./custom-http-identity";
+import { isGrokBotModel, isGrokBotName, isLocalCustomUrl } from "./custom-http-identity";
 import { workerCanReassign, workerCanRetry } from "./orchestration-ui";
 import { assessWorkerVerification, unverifiedResult, verificationFromExec } from "./worker-verify";
 import { GEMINI_LOGIN_REMOVED, isProviderId, providerById } from "./providers";
@@ -343,6 +343,7 @@ import {
   VENDOR_ENDED_UNFINISHED,
   applyJoinRateLimitRetry,
   isJoinAssistantTurn,
+  isLocalCustomSession,
   finishedAssignmentSpawnError,
   JOIN_MAX_ATTEMPTS,
   looksLikeJoinPrompt,
@@ -811,6 +812,24 @@ export type Store = AppState & {
   /** People sharing a project across desks through its journal. Not the crew tray. */
   team: TeamDeskApi;
 };
+
+function isLocalCustomTarget(
+  bots: readonly import("./types").CustomBot[],
+  hint: { provider?: string; model?: string; chat?: string; bot?: string },
+): boolean {
+  if (hint.provider && hint.provider !== "custom") return false;
+  const candidates = [hint.bot, hint.model, hint.chat]
+    .map((value) => (typeof value === "string" ? value.trim().toLowerCase() : ""))
+    .filter(Boolean);
+  if (candidates.length === 0) return false;
+  return bots.some((bot) => {
+    if (!isLocalCustomUrl(bot.baseUrl)) return false;
+    const names = [bot.id, bot.name, bot.model, ...(bot.models ?? [])]
+      .map((item) => item?.trim().toLowerCase())
+      .filter((item): item is string => Boolean(item));
+    return candidates.some((query) => names.includes(query));
+  });
+}
 
 type SendOptions = {
   replaceUserId?: string;
@@ -2188,7 +2207,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const summarizeLineup = useCallback((sessionId: string) => {
     const current = stateRef.current;
-    const prompt = buildLineupJoinPrompt(current.sessions, sessionId, current.usage);
+    const parentSession = current.sessions.find((item) => item.id === sessionId);
+    const prompt = buildLineupJoinPrompt(current.sessions, sessionId, current.usage, {
+      localModel: isLocalCustomSession(parentSession, current.settings.customBots),
+    });
     if (!prompt) return;
     sendRef.current(prompt, { sessionId, hideUser: true, joinAttempt: 1 });
   }, []);
@@ -4872,7 +4894,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const matchesWave =
               !item.joinLineupId || !latestParent?.lineup?.id || item.joinLineupId === latestParent.lineup.id;
             const rebuiltJoin = matchesWave
-              ? buildLineupJoinPrompt(latestSessions, session.id, stateRef.current.usage)
+              ? buildLineupJoinPrompt(latestSessions, session.id, stateRef.current.usage, {
+                  localModel: isLocalCustomSession(latestParent, stateRef.current.settings.customBots),
+                })
               : null;
             if (!rebuiltJoin) {
               flushing.current.delete(session.id);
@@ -7105,7 +7129,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               await replyAsk({ error: exposure === "external-runtime" ? "context_required" : "no parent chat to attach this subagent to" });
               return;
             }
-            const finishedAssignment = finishedAssignmentSpawnError(caller);
+            const localSpawn =
+              isLocalCustomSession(caller, latest.settings.customBots) ||
+              isLocalCustomTarget(latest.settings.customBots, payload);
+            const finishedAssignment = finishedAssignmentSpawnError(caller, { localModel: localSpawn });
             if (finishedAssignment) {
               await replyAsk({ error: finishedAssignment });
               return;
@@ -8019,7 +8046,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             // Folder/lease preparation awaited I/O. Cancellation may have
             // closed the assignment while this request was preparing.
             const currentParent = stateRef.current.sessions.find((item) => item.id === parent.id) ?? inboundHost;
-            const closedAssignment = currentParent ? finishedAssignmentSpawnError(currentParent) : "The parent chat no longer exists.";
+            const postIoBots = stateRef.current.settings.customBots;
+            const localPostIo =
+              isLocalCustomSession(currentParent, postIoBots) ||
+              (spec.provider === "custom" &&
+                Boolean(spec.customBotId && postIoBots.some((bot) => bot.id === spec.customBotId && isLocalCustomUrl(bot.baseUrl))));
+            const closedAssignment = currentParent
+              ? finishedAssignmentSpawnError(currentParent, { localModel: localPostIo })
+              : "The parent chat no longer exists.";
             if (closedAssignment) {
               await replyAsk({ error: closedAssignment });
               return;

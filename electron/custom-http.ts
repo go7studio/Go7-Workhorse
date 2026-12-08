@@ -8,7 +8,8 @@ import { inferCustomApi, type CustomApiKind } from "./custom-login";
 import { contextFromModelList, knownContextWindow as catalogContextWindow } from "../src/lib/provider-catalog";
 import fs from "node:fs";
 import path from "node:path";
-import { customHttpIdentityHeaders, grokBotShimDownMessage, isGrokBotUrl } from "../src/lib/custom-http-identity";
+import { customHttpIdentityHeaders, grokBotShimDownMessage, isLocalCustomUrl, isPrivateOrTailnetHost } from "../src/lib/custom-http-identity";
+export { isLocalCustomUrl, isPrivateOrTailnetHost };
 import { grokBotLoopbackApiKey, grokBotShimSecretsPath, parseGrokBotShimSecrets, type GrokBotShimSecrets } from "../src/lib/grok-bot-shim";
 import {
   customHttpTools,
@@ -976,34 +977,9 @@ export const CUSTOM_LOCAL_STREAM_IDLE_TIMEOUT_MS = 300_000;
 export const CUSTOM_LOCAL_LOAD_TIMEOUT_MS = 240_000;
 
 export function defaultStreamIdleTimeoutMs(baseUrl: string): number {
-  return isPrivateOrTailnetHost(baseUrl) && !isGrokBotUrl(baseUrl)
+  return isLocalCustomUrl(baseUrl)
     ? CUSTOM_LOCAL_STREAM_IDLE_TIMEOUT_MS
     : CUSTOM_STREAM_IDLE_TIMEOUT_MS;
-}
-
-export function isPrivateOrTailnetHost(baseUrl: string): boolean {
-  let host: string;
-  try {
-    host = new URL(baseUrl).hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  } catch {
-    return false;
-  }
-  if (!host) return false;
-  if (host === "localhost" || host === "::1" || host === "0.0.0.0") return true;
-  if (host.endsWith(".ts.net") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".lan")) {
-    return true;
-  }
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (!ipv4) return false;
-  const octets = ipv4.slice(1).map(Number);
-  if (octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
-  const [a, b] = octets;
-  if (a === 127 || a === 10) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  // Tailscale CGNAT (RFC 6598: 100.64.0.0/10)
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  return false;
 }
 
 function withTimeoutScope(

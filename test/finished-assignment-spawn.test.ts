@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { finishedAssignmentSpawnError, lineupJoinPrompt, queueOpenPlanResume } from "../src/lib/lineup";
+import { isLocalCustomUrl } from "../src/lib/custom-http-identity";
+import {
+  buildLineupJoinPrompt,
+  finishedAssignmentSpawnError,
+  isLocalCustomSession,
+  LINEUP_FINISHED_NOTICE,
+  lineupFinishedNotice,
+  lineupJoinPrompt,
+  MAX_FAILED_RECOVERY_WAVES,
+  MAX_LOCAL_FOLLOWUP_WAVES,
+  queueOpenPlanResume,
+} from "../src/lib/lineup";
 import { readyAfterCancel } from "../src/lib/plan";
-import type { PlanRun, Session } from "../src/lib/types";
+import type { CustomBot, PlanRun, Session } from "../src/lib/types";
 
 const parent = (patch: Partial<Session> = {}) => ({
   id: "parent", status: "idle", crewModes: ["orchestrate"],
@@ -13,8 +24,8 @@ const parent = (patch: Partial<Session> = {}) => ({
   ...patch,
 }) as Session;
 
-test("ordinary completed and failed checker joins cannot mint another wave", () => {
-  for (const status of ["completed", "failed", "cancelled"] as const) {
+test("ordinary completed and cancelled metered joins cannot mint another wave", () => {
+  for (const status of ["completed", "cancelled"] as const) {
     const session = parent();
     session.lineup!.rows[0]!.status = status;
     assert.match(finishedAssignmentSpawnError(session)!, /new user request/);
@@ -22,6 +33,47 @@ test("ordinary completed and failed checker joins cannot mint another wave", () 
     session.messages.push({ id: "join-reply", role: "assistant", text: "Checking FAIL again", createdAt: 6 });
     assert.match(finishedAssignmentSpawnError(session)!, /new user request/);
   }
+});
+
+test("failed, timed-out, and interrupted waves allow bounded recovery spawns until the ceiling resets", () => {
+  for (const status of ["failed", "timed-out", "interrupted"] as const) {
+    const session = parent();
+    session.lineup!.rows[0]!.status = status;
+    assert.equal(finishedAssignmentSpawnError(session), undefined);
+    session.status = "running";
+    assert.equal(finishedAssignmentSpawnError(session), undefined);
+  }
+
+  const capped = parent();
+  capped.lineup!.rows[0]!.status = "failed";
+  const notice = lineupFinishedNotice(capped.lineup);
+  for (let i = 0; i < MAX_FAILED_RECOVERY_WAVES; i++) {
+    capped.messages.push({ id: `n_${i}`, role: "system", text: notice, createdAt: 10 + i });
+    assert.equal(finishedAssignmentSpawnError(capped), undefined);
+  }
+  capped.messages.push({ id: "n_over", role: "system", text: notice, createdAt: 20 });
+  assert.match(finishedAssignmentSpawnError(capped)!, /new user request/);
+
+  capped.messages.push({ id: "ask2", role: "user", text: "Retry with narrower scope", createdAt: 30 });
+  assert.equal(finishedAssignmentSpawnError(capped), undefined);
+});
+
+test("local custom models allow bounded follow-up spawns on completed or failed joins, but not cancelled or paused", () => {
+  const completed = parent();
+  assert.equal(finishedAssignmentSpawnError(completed, { localModel: true }), undefined);
+  for (let i = 0; i < MAX_LOCAL_FOLLOWUP_WAVES; i++) {
+    completed.messages.push({ id: `lw_${i}`, role: "system", text: LINEUP_FINISHED_NOTICE, createdAt: 10 + i });
+    assert.equal(finishedAssignmentSpawnError(completed, { localModel: true }), undefined);
+  }
+  completed.messages.push({ id: "lw_over", role: "system", text: LINEUP_FINISHED_NOTICE, createdAt: 30 });
+  assert.match(finishedAssignmentSpawnError(completed, { localModel: true })!, /new user request/);
+
+  const cancelled = parent();
+  cancelled.lineup!.rows[0]!.status = "cancelled";
+  assert.match(finishedAssignmentSpawnError(cancelled, { localModel: true })!, /cancelled/);
+
+  const paused = parent({ planRun: { status: "paused" } as Session["planRun"] });
+  assert.match(finishedAssignmentSpawnError(paused, { localModel: true })!, /while the plan is running/);
 });
 
 test("new user work and initial parallel dispatch remain allowed", () => {
@@ -45,8 +97,56 @@ test("explicit mission continuation survives completion but not cancellation", (
   assert.match(finishedAssignmentSpawnError(cancelled)!, /cancelled/);
 });
 
-test("ordinary join instructions stop the checker recursion", () => {
-  assert.match(lineupJoinPrompt(parent().lineup), /Do not spawn another worker or checker/);
+test("ordinary join instructions stop remote checker recursion but allow failed retries and local follow-up", () => {
+  const doneLineup = parent().lineup!;
+  assert.match(lineupJoinPrompt(doneLineup), /Do not spawn another worker or checker/);
+  assert.match(
+    lineupJoinPrompt(doneLineup, { localModel: true }),
+    /may spawn a focused follow-up worker on this local model/,
+  );
+
+  const failedSession = parent();
+  failedSession.lineup!.rows[0]!.status = "timed-out";
+  assert.match(
+    buildLineupJoinPrompt([failedSession], failedSession.id) ?? "",
+    /may re-spawn or retry unfinished slices/,
+  );
+
+  const cancelledSession = parent();
+  cancelledSession.lineup!.rows = [
+    { childId: "w1", title: "Done slice", slice: "done", folder: "project", vendor: "Custom", status: "completed", startedAt: 2, finishedAt: 4 },
+    { childId: "w2", title: "Stopped slice", slice: "stopped", folder: "project", vendor: "Custom", status: "cancelled", startedAt: 2, finishedAt: 4 },
+  ];
+  assert.match(
+    buildLineupJoinPrompt([cancelledSession], cancelledSession.id, undefined, { localModel: true }) ?? "",
+    /Do not spawn another worker or checker/,
+  );
+
+  for (let i = 0; i <= MAX_FAILED_RECOVERY_WAVES; i++) {
+    failedSession.messages.push({ id: `cap_${i}`, role: "system", text: LINEUP_FINISHED_NOTICE, createdAt: 10 + i });
+  }
+  assert.match(
+    buildLineupJoinPrompt([failedSession], failedSession.id) ?? "",
+    /Do not spawn another worker or checker/,
+  );
+});
+
+test("isLocalCustomUrl and isLocalCustomSession detect loopback, LAN, and Tailscale bots but exclude Grok Bot and cloud APIs", () => {
+  assert.equal(isLocalCustomUrl("http://100.83.249.65:11434/v1"), true);
+  assert.equal(isLocalCustomUrl("http://127.0.0.1:11434/v1"), true);
+  assert.equal(isLocalCustomUrl("http://127.0.0.1:8787"), false);
+  assert.equal(isLocalCustomUrl("https://api.deepseek.com/v1"), false);
+
+  const bots: CustomBot[] = [
+    { id: "spark", name: "DGX Spark", color: "#3b82f6", createdAt: 1, baseUrl: "http://100.83.249.65:11434/v1", model: "qwen4-35b-a3b", apiKey: "k", api: "openai-completions", contextWindow: 262144, enabled: true },
+    { id: "cloud", name: "DeepSeek Cloud", color: "#10b981", createdAt: 1, baseUrl: "https://api.deepseek.com/v1", model: "deepseek-v4", apiKey: "k", api: "openai-completions", contextWindow: 128000, enabled: true },
+    { id: "grokbot", name: "Grok Bot", color: "#f59e0b", createdAt: 1, baseUrl: "http://127.0.0.1:8787/v1", model: "grok-bot", apiKey: "k", api: "openai-completions", contextWindow: 128000, enabled: true },
+  ];
+  assert.equal(isLocalCustomSession({ provider: "custom", customBotId: "spark", model: "qwen4-35b-a3b" }, bots), true);
+  assert.equal(isLocalCustomSession({ provider: "custom", model: "qwen4-35b-a3b" }, bots), true);
+  assert.equal(isLocalCustomSession({ provider: "custom", customBotId: "cloud", model: "deepseek-v4" }, bots), false);
+  assert.equal(isLocalCustomSession({ provider: "custom", customBotId: "grokbot", model: "grok-bot" }, bots), false);
+  assert.equal(isLocalCustomSession({ provider: "grok", model: "grok-4.7" }, bots), false);
 });
 
 test("a live orchestrator can cancel Astra workers and spawn replacements in one turn", () => {

@@ -1,17 +1,63 @@
 import { OBJECTIVE_ASK_RULE } from "./ask-default";
 import { enqueuePrompt } from "./chats";
+import { isLocalCustomUrl } from "./custom-http-identity";
 import { uid } from "./id";
 import { redactText } from "./learning-redact";
 import { boundWorkerReport, crewHasParentTakeover, missionCapError, normalizeMissionIteration, normalizePathAllowlist, normalizeWorkerFindings, parseWorkerFindings, withSubagentStatus, workerNameFromTitle, workerTaskTitle } from "./subagents";
-import type { AgentRun, AgentVerification, ChatMessage, DeskLineup, DeskLineupRow, DeskLineupRowStatus, McpExposureProfile, MissionIteration, Session, UsageEvent, WorkerFinding } from "./types";
+import type { AgentRun, AgentVerification, ChatMessage, CustomBot, DeskLineup, DeskLineupRow, DeskLineupRowStatus, McpExposureProfile, MissionIteration, Session, UsageEvent, WorkerFinding } from "./types";
 import { formatSpendLine, sessionSpend } from "./usage";
 import { isVendorEmptyReply, isVendorRateLimitError, vendorEmptyReply } from "./vendor-bridge";
 import { formatVerificationJoinLine } from "./worker-verify";
 
 export const LINEUP_FINISHED_NOTICE = "All workers finished.";
+export const MAX_FAILED_RECOVERY_WAVES = 3;
+export const MAX_LOCAL_FOLLOWUP_WAVES = 8;
 
-/** A report join closes an ordinary assignment; it is not a new hiring request. */
-export function finishedAssignmentSpawnError(parent: Session): string | undefined {
+const LINEUP_WAVE_NOTICE_RE = /^(All workers finished\.|(?:No worker finished|\d+ of \d+ workers finished) · .+\.)$/;
+
+export function lineupHasFailedRows(lineup: DeskLineup | undefined): boolean {
+  return Boolean(
+    lineup?.rows.some(
+      (row) => row.status === "failed" || row.status === "timed-out" || row.status === "interrupted",
+    ),
+  );
+}
+
+export function isLocalCustomSession(
+  session: Pick<Session, "provider" | "customBotId" | "model"> | undefined,
+  customBots: readonly Pick<CustomBot, "id" | "baseUrl" | "model" | "models">[] | undefined,
+): boolean {
+  if (!session || session.provider !== "custom" || !customBots?.length) return false;
+  const byId = session.customBotId ? customBots.find((bot) => bot.id === session.customBotId) : undefined;
+  if (byId) return isLocalCustomUrl(byId.baseUrl);
+  const model = session.model?.trim();
+  if (!model) return false;
+  const byModel = customBots.find(
+    (bot) => bot.model === model || Boolean(bot.models?.includes(model)),
+  );
+  return byModel ? isLocalCustomUrl(byModel.baseUrl) : false;
+}
+
+function wavesSinceLastUserMessage(parent: Session): number {
+  let lastUserAt = 0;
+  for (const message of parent.messages) {
+    if (message.role === "user" && message.createdAt > lastUserAt) {
+      lastUserAt = message.createdAt;
+    }
+  }
+  return parent.messages.filter(
+    (message) =>
+      message.role === "system" &&
+      message.createdAt >= lastUserAt &&
+      LINEUP_WAVE_NOTICE_RE.test(message.text.trim()),
+  ).length;
+}
+
+/** A report join closes an ordinary metered assignment unless work failed or the desk runs locally. */
+export function finishedAssignmentSpawnError(
+  parent: Session,
+  options?: { localModel?: boolean },
+): string | undefined {
   const lineup = parent.lineup;
   const stopped = parent.agentRun?.status === "cancelled";
   if (!stopped && (!lineup || !lineupIsTerminal(lineup))) return undefined;
@@ -38,6 +84,11 @@ export function finishedAssignmentSpawnError(parent: Session): string | undefine
   if (parent.planRun?.status === "running") return undefined;
   if (!cancelled && (parent.crewModes?.includes("mission") ||
     (mission && mission.iteration < mission.maxIterations))) return undefined;
+  if (!cancelled) {
+    const priorWaves = wavesSinceLastUserMessage(parent);
+    if (options?.localModel && priorWaves <= MAX_LOCAL_FOLLOWUP_WAVES) return undefined;
+    if (lineupHasFailedRows(lineup) && priorWaves <= MAX_FAILED_RECOVERY_WAVES) return undefined;
+  }
   return "This assignment has finished or was cancelled. Report its results; do not hire another checker. A new user request is required to spawn more workers.";
 }
 
@@ -385,6 +436,8 @@ export function lineupJoinPrompt(
   options?: {
     continuePlan?: boolean;
     parentTookOver?: boolean;
+    localModel?: boolean;
+    recoveryExhausted?: boolean;
     usage?: UsageEvent[];
     missionCap?: string;
     /** Files each worker left changed, by child id, from git rather than from its report. */
@@ -462,11 +515,19 @@ export function lineupJoinPrompt(
       OBJECTIVE_ASK_RULE,
     );
   } else {
+    const hasFailed = lineupHasFailedRows(lineup);
+    const hasCancelled = Boolean(lineup?.rows.some((row) => row.status === "cancelled"));
+    const joinFollowUpRule =
+      hasFailed && !hasCancelled && !options?.missionCap && !options?.recoveryExhausted
+        ? "Some workers failed or stopped before finishing. You may re-spawn or retry unfinished slices (check each `why:` line and adjust or narrow the brief), or finish the remaining work yourself before reporting."
+        : options?.localModel && !hasCancelled && !options?.missionCap && !options?.recoveryExhausted
+          ? "All workers in this wave completed. If everything the user asked for is verified and done, report the combined result and stop; if required work from this request is still unfinished, you may spawn a focused follow-up worker on this local model."
+          : "This is a report join, not a new assignment. Do not spawn another worker or checker, even when a report says FAIL. Report unresolved findings and stop unless continuing an explicitly enabled Mission within its limits.";
     lines.push(
       // A MiniMax head twice said a slice it never spawned was one "the desk never started".
       `Those are all ${count} worker${count === 1 ? "" : "s"} this wave started. A slice you meant to start that is not listed was never spawned: say you did not start it, never that the desk dropped it.`,
       "Answer the user in your own words as this chat’s bot. Write one combined review of what the crew found.",
-      "This is a report join, not a new assignment. Do not spawn another worker or checker, even when a report says FAIL. Report unresolved findings and stop unless continuing an explicitly enabled Mission within its limits.",
+      joinFollowUpRule,
       JOIN_CHECK_RULE,
       "Start with blockers, then the rest. Name which worker found each item.",
       "When you say which bot or model did a slice, use its `ran on` line above. Do not name one from memory.",
@@ -1086,6 +1147,7 @@ export function buildLineupJoinPrompt(
   sessions: Session[],
   parentId: string,
   usage?: UsageEvent[],
+  options?: { localModel?: boolean },
 ): string | null {
   const parent = sessions.find((session) => session.id === parentId);
   if (!parent?.lineup || !lineupIsTerminal(parent.lineup)) return null;
@@ -1106,9 +1168,17 @@ export function buildLineupJoinPrompt(
     if (run?.conflictFiles?.length) conflicts[row.childId] = run.conflictFiles;
     if (run?.verification) verifications[row.childId] = run.verification;
   }
+  const localModel = options?.localModel === true;
+  const priorWaves = wavesSinceLastUserMessage(parent);
+  const hasFailed = lineupHasFailedRows(parent.lineup);
+  const recoveryExhausted = localModel
+    ? priorWaves > MAX_LOCAL_FOLLOWUP_WAVES
+    : hasFailed && priorWaves > MAX_FAILED_RECOVERY_WAVES;
   return lineupJoinPrompt(parent.lineup, {
     continuePlan: parent.planRun?.status === "running",
     parentTookOver: crewHasParentTakeover(sessions, parentId),
+    ...(localModel ? { localModel } : {}),
+    ...(recoveryExhausted ? { recoveryExhausted } : {}),
     ...(usage ? { usage } : {}),
     ...(missionCap ? { missionCap } : {}),
     ...(Object.keys(changed).length > 0 ? { changed } : {}),

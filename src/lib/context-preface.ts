@@ -29,6 +29,8 @@ export type DeskContext = {
   projectName?: string;
   sidebar: string;
   preview: string;
+  /** Active model ID serving this turn (authoritative when switching models mid-chat). */
+  model?: string;
   /** This parent's named workers only. Omitted on a worker chat. */
   crew?: string;
 };
@@ -39,6 +41,8 @@ export type PrefaceInput = {
   folders: string[];
   references: Array<Pick<LinkedReference, "kind" | "value" | "label">>;
   desk?: DeskContext;
+  /** Active model ID serving this turn when `desk` is omitted (e.g., ask/spawn paths). */
+  activeModel?: string;
   mode?: PermissionMode;
   sandbox?: SandboxProfile;
   computer?: ComputerSeat;
@@ -163,6 +167,12 @@ export function buildPolicyContext(
   return lines.join("\n");
 }
 
+export function activeModelContextLine(model: string | undefined): string {
+  const id = model?.trim() ?? "";
+  if (!id || id.toLowerCase() === "auto") return "";
+  return `Active model (this turn): ${id} (authoritative — overrides any earlier message in this chat about which model is serving).`;
+}
+
 export function buildDeskContext(desk: DeskContext, options?: { includePreview?: boolean }): string {
   const title = desk.title.trim() || "New chat";
   const includePreview = options?.includePreview !== false;
@@ -171,6 +181,8 @@ export function buildDeskContext(desk: DeskContext, options?: { includePreview?:
   lines.push(`- Title: ${title}`);
   if (desk.projectName?.trim()) lines.push(`- Project: ${desk.projectName.trim()}`);
   lines.push(`- Sidebar subtitle (under the title): ${desk.sidebar.trim() || "(none)"}`);
+  const activeModel = activeModelContextLine(desk.model);
+  if (activeModel) lines.push(`- ${activeModel}`);
   if (includePreview) lines.push(`- Preview (last message snippet): ${preview}`);
   if (desk.crew?.trim()) lines.push(`- ${desk.crew.trim()}`);
   if (includePreview) lines.push("If the user asks what the preview says, quote Preview. The sidebar subtitle is not the preview.");
@@ -186,10 +198,13 @@ export function capabilityFromPreface(preface: string | undefined): string {
 
 /** Current workspace and desk facts, without opening rules or replay history. */
 export function buildTurnContext(input: PrefaceInput): string {
-  return [
-    buildVendorPreface(input),
-    input.desk ? buildDeskContext(input.desk, { includePreview: input.surface !== "http" }) : "",
-  ]
+  const desk = input.desk
+    ? buildDeskContext(
+        { ...input.desk, model: input.desk.model ?? input.activeModel },
+        { includePreview: input.surface !== "http" },
+      )
+    : activeModelContextLine(input.activeModel);
+  return [buildVendorPreface(input), desk]
     .filter((item) => item.trim())
     .join("\n\n");
 }

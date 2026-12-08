@@ -97,6 +97,57 @@ export function sanitizeCustomHistoryMessages(
   return cleaned;
 }
 
+function offloadHistoryAttachment(image: ChatImage): ChatImage {
+  if (!image.text || image.directory || image.text.startsWith("Direct attention:")) {
+    return image;
+  }
+  if (image.sourcePath) {
+    return { ...image, kind: image.kind ?? ("file" as const), text: undefined };
+  }
+  if (image.text.length > 4_000) {
+    return {
+      ...image,
+      text: `${image.text.slice(0, 4_000)}\n… [truncated ${image.text.length - 4_000} chars in history]`,
+    };
+  }
+  return image;
+}
+
+/**
+ * Bound historical turns and offload earlier file bytes onto disk-path
+ * pointers for custom HTTP `sendMessage` requests so repeated folder drops
+ * cannot overflow the context window.
+ */
+export function customPromptHistorySlice(
+  messages: readonly { role: string; text?: string; kind?: string; images?: ChatImage[] }[],
+  windowTokens?: number,
+  options?: { reserveChars?: number },
+): SanitizedCustomHistoryMessage[] {
+  const spoken = sanitizeCustomHistoryMessages(messages).map((message) =>
+    message.images?.length
+      ? { ...message, images: message.images.map(offloadHistoryAttachment) }
+      : message,
+  );
+  const baseCap = customHistoryCharCap(windowTokens);
+  const reserveChars = options?.reserveChars;
+  const maxChars =
+    typeof reserveChars === "number" && Number.isFinite(reserveChars) && reserveChars > 0
+      ? Math.max(4_000, Math.floor(baseCap * 0.75) - Math.floor(reserveChars))
+      : baseCap;
+
+  let total = 0;
+  const kept: SanitizedCustomHistoryMessage[] = [];
+  for (let index = spoken.length - 1; index >= 0; index -= 1) {
+    const message = spoken[index]!;
+    const imgChars = (message.images ?? []).reduce((sum, img) => sum + (img.text?.length ?? 0) + 256, 0);
+    total += message.text.length + imgChars;
+    if (total > maxChars && kept.length > 0) break;
+    kept.unshift(message);
+  }
+  while (kept.length > 0 && kept[0]!.role === "assistant") kept.shift();
+  return kept;
+}
+
 export function customChatHistory(
   messages: ChatMessage[],
   options?: { maxChars?: number },

@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.15](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.14...v0.8.15) (2026-12-08)
+
+
+### Bug Fixes
+
+* keep the transcript still while the composer grows ([b151da2](https://github.com/go7studio/Go7-Workhorse/commit/b151da2ef9e1a518dc83320b15d20633d4b9dfe8))
+* keep the transcript still while the composer grows ([4e0b59b](https://github.com/go7studio/Go7-Workhorse/commit/4e0b59b4b26dfce309ee54a6ca08c90905fcd614))
+
 ## [0.8.14](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.13...v0.8.14) (2026-12-07)
 
 

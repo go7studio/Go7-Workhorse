@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   CustomSessionHost,
   TOKEN_LIMIT_TOOL_NUDGE,
@@ -18,8 +19,9 @@ import {
   buildOpenAiBody,
   defaultStreamIdleTimeoutMs,
 } from "../electron/custom-http";
-import { customHistoryCharCap, customReplaySlice } from "../src/lib/custom-history";
+import { customHistoryCharCap, customPromptHistorySlice, customReplaySlice } from "../src/lib/custom-history";
 import { isRetryableWorkerError } from "../src/lib/subagents";
+import { vendorFailedMessage } from "../src/lib/vendor-bridge";
 import type { ChatImage, ChatMessage } from "../src/lib/types";
 
 const SPARK_CONFIG = {
@@ -344,4 +346,86 @@ test("CustomSessionHost automatically recovers from HTTP 400 context-length erro
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
+});
+
+test("customPromptHistorySlice offloads historical file text onto disk paths, respects reserveChars, and starts on user", () => {
+  const fileAttachment: ChatImage = {
+    id: "hist-file-1",
+    name: "engine.ts",
+    mimeType: "text/plain",
+    kind: "file",
+    data: "",
+    text: "x".repeat(90_000),
+    sourcePath: "/tmp/attachments/prism-breaker/src/game/engine.ts",
+  };
+  const inlineOnlyFile: ChatImage = {
+    id: "hist-file-2",
+    name: "notes.txt",
+    mimeType: "text/plain",
+    kind: "file",
+    data: "",
+    text: "n".repeat(12_000),
+  };
+  const imageAttachment: ChatImage = {
+    id: "hist-img-1",
+    name: "screen.png",
+    mimeType: "image/png",
+    kind: "image",
+    data: "iVBORw0KGgo=",
+  };
+
+  const messages: ChatMessage[] = [
+    { id: "m0", role: "assistant", text: "stray leading assistant reply", createdAt: 1 },
+    { id: "m1", role: "user", text: "old folder drop", images: [fileAttachment, inlineOnlyFile], createdAt: 2 },
+    { id: "m2", role: "assistant", text: "a1: " + "y".repeat(25_000), createdAt: 3 },
+    { id: "m3", role: "user", text: "recent turn with shot", images: [imageAttachment], createdAt: 4 },
+    { id: "m4", role: "assistant", text: "recent answer", createdAt: 5 },
+    { id: "m5", role: "user", text: "continue", createdAt: 6 },
+  ];
+
+  const sliced = customPromptHistorySlice(messages, 16_000, { reserveChars: 15_000 });
+  assert.ok(sliced.length >= 2);
+  assert.equal(sliced[0]?.role, "user", "sliced history must start on user");
+  assert.equal(sliced.at(-1)?.text, "recent answer");
+
+  const fullSlice = customPromptHistorySlice(messages, 262_144);
+  const droppedRow = fullSlice.find((item) => item.text === "old folder drop");
+  assert.ok(droppedRow, "earlier user turn should remain when window fits");
+  assert.equal(droppedRow?.images?.[0]?.text, undefined, "historical file with sourcePath must offload bytes");
+  assert.equal(
+    droppedRow?.images?.[0]?.sourcePath,
+    "/tmp/attachments/prism-breaker/src/game/engine.ts",
+    "sourcePath must be preserved",
+  );
+  assert.ok(
+    (droppedRow?.images?.[1]?.text?.length ?? 0) < 4_200,
+    "historical in-memory file without sourcePath must be truncated",
+  );
+  const shotRow = fullSlice.find((item) => item.text === "recent turn with shot");
+  assert.equal(shotRow?.images?.[0]?.data, "iVBORw0KGgo=", "image attachments must remain intact");
+});
+
+test("join-turn failures use vendorFailedMessage instead of masking every error as a rate limit, and /compact auto-loads sidecar", () => {
+  const storePath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "lib", "store.tsx");
+  const storeSource = fs.readFileSync(storePath, "utf8");
+
+  assert.doesNotMatch(
+    storeSource,
+    /joinTurn\s*\?\s*vendorRateLimitNotice\(session\.provider\)/,
+    "join turns must not blindly mislabel HTTP 400 or other errors as rate limits",
+  );
+  assert.match(
+    vendorFailedMessage("custom", 'Custom model HTTP 400 — {"object":"error","message":"The input (433284 tokens) is longer than the model\'s context length"}'),
+    /Custom agent failed: Custom model HTTP 400/,
+  );
+  assert.equal(
+    vendorFailedMessage("custom", "Custom model HTTP 429: rate limited"),
+    "Custom hit a request rate limit — too many calls at once, not the weekly leftover.",
+  );
+
+  const compactIdx = storeSource.indexOf('if (match?.run === "compact")');
+  const guardIdx = storeSource.indexOf("if (transcriptStillOnDisk(session))", compactIdx);
+  const loadIdx = storeSource.indexOf(".loadTranscript(session.id)", guardIdx);
+  const fallbackIdx = storeSource.indexOf("createPortableCheckpoint(session.messages", compactIdx);
+  assert.ok(compactIdx > 0 && guardIdx > compactIdx && loadIdx > guardIdx && loadIdx < fallbackIdx);
 });

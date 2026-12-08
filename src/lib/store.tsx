@@ -43,7 +43,7 @@ import { landingSettled, transcriptLandingGap } from "./transcript-scroll";
 import { looksLikePaneMedia } from "./pane-media";
 import { applyGoalIdleAndQueue, isWorkhorseGoalControl, isWorkhorseGoalIntent, parseGoalInput, parseGrokGoalLine } from "./goal";
 import { nextGoalForSend, planHaltForward, prepareVendorSend, shouldIgnoreRedirectedCancel, vendorTerminalAction } from "./vendor-send";
-import { customReplaySlice, sanitizeCustomHistoryMessages } from "./custom-history";
+import { customPromptHistorySlice, customReplaySlice } from "./custom-history";
 import { uid } from "./id";
 import {
   archiveChat,
@@ -504,7 +504,6 @@ import {
   turnEndedWithoutProse,
   turnWorkedAfterAssistant,
   vendorFailedMessage,
-  vendorRateLimitNotice,
   vendorSendTarget,
 } from "./vendor-bridge";
 import { cursorUsageLane } from "./cursor-lane";
@@ -3510,18 +3509,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const snapshot = stateRef.current;
         const session = snapshot.sessions.find((item) => item.id === snapshot.activeSessionId);
         if (!session) return;
-        /*
-         * Compaction rewrites a chat down to a summary and drops what it
-         * summarised. A chat whose rows are still in its sidecar holds only part
-         * of itself, so compacting now would summarise the part and cut the
-         * pointer to the rest. Opening the chat merges them back; this only
-         * fires when that merge has not happened or did not work.
-         */
-        if (transcriptStillOnDisk(session)) {
+        const noteSidecarUnavailable = (sessionId: string) => {
           setState((latest) => ({
             ...latest,
             sessions: latest.sessions.map((item) =>
-              item.id === session.id
+              item.id === sessionId
                 ? {
                     ...item,
                     messages: [...item.messages, {
@@ -3533,14 +3525,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 : item,
             ),
           }));
-          return;
-        }
-        if (session.provider !== "grok") {
-          const checkpoint = createPortableCheckpoint(session.messages, note);
+        };
+        const applyPortableCompaction = (
+          sessionId: string,
+          checkpoint: ReturnType<typeof createPortableCheckpoint>,
+          sourceMessages?: ChatMessage[],
+          replaceWithMerged = false,
+        ) => {
           setState((latest) => ({
             ...latest,
             sessions: latest.sessions.map((item) => {
-              if (item.id !== session.id) return item;
+              if (item.id !== sessionId) return item;
               if (!checkpoint) {
                 return {
                   ...item,
@@ -3550,7 +3545,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   }],
                 };
               }
-              const visible = item.messages.filter((message) =>
+              const countSource = sourceMessages ?? item.messages;
+              const visible = countSource.filter((message) =>
                 !message.kind && (message.role === "user" || message.role === "assistant") &&
                 (message.text.trim() || (message.images?.length ?? 0) > 0));
               const outcome = applyCompactOutcome({
@@ -3563,6 +3559,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 usage: latest.usage,
               });
               const compactId = uid("msg");
+              const nextMessages = replaceWithMerged && sourceMessages ? sourceMessages : item.messages;
               return {
                 ...item,
                 contextCheckpoint: checkpoint,
@@ -3574,7 +3571,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   text: checkpoint.summary,
                   throughMessageId: checkpoint.throughMessageId,
                 }),
-                messages: [...item.messages, {
+                ...(replaceWithMerged && sourceMessages
+                  ? { transcriptSidecar: undefined, transcriptOffloaded: undefined }
+                  : {}),
+                messages: [...nextMessages, {
                   id: compactId, role: "system" as const, kind: "compact" as const,
                   text: `Workhorse compacted ${checkpoint.omittedMessages} earlier messages into a portable checkpoint${note ? ` · kept: ${note}` : ""}.`,
                   createdAt: Date.now(),
@@ -3582,6 +3582,47 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               };
             }),
           }));
+        };
+        /*
+         * Compaction rewrites a chat down to a summary and drops what it
+         * summarised. A chat whose rows are still in its sidecar holds only part
+         * of itself, so load the sidecar before computing the checkpoint rather
+         * than leaving long active chats unable to compact.
+         */
+        if (transcriptStillOnDisk(session)) {
+          if (session.provider !== "grok" && window.workhorse?.loadTranscript) {
+            void window.workhorse
+              .loadTranscript(session.id)
+              .then((sidecar) => {
+                const live = stateRef.current.sessions.find((item) => item.id === session.id);
+                if (!live) return;
+                if (!sidecar) {
+                  noteSidecarUnavailable(session.id);
+                  return;
+                }
+                const merged = mergeTranscriptRows(live.messages, sidecar);
+                if (!merged) {
+                  noteSidecarUnavailable(session.id);
+                  return;
+                }
+                const checkpoint = createPortableCheckpoint(merged, note);
+                const tailHasBoundary =
+                  Boolean(checkpoint) &&
+                  transcriptTailStaysInline(live.messages) &&
+                  live.messages.some((message) => message.id === checkpoint?.throughMessageId);
+                applyPortableCompaction(session.id, checkpoint, merged, !tailHasBoundary);
+              })
+              .catch(() => {
+                noteSidecarUnavailable(session.id);
+              });
+            return;
+          }
+          noteSidecarUnavailable(session.id);
+          return;
+        }
+        if (session.provider !== "grok") {
+          const checkpoint = createPortableCheckpoint(session.messages, note);
+          applyPortableCompaction(session.id, checkpoint);
           return;
         }
         const project = snapshot.projects.find((item) => item.id === session.projectId);
@@ -4284,7 +4325,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const target = customEndpoint(custom, session.model || custom.model);
           const replay = messagesForPortableReplay(working, session.contextCheckpoint);
           const prior = options?.replaceUserId ? replay.slice(0, -1) : replay;
-          const history = sanitizeCustomHistoryMessages(prior);
+          const history = customPromptHistorySlice(
+            prior,
+            contextWindowFor(
+              "custom",
+              session.model || custom.model,
+              target.contextWindow ?? custom.contextWindow,
+              session.customBotId ?? ("id" in custom ? custom.id : undefined),
+              session.contextWindow,
+            ),
+            {
+              reserveChars:
+                promptInput.preface.length +
+                promptText.length +
+                Math.min((images ?? []).reduce((sum, img) => sum + (img.text?.length ?? 0), 0), 64_000) +
+                32_000,
+            },
+          );
           const result = await window.workhorse.customPrompt({
             sessionId: session.id,
             projectId: session.projectId ?? undefined,
@@ -4545,11 +4602,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                       entry.id === assistantId
                         ? {
                             ...entry,
-                            text:
-                              entry.text ||
-                              (joinTurn
-                                ? vendorRateLimitNotice(session.provider)
-                                : vendorFailedMessage(session.provider, message)),
+                            text: entry.text || vendorFailedMessage(session.provider, message),
                           }
                         : entry,
                     ),

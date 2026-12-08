@@ -303,3 +303,89 @@ test("Pass 3 UI components and CSS expose verify badges, ReassignMenu, and Vendo
   assert.match(popout, /ReassignMenu/);
   assert.match(popout, /formatVerificationBadge/);
 });
+
+test("assessWorkerVerification matches split compound verify commands and lineupJoinPrompt includes Mission pass and paths", () => {
+  const compoundVerify =
+    'node -e "const s=require(\'fs\').readFileSync(\'games/block-breaker/index.html\',\'utf8\');console.log(s.length)" && cd /repo && node tools/verify.js 2>&1 | tail -12';
+
+  const splitMessages: ChatMessage[] = [
+    { id: "u1", role: "user", text: "Fold prism into block-breaker", createdAt: 1 },
+    {
+      id: "t1",
+      role: "assistant",
+      kind: "tool",
+      text: "run_command · completed",
+      toolDetail: 'node -e "const s=require(\'fs\').readFileSync(\'games/block-breaker/index.html\',\'utf8\');console.log(s.length)"',
+      toolStatus: "completed",
+      createdAt: 2,
+    },
+    {
+      id: "t2",
+      role: "assistant",
+      kind: "tool",
+      text: "run_command · completed",
+      toolDetail: "cd /repo && node tools/verify.js 2>&1 | tail -45",
+      toolStatus: "completed",
+      createdAt: 3,
+    },
+  ];
+  assert.equal(assessWorkerVerification(splitMessages, compoundVerify, 500)?.status, "passed");
+
+  // Missing the second meaningful clause must still return null.
+  assert.equal(assessWorkerVerification(splitMessages.slice(0, 2), compoundVerify, 500), null);
+
+  // Echoing a clause never counts as verification.
+  const echoedOnly: ChatMessage[] = [
+    splitMessages[0]!,
+    splitMessages[1]!,
+    {
+      id: "t3",
+      role: "assistant",
+      kind: "tool",
+      text: 'Bash — echo "node tools/verify.js"',
+      toolDetail: 'echo "node tools/verify.js"',
+      toolStatus: "completed",
+      createdAt: 4,
+    },
+  ];
+  assert.equal(assessWorkerVerification(echoedOnly, compoundVerify, 500), null);
+
+  const missionLineup: DeskLineup = {
+    id: "line_m1",
+    startedAt: 10,
+    userText: "Continue fold",
+    folder: "/repo",
+    mission: {
+      id: "mission_abc",
+      mode: "adaptive",
+      phase: "review",
+      objective: "Fold prism",
+      acceptanceCriteria: ["Tests pass"],
+      iteration: 2,
+      maxIterations: 4,
+      previousWorkerIds: ["w_old"],
+    },
+    rows: [
+      {
+        childId: "sess_w2",
+        title: "Wren 2 · Fold prism",
+        slice: "Fold prism",
+        folder: "/repo",
+        status: "completed",
+        vendor: "custom",
+        model: "qwen4-35b-a3b",
+        startedAt: 10,
+        finishedAt: 20,
+        report: "Done.",
+      },
+    ],
+  };
+  const join = lineupJoinPrompt(missionLineup, {
+    ownedPaths: { sess_w2: ["games/block-breaker/index.html"] },
+  });
+  assert.match(
+    join,
+    /- Mission: mission_abc, pass 2 of 4 \(for workhorse_continue_mission use previousWorkerIds: \["sess_w2"\], previousPass: 2\)/,
+  );
+  assert.match(join, /^paths: games\/block-breaker\/index\.html$/m);
+});

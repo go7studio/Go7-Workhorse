@@ -446,6 +446,8 @@ export function lineupJoinPrompt(
     conflicts?: Record<string, string[]>;
     /** Recorded verifyCommand results keyed by child session id. */
     verifications?: Record<string, AgentVerification>;
+    /** Assigned file/folder path restrictions keyed by child session id. */
+    ownedPaths?: Record<string, string[]>;
   },
 ): string {
   const user = lineup?.userText?.trim() || "(unknown)";
@@ -455,12 +457,16 @@ export function lineupJoinPrompt(
     ? new Date(lineup.startedAt).toISOString()
     : "(unknown)";
   const count = lineup?.rows.length ?? 0;
+  const missionLine = lineup?.mission?.id
+    ? `- Mission: ${lineup.mission.id}, pass ${lineup.mission.iteration} of ${lineup.mission.maxIterations} (for workhorse_continue_mission use previousWorkerIds: [${(lineup.rows ?? []).map((row) => JSON.stringify(row.childId)).join(", ")}], previousPass: ${lineup.mission.iteration})`
+    : "";
   const lines = [
     "ORCHESTRATION CALL",
     `- User: “${user}”`,
     `- Lineup: ${id}`,
     `- Folder: ${folder}`,
     `- Dispatched: ${started}, ${count} worker${count === 1 ? "" : "s"}`,
+    ...(missionLine ? [missionLine] : []),
     "",
     "REPORTS",
   ];
@@ -485,6 +491,10 @@ export function lineupJoinPrompt(
     const conflicts = options?.conflicts?.[row.childId] ?? [];
     if (conflicts.length > 0) {
       lines.push(`conflicts: ${conflicts.join(", ")}`);
+    }
+    const owned = options?.ownedPaths?.[row.childId] ?? [];
+    if (owned.length > 0) {
+      lines.push(`paths: ${owned.join(", ")}`);
     }
     const verifyLine = formatVerificationJoinLine(options?.verifications?.[row.childId]);
     if (verifyLine) {
@@ -1160,6 +1170,7 @@ export function buildLineupJoinPrompt(
   const changed: Record<string, string[]> = {};
   const conflicts: Record<string, string[]> = {};
   const verifications: Record<string, AgentVerification> = {};
+  const ownedPaths: Record<string, string[]> = {};
   for (const row of parent.lineup.rows) {
     const run = sessions.find((session) => session.id === row.childId)?.agentRun;
     if (row.correlationId && run?.correlationId && row.correlationId !== run.correlationId) continue;
@@ -1167,6 +1178,7 @@ export function buildLineupJoinPrompt(
     if (files.length > 0) changed[row.childId] = files;
     if (run?.conflictFiles?.length) conflicts[row.childId] = run.conflictFiles;
     if (run?.verification) verifications[row.childId] = run.verification;
+    if (run?.paths?.length) ownedPaths[row.childId] = run.paths;
   }
   const localModel = options?.localModel === true;
   const priorWaves = wavesSinceLastUserMessage(parent);
@@ -1184,6 +1196,7 @@ export function buildLineupJoinPrompt(
     ...(Object.keys(changed).length > 0 ? { changed } : {}),
     ...(Object.keys(conflicts).length > 0 ? { conflicts } : {}),
     ...(Object.keys(verifications).length > 0 ? { verifications } : {}),
+    ...(Object.keys(ownedPaths).length > 0 ? { ownedPaths } : {}),
   });
 }
 

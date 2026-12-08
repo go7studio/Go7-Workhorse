@@ -495,6 +495,15 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
         computer: { type: "boolean", description: "Omit to keep Computer inheritance; false leaves Computer off on the next wave" },
         isolation: { type: "string", description: "worktree or shared" },
         folder: { type: "string", description: "Optional absolute working folder" },
+        paths: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional replacement file/folder path scope for the next pass; omit to inherit prior pass paths, pass [] to lift restrictions",
+        },
+        verifyCommand: {
+          type: "string",
+          description: "Optional replacement verification command for the next pass",
+        },
         route: { type: "string", description: "Omit to keep the prior brain; auto, quick, balanced, or deep opts into routing" },
       },
       required: ["previousWorkerIds", "previousPass", "remainingWork"],

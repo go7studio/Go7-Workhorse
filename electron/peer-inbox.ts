@@ -152,6 +152,7 @@ export type PeerAsk = {
   capabilities?: string[];
   tools?: string[];
   constraints?: string[];
+  paths?: string[];
   doneWhen?: string;
   verifyCommand?: string;
   exclude?: string[];

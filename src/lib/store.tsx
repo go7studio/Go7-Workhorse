@@ -8760,7 +8760,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                     const exec = await window.workhorse.runVerifyCommand({
                       command: assignedVerifyCommand,
                       cwd: childCwd,
-                      timeoutMs: 30_000,
+                      timeoutMs: 180_000,
                     });
                     verification = verificationFromExec(assignedVerifyCommand, exec);
                   } finally {

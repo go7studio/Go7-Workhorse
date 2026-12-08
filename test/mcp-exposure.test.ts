@@ -786,6 +786,49 @@ test("adaptive mission continuation reconciles raw phase, inherits its folder an
     assert.equal(reroutedSpawn?.provider, undefined);
     assert.equal(reroutedSpawn?.model, undefined);
     assert.equal(reroutedSpawn?.effort, undefined);
+
+    spawned = undefined;
+    const namedAndRescoped = (await handleWorkhorseRpc({
+      jsonrpc: "2.0",
+      id: 613,
+      method: "tools/call",
+      params: {
+        name: "workhorse_continue_mission",
+        arguments: {
+          previousWorkerIds: ["Wren"],
+          previousPass: 1,
+          remainingWork: "Patch the shared arcade shell next.",
+          paths: ["games/shared/arcade-ui.js", "PRISM_ANALYSIS.md"],
+          verifyCommand: "node tools/verify.js",
+          fromSessionId: "parent_chat",
+        },
+      },
+    })) as { error?: { message?: string } };
+    assert.equal(namedAndRescoped.error, undefined, namedAndRescoped.error?.message);
+    const rescopedSpawn = spawned as unknown as import("../electron/peer-inbox").PeerAsk | undefined;
+    assert.deepEqual(rescopedSpawn?.missionIteration?.previousWorkerIds, ["worker_pass_1"]);
+    assert.deepEqual(rescopedSpawn?.paths, ["games/shared/arcade-ui.js", "PRISM_ANALYSIS.md"]);
+    assert.equal(rescopedSpawn?.verifyCommand, "node tools/verify.js");
+
+    spawned = undefined;
+    const unrestricted = (await handleWorkhorseRpc({
+      jsonrpc: "2.0",
+      id: 614,
+      method: "tools/call",
+      params: {
+        name: "workhorse_continue_mission",
+        arguments: {
+          previousWorkerIds: ["Wren · First pass"],
+          previousPass: 1,
+          remainingWork: "Open path scope completely.",
+          paths: [],
+          fromSessionId: "parent_chat",
+        },
+      },
+    })) as { error?: { message?: string } };
+    assert.equal(unrestricted.error, undefined, unrestricted.error?.message);
+    const unrestrictedSpawn = spawned as unknown as import("../electron/peer-inbox").PeerAsk | undefined;
+    assert.deepEqual(unrestrictedSpawn?.paths, []);
     const wrongTrace = (await handleWorkhorseRpc({
       jsonrpc: "2.0",
       id: 62,

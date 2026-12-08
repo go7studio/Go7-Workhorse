@@ -27,6 +27,59 @@ function turnMessages(
   return asked < 0 ? messages : messages.slice(asked + 1);
 }
 
+function splitCompoundCommand(command: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | "" = "";
+  let escaped = false;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && quote !== "'") {
+      current += ch;
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = "";
+      current += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "&" && command[i + 1] === "&") {
+      if (current.trim()) parts.push(current.trim());
+      current = "";
+      i += 1;
+      continue;
+    }
+    if (ch === ";") {
+      if (current.trim()) parts.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+
+function normalizeVerifyClause(clause: string): string {
+  let out = clause.trim();
+  // Strip display-only pipes and stderr redirections so `node tools/verify.js 2>&1 | tail -12`
+  // matches when the worker ran `node tools/verify.js 2>&1 | tail -45` or `node tools/verify.js`.
+  out = out.replace(/\s*\|\s*(?:tail|head)\b.*$/i, "").trim();
+  out = out.replace(/\s*(?:2>&1|1>&2)\s*$/g, "").trim();
+  return collapseSpace(out);
+}
+
 /**
  * Inspect tool records from the worker's current turn for an observed run of `verifyCommand`.
  * Returns `null` if no completed/failed matching tool run was observed.
@@ -41,8 +94,7 @@ export function assessWorkerVerification(
   const target = collapseSpace(command);
   if (!target) return null;
   const turn = turnMessages(messages);
-  let matchedStatus: "completed" | "failed" | "running" | null = null;
-  let matchedOutput: string | undefined;
+  const runs: Array<{ hay: string; status: "completed" | "failed" | "running"; output?: string }> = [];
   for (const msg of turn) {
     if (msg.kind !== "tool") continue;
     const line = splitToolLine(msg.text);
@@ -50,29 +102,70 @@ export function assessWorkerVerification(
     const rawCommand = extractRawExecuteCommand(line.title, line.status, line.detail, msg.toolDetail);
     if (isEchoOnlyCommand(rawCommand)) continue;
     const hay = collapseSpace(`${rawCommand} ${msg.toolDetail ?? ""} ${line.detail}`);
-    if (!hay.includes(target)) continue;
-    if (msg.toolStatus === "completed" || msg.toolStatus === "failed") {
-      matchedStatus = msg.toolStatus;
-      matchedOutput = clipOutputTail(msg.toolDetail ?? msg.text);
-    } else {
-      matchedStatus = "running";
-      matchedOutput = undefined;
+    const status =
+      msg.toolStatus === "completed" || msg.toolStatus === "failed" ? msg.toolStatus : "running";
+    runs.push({
+      hay,
+      status,
+      ...(status !== "running" ? { output: clipOutputTail(msg.toolDetail ?? msg.text) } : {}),
+    });
+  }
+
+  let matchedStatus: "completed" | "failed" | "running" | null = null;
+  let matchedOutput: string | undefined;
+  for (const run of runs) {
+    if (!run.hay.includes(target)) continue;
+    matchedStatus = run.status;
+    matchedOutput = run.output;
+  }
+  if (matchedStatus && matchedStatus !== "running") {
+    return matchedStatus === "completed"
+      ? { command, status: "passed", exitCode: 0, source: "worker-tool", checkedAt: now }
+      : {
+          command,
+          status: "failed",
+          ...(matchedOutput ? { output: matchedOutput } : {}),
+          source: "worker-tool",
+          checkedAt: now,
+        };
+  }
+  if (matchedStatus === "running") return null;
+
+  const clauses = splitCompoundCommand(command)
+    .map(normalizeVerifyClause)
+    .filter((clause) => Boolean(clause) && !/^cd\s+/i.test(clause));
+  if (clauses.length <= 1 && clauses[0] === target) return null;
+  if (clauses.length === 0) return null;
+
+  let anyFailedOutput: string | undefined;
+  let anyFailed = false;
+  for (const clause of clauses) {
+    let clauseStatus: "completed" | "failed" | "running" | null = null;
+    let clauseOutput: string | undefined;
+    for (const run of runs) {
+      if (!run.hay.includes(clause)) continue;
+      clauseStatus = run.status;
+      clauseOutput = run.output;
+    }
+    if (!clauseStatus || clauseStatus === "running") return null;
+    if (clauseStatus === "failed") {
+      anyFailed = true;
+      anyFailedOutput = clauseOutput;
     }
   }
-  if (!matchedStatus || matchedStatus === "running") return null;
-  if (matchedStatus === "completed") {
+  if (anyFailed) {
     return {
       command,
-      status: "passed",
-      exitCode: 0,
+      status: "failed",
+      ...(anyFailedOutput ? { output: anyFailedOutput } : {}),
       source: "worker-tool",
       checkedAt: now,
     };
   }
   return {
     command,
-    status: "failed",
-    ...(matchedOutput ? { output: matchedOutput } : {}),
+    status: "passed",
+    exitCode: 0,
     source: "worker-tool",
     checkedAt: now,
   };

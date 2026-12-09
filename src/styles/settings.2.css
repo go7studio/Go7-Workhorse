@@ -257,6 +257,16 @@
   justify-content: center;
 }
 
+.bot-knowledge-pane td.bk-score-cell {
+  overflow: visible;
+}
+
+.bot-knowledge-pane .bk-score-ring,
+.bot-knowledge-pane .bk-plan-ring,
+.bot-knowledge-pane .bot-knowledge-table td.bk-plan {
+  overflow: visible;
+}
+
 .bk-tier-slider {
   display: flex;
   flex: none;
@@ -360,6 +370,34 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.bot-knowledge-pane .bk-tier-vars {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--text-11);
+  font-weight: 450;
+  line-height: 1.35;
+  letter-spacing: 0;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+}
+
+.bot-knowledge-pane .bk-under-bar {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-11);
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.bot-knowledge-pane .bot-knowledge-table tr.below-bar {
+  outline: 1px dashed rgba(127, 127, 127, 0.45);
+  outline-offset: -1px;
 }
 
 .bot-knowledge-pane .bot-knowledge-table td.bk-plan {
@@ -670,6 +708,93 @@
   box-shadow: none;
 }
 
+/* Status sits under the pool name. Ready is quiet. A block names itself. */
+.bot-knowledge-pane .bk-call-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 1px;
+  font-size: var(--text-12);
+  font-weight: 620;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+}
+
+.bot-knowledge-pane .bk-call-mark i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.bot-knowledge-pane .bk-call-mark.is-warn {
+  color: var(--warn);
+}
+
+.bot-knowledge-pane .bk-call-mark.is-warn i {
+  background: var(--warn);
+}
+
+.bot-knowledge-pane .bk-call-mark.is-off {
+  color: var(--text-tertiary);
+}
+
+.bot-knowledge-pane .bk-call-mark.is-off i {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+
+/* The score control is a quiet mark, not a second button. Opening it floats
+   a card over the list and leaves the scroll where the person was. */
+.bot-knowledge-pane .bk-rubric-cog {
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+.bot-knowledge-pane .bk-rubric-cog:hover,
+.bot-knowledge-pane .bk-rubric-cog:focus-visible {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  border-color: transparent;
+}
+
+/* Fixed to the window, not the long list, so the card stays in view. */
+.bk-rubric-fore {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-sheet);
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 42%, transparent);
+}
+
+.bk-rubric-fore .bk-rubric-sheet {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 112px);
+  overflow: auto;
+  box-shadow: 0 24px 60px color-mix(in srgb, #000 42%, transparent);
+  animation: bk-rubric-settle 240ms var(--ease);
+}
+
+@keyframes bk-rubric-settle {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bk-rubric-fore .bk-rubric-sheet {
+    animation: none;
+  }
+}
+
 .bk-rubric-backdrop {
   position: absolute;
   z-index: var(--z-sheet);
@@ -693,6 +818,24 @@
   border-radius: var(--radius-14);
   box-shadow: none;
   animation: bk-rubric-sheet-in 200ms var(--ease);
+}
+
+/* Comes after the base backdrop so the card is centered on the window. */
+.bk-rubric-backdrop.bk-rubric-fore {
+  position: fixed;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--bg) 42%, transparent);
+}
+
+.bk-rubric-backdrop.bk-rubric-fore .bk-rubric-sheet {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  box-shadow: 0 24px 60px color-mix(in srgb, #000 42%, transparent);
+  animation: bk-rubric-settle 240ms var(--ease);
 }
 
 @keyframes bk-rubric-fade-in {

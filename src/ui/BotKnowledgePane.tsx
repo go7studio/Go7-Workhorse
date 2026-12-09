@@ -1,14 +1,13 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ORCHESTRATION_TASK_DOMAINS,
   botKnowledgeSnapshot,
-  domainIntelligenceBar,
 } from "../lib/domain-benchmark";
-import { activeRouteLoad } from "../lib/routing";
+import { activeRouteLoad, savedBotKnowledgeDepth } from "../lib/routing";
 import { useStore } from "../lib/store";
 import type { ProviderId, RoutingTaskTier, TaskDomain } from "../lib/types";
-import { isLocalEndpoint, leftoverForCard, measureRunDraws, planWindowChip } from "../lib/usage";
-import { watchVendorStatuses } from "../lib/watch";
+import { measureRunDraws } from "../lib/usage";
+import { botKnowledgeCallableTone, watchVendorStatuses } from "../lib/watch";
 import { BotKnowledgeRubricButton, BotKnowledgeRubricSheet, type RubricTarget } from "./BotKnowledgeRubric";
 import { FuelRing } from "./FuelRing";
 import { InfoTip } from "./InfoTip";
@@ -34,6 +33,36 @@ function rowMotionKey(row: { provider: string; model: string; customBotId?: stri
   return `${row.provider}:${row.model}:${row.customBotId ?? ""}`;
 }
 
+function plainPoints(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+function signedPoints(value: number): string {
+  if (value > 0) return `+${plainPoints(value)}`;
+  if (value < 0) return `\u2212${plainPoints(Math.abs(value))}`;
+  return "0";
+}
+
+/** Cost is stored as a positive deduction. Speed and plan keep the sign they add into considerate. */
+function tierVariableText(
+  points: { quality: number; cost: number; speed: number; plan: number },
+  considerate?: number,
+): string {
+  const cost = points.cost > 0 ? `\u2212${plainPoints(points.cost)}` : points.cost < 0 ? `+${plainPoints(Math.abs(points.cost))}` : "0";
+  const parts = [
+    `Quality ${plainPoints(points.quality)}`,
+    `Cost ${cost}`,
+    `Speed ${signedPoints(points.speed)}`,
+    `Plan ${signedPoints(points.plan)}`,
+  ];
+  if (considerate !== undefined) {
+    const total = considerate < 0 ? `\u2212${plainPoints(Math.abs(considerate))}` : plainPoints(considerate);
+    parts.push(`Considerate ${total}`);
+  }
+  return parts.join(" \u00b7 ");
+}
+
 function ScoreRing({ score, tone }: { score: number; tone: ProviderId }) {
   return (
     <span className="bk-score-ring">
@@ -50,24 +79,6 @@ function ScoreRing({ score, tone }: { score: number; tone: ProviderId }) {
   );
 }
 
-/** "Weekly: 6%" is already on the ring. The caption keeps the name only. */
-function planCaption(chip: string | undefined): string | undefined {
-  if (!chip) return undefined;
-  const text = chip
-    .split(" · ")
-    .map((part) => part.replace(/:\s*\d+%$/, "").trim())
-    .filter(Boolean)
-    .join(" · ");
-  return text || undefined;
-}
-
-function planPeriodWord(period: string): string {
-  if (period === "5h") return "5h";
-  if (period === "week") return "Week";
-  if (period === "month") return "Month";
-  return "Plan";
-}
-
 /** Usage rings are 104px, 8px stroke, 20px type. 80px keeps that ratio: stroke 6, type 15. */
 const PLAN_RING = 80;
 const PLAN_RING_STROKE = 6;
@@ -77,34 +88,44 @@ function PlanLeftover({
   visible,
   tone,
   pool,
-  under,
+  status,
+  statusTitle,
+  statusTone,
 }: {
   line: string;
   visible: string;
   tone: ProviderId;
   pool: string;
-  under?: string;
+  status: string;
+  statusTitle: string;
+  statusTone: "ready" | "warn" | "off";
 }) {
   const short = /^(\d+)% left · (5h|week|month|plan)$/.exec(visible);
   const long = /^(\d+)% left of this \w+'s plan overall/.exec(line);
-  const unloaded = /^(5h|week|month|plan) not loaded$/i.exec(visible);
   const leftover = short ? Number(short[1]) : long ? Number(long[1]) : null;
-  const period = short?.[2] ?? (unloaded ? unloaded[1].toLowerCase() : null);
   if (leftover === null) {
     return (
       <span className="bk-plan-ring is-unknown">
         <FuelRing size={PLAN_RING} stroke={PLAN_RING_STROKE} tone={tone} unknown label="?" title={line || "Plan not loaded"} />
         {pool ? <span className="bk-plan-pool">{pool}</span> : null}
-        {under || period ? <em>{under ?? planPeriodWord(period ?? "plan")}</em> : null}
+        <CallMark label={status} title={statusTitle} tone={statusTone} />
       </span>
     );
   }
-  const caption = under ?? planPeriodWord(period ?? "plan");
   return (
     <span className="bk-plan-ring">
       <FuelRing size={PLAN_RING} stroke={PLAN_RING_STROKE} tone={tone} value={leftover / 100} label={`${leftover}%`} title={line} />
       {pool ? <span className="bk-plan-pool">{pool}</span> : null}
-      {caption ? <em>{caption}</em> : null}
+      <CallMark label={status} title={statusTitle} tone={statusTone} />
+    </span>
+  );
+}
+
+function CallMark({ label, title, tone }: { label: string; title: string; tone: "ready" | "warn" | "off" }) {
+  return (
+    <span className={`bk-call-mark is-${tone}`} title={title}>
+      <i aria-hidden="true" />
+      {label}
     </span>
   );
 }
@@ -112,12 +133,12 @@ function PlanLeftover({
 export function BotKnowledgePane() {
   const store = useStore();
   const [domains, setDomains] = useState<TaskDomain[]>(["coding"]);
-  const [tier, setTier] = useState<RoutingTaskTier>("balanced");
   const [rubricTarget, setRubricTarget] = useState<RubricTarget | null>(null);
   const tbodyRef = useRef<HTMLTableSectionElement>(null);
   const rowRectsRef = useRef<Map<string, DOMRect>>(new Map());
   const { settings, grokPlan, codexPlan, claudePlan, cursorPlan, geminiPlan, customPlans, usage, watchPermits, watchDayMarks, sessions } =
     store;
+  const tier: RoutingTaskTier = savedBotKnowledgeDepth(settings.botKnowledge) ?? "balanced";
   const plans = useMemo(
     () => ({ grok: grokPlan, codex: codexPlan, claude: claudePlan, cursor: cursorPlan, gemini: geminiPlan, custom: customPlans }),
     [grokPlan, codexPlan, claudePlan, cursorPlan, geminiPlan, customPlans],
@@ -145,7 +166,22 @@ export function BotKnowledgePane() {
       }),
     [settings, statuses, plans, domains, tier, usage, watchPermits, loadKey, drawsKey],
   );
-  const bar = domainIntelligenceBar(tier);
+  useEffect(() => {
+    const open = (event: Event) => {
+      const label = String((event as CustomEvent<string>).detail ?? "").trim().toLowerCase();
+      if (!label) return;
+      const row = snapshot.models.find((item) => item.label.toLowerCase() === label);
+      if (!row) return;
+      setRubricTarget({
+        provider: row.provider,
+        model: row.model,
+        customBotId: row.customBotId,
+        label: row.label,
+      });
+    };
+    window.addEventListener("workhorse-open-rubric", open);
+    return () => window.removeEventListener("workhorse-open-rubric", open);
+  }, [snapshot.models]);
   const motionKey = `${domains.join(",")}:${tier}:${snapshot.models.map((row) => rowMotionKey(row)).join("|")}`;
 
   useLayoutEffect(() => {
@@ -223,7 +259,7 @@ export function BotKnowledgePane() {
               <span className="bk-filter-label">Depth</span>
               <InfoTip
                 label="Depth"
-                text="How much a pick may spend. Cheap takes a fast, cheaper bot. Balanced weighs the score and the cost together. Expensive holds out for a high score."
+                text="This is the depth Orchestrate uses. The numbers on each card are this setting's variables: quality, cost, speed, and plan. Cheap takes a fast, cheaper bot. Balanced weighs the score and the cost together. Expensive holds out for a high score."
               />
             </span>
             <label className="bk-tier-slider">
@@ -235,7 +271,7 @@ export function BotKnowledgePane() {
                 value={TIERS.findIndex((item) => item.id === tier)}
                 aria-label="Depth"
                 aria-valuetext={TIERS.find((item) => item.id === tier)?.label}
-                onChange={(event) => setTier(TIERS[Number(event.target.value)]?.id ?? "balanced")}
+                onChange={(event) => store.saveBotKnowledgeDepth(TIERS[Number(event.target.value)]?.id ?? "balanced")}
               />
               <span className="bk-tier-marks">
                 {TIERS.map((item) => (
@@ -262,21 +298,16 @@ export function BotKnowledgePane() {
             {snapshot.models.map((row) => {
               const key = rowMotionKey(row);
               const pool = row.loginLabel ?? "";
-              const local = row.provider === "custom" && isLocalEndpoint(settings.customBots.find((bot) => bot.id === row.customBotId)?.baseUrl);
-              const plan = leftoverForCard(
-                {
-                  focus: row.customBotId ? `bot:${row.customBotId}` : row.provider,
-                  provider: row.provider,
-                  key: row.provider === "cursor" ? row.model : (row.customBotId ?? row.provider),
-                },
-                plans,
-              );
-              const under = planCaption(planWindowChip(plan, { local, provider: row.provider }));
-              const callableLabel = row.callableLabel ?? (row.callable ? "Callable" : "Not callable");
+              const callableLabel = row.callableLabel ?? (row.callable ? "Ready" : "Off");
+              const callableDetail = row.callableDetail || callableLabel;
+              const callableTone = botKnowledgeCallableTone(callableLabel);
+              const underBar = (row.skip ?? "").startsWith("under the ");
               return (
-                <tr key={key} data-row-key={key} className={row.score < bar ? "below-bar" : "meets-bar"}>
+                <tr key={key} data-row-key={key} className={underBar ? "below-bar" : "meets-bar"}>
                   <td className="bk-name">
                     <span className="bk-model-label">{row.label}</span>
+                    {row.tierPoints ? <span className="bk-tier-vars">{tierVariableText(row.tierPoints, row.considerate)}</span> : null}
+                    {underBar ? <span className="bk-under-bar">Under the bar</span> : null}
                     {domains.length > 1 ? (
                       <span className="bk-row-domains" aria-label={`Domains: ${domains.map((id) => DOMAIN_LABEL[id]).join(", ")}`}>
                         {domains.map((id) => (
@@ -302,13 +333,17 @@ export function BotKnowledgePane() {
                         })
                       }
                     />
-                    <span className={`bk-callable-pill${row.callable ? " yes" : ""}`} title={callableLabel}>
-                      <i aria-hidden="true" />
-                      <span>{callableLabel}</span>
-                    </span>
                   </td>
                   <td className="bk-plan" aria-label={row.planLine}>
-                    <PlanLeftover line={row.planLine} visible={row.planVisibleLine ?? ""} tone={row.provider} pool={pool} under={under} />
+                    <PlanLeftover
+                      line={row.planLine}
+                      visible={row.planVisibleLine ?? ""}
+                      tone={row.provider}
+                      pool={pool}
+                      status={callableLabel}
+                      statusTitle={callableDetail}
+                      statusTone={callableTone}
+                    />
                   </td>
                 </tr>
               );

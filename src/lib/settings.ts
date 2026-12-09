@@ -484,7 +484,7 @@ export function normalizeSettings(raw: unknown): Settings {
     routing: normalizeRouting(record.routing),
     ...((): { botKnowledge?: ReturnType<typeof normalizeBotKnowledge> } => {
       const botKnowledge = normalizeBotKnowledge((record as { botKnowledge?: unknown }).botKnowledge);
-      return botKnowledge.byModel ? { botKnowledge } : {};
+      return botKnowledge.byModel || botKnowledge.depth ? { botKnowledge } : {};
     })(),
     skills: normalizeSkillDiscovery((record as { skills?: unknown }).skills),
     learning: normalizeLearning((record as { learning?: unknown }).learning),

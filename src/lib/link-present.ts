@@ -31,6 +31,7 @@ const ACTIVITY: Record<string, string> = {
   workhorse_find_bots: "Looked for a worker",
   workhorse_bot_knowledge: "Read bot knowledge",
   workhorse_query_capacity: "Checked capacity",
+  workhorse_token_usage: "Read token usage",
   workhorse_mcp_inventory: "Looked at connected tools",
   workhorse_list_projects: "Looked through projects",
   workhorse_list_agents: "Looked at who is available",

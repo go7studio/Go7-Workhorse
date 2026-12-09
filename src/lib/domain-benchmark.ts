@@ -1,5 +1,4 @@
 import {
-  botKnowledgeSortWeight,
   MANUAL_RUBRIC_SOURCE,
   resolveDomainBenchmarkScore,
   type BotKnowledgeSettings,
@@ -18,10 +17,13 @@ import {
   planUsageDeduction,
   rankRoutingCandidates,
   routingCandidatesForDesk,
+  routingPoolKey,
   routingProfileForModel,
   routingResetMs,
   routingSkipReason,
+  savedBotKnowledgeDepth,
   shortUsageDeduction,
+  tierVariablesForCandidate,
   weeklyDrawState,
   PLAN_USAGE_POINTS,
   SHORT_USAGE_POINTS,
@@ -49,6 +51,7 @@ import type {
 import { leftoverForCard, type RunDraws } from "./usage";
 import {
   botKnowledgeCallableCaption,
+  botKnowledgeCallableDetail,
   deskCallCatalog,
   deskCallRowForCatalogModel,
   deskRowForKey,
@@ -96,6 +99,11 @@ export type BotKnowledgeModelRow = {
   rank?: number;
   /** The number that order is sorted by. */
   considerate?: number;
+  /**
+   * This depth's variables. Cost is a positive deduction (the card shows it
+   * as a minus). Speed and plan are the signed terms added into considerate.
+   */
+  tierPoints?: { quality: number; cost: number; speed: number; plan: number };
   /** What a typical run on this desk costs at the model's list price: "$0.42". */
   runCost?: string;
   /** The price is the model's own published one, not its family tier's. */
@@ -110,6 +118,8 @@ export type BotKnowledgeModelRow = {
   /** Which vendor pool this row reads (Codex, Cursor · API, …). */
   loginLabel: string;
   callableLabel: string;
+  /** Full sentence for the status mark. The label itself stays one or two words. */
+  callableDetail: string;
   /** Selected task domains shown on this row (Bot knowledge multi-select). */
   rowDomains?: TaskDomain[];
   /** Short plan line for Settings (left · month/week/5h). */
@@ -249,7 +259,7 @@ function planFieldsForModel(
   row: Pick<RoutingCandidate, "provider" | "model" | "customBotId">,
   catalog: ReturnType<typeof deskCallCatalog>,
   customBotName?: string,
-): Pick<BotKnowledgeModelRow, "loginLabel" | "callable" | "callableLabel" | "planLine" | "planVisibleLine"> {
+): Pick<BotKnowledgeModelRow, "loginLabel" | "callable" | "callableLabel" | "callableDetail" | "planLine" | "planVisibleLine"> {
   const call = deskCallRowForCatalogModel(catalog, {
     provider: row.provider,
     model: row.model,
@@ -260,7 +270,8 @@ function planFieldsForModel(
   return {
     loginLabel,
     callable: Boolean(call?.canCall),
-    callableLabel: call ? botKnowledgeCallableCaption(call) : "Not callable",
+    callableLabel: call ? botKnowledgeCallableCaption(call) : "Off",
+    callableDetail: call ? botKnowledgeCallableDetail(call) : "Orchestrate will not elect this model.",
     planLine: call ? formatPlanLine(call) : "plan leftover not loaded yet",
     planVisibleLine: call ? formatPlanLineVisible(call, vendorPlan, input.spentPercent, input.now ?? Date.now()) : "plan not loaded",
   };
@@ -345,6 +356,22 @@ function sameRow(a: Pick<RoutingCandidate, "provider" | "model" | "customBotId">
   return a.provider === b.provider && a.model === b.model && (a.customBotId ?? "") === (b.customBotId ?? "");
 }
 
+function tierPointsOf(line: { quality: number; cost: number; speed: number; plan: number }): NonNullable<BotKnowledgeModelRow["tierPoints"]> {
+  return { quality: line.quality, cost: line.cost, speed: line.speed, plan: line.plan };
+}
+
+/** Callable rows that clear the bar, in the order this tier would pick, then everyone else. */
+function botKnowledgeBoardOrder(a: BotKnowledgeModelRow, b: BotKnowledgeModelRow): number {
+  const group = (row: BotKnowledgeModelRow) => (row.callable && row.clearsBar ? 0 : 1);
+  const grouped = group(a) - group(b);
+  if (grouped !== 0) return grouped;
+  if (group(a) === 0) return (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER);
+  return (
+    (b.considerate ?? Number.NEGATIVE_INFINITY) - (a.considerate ?? Number.NEGATIVE_INFINITY) ||
+    a.label.localeCompare(b.label)
+  );
+}
+
 /**
  * What orchestration reads for one domain and tier, from the same ranker an
  * Orchestrate or Mission spawn uses: every callable row in the order it would
@@ -372,7 +399,7 @@ export function botKnowledgeSnapshot(input: {
   usage?: UsageEvent[];
   permits?: WatchPermits;
 }): BotKnowledgeSnapshot {
-  const tier = input.tier ?? "balanced";
+  const tier = input.tier ?? savedBotKnowledgeDepth(input.settings.botKnowledge) ?? "balanced";
   const now = input.now ?? Date.now();
   const scoreDomains = normalizeBotKnowledgeDomains(input.domain, input.domains);
   const catalogWatch = input.settings.watch;
@@ -438,6 +465,7 @@ export function botKnowledgeSnapshot(input: {
       clearsBar: true,
       rank: index + 1,
       considerate: terms.considerate,
+      tierPoints: tierPointsOf(terms.points),
       runCost: runCostLabel(terms.cost.perRun),
       priced: terms.cost.published,
       speed: terms.speed.label,
@@ -488,6 +516,17 @@ export function botKnowledgeSnapshot(input: {
       usagePoints,
       shortUsagePoints,
     });
+    const variables = tierVariablesForCandidate(candidate, {
+      tier,
+      domain: input.domain,
+      settings: input.routing,
+      now,
+      busy: input.activeLoad?.[routingPoolKey(candidate)] ?? 0,
+      botKnowledge: input.settings.botKnowledge,
+      role: input.role ?? "worker",
+      ...(input.draws?.typical ? { typicalRun: input.draws.typical } : {}),
+      ...(request.costBaselinePerRun ? { cheapestPerRun: request.costBaselinePerRun } : {}),
+    });
     rest.push({
       provider: candidate.provider,
       model: candidate.model,
@@ -504,6 +543,8 @@ export function botKnowledgeSnapshot(input: {
       callable: !skip && planFields.callable,
       rowDomains: scoreDomains,
       clearsBar: false,
+      considerate: variables.considerate,
+      tierPoints: tierPointsOf(variables),
       ...(!skip && successor ? { supersededBy: successor.label } : {}),
       why: [],
       skip: skip
@@ -513,19 +554,8 @@ export function botKnowledgeSnapshot(input: {
           : `under the ${bar}/100 bar for ${input.domain}`,
     });
   }
-  rest.sort((a, b) => b.score - a.score || a.label.localeCompare(b.label));
   const combined = [...models, ...rest];
-  combined.sort((a, b) => {
-    const aWeight = botKnowledgeSortWeight(input.settings.botKnowledge, a.provider, a.model, a.customBotId);
-    const bWeight = botKnowledgeSortWeight(input.settings.botKnowledge, b.provider, b.model, b.customBotId);
-    return (
-      Number(b.callable) - Number(a.callable) ||
-      b.score - a.score ||
-      bWeight - aWeight ||
-      (b.considerate ?? 0) - (a.considerate ?? 0) ||
-      (a.loginLabel ?? a.label).localeCompare(b.loginLabel ?? b.label)
-    );
-  });
+  combined.sort(botKnowledgeBoardOrder);
   for (const row of combined) row.source = botKnowledgeDisplaySource(row.source);
   return {
     domain: scoreDomains[0] ?? input.domain,

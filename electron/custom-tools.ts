@@ -425,6 +425,21 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
     },
   },
   {
+    name: "workhorse_token_usage",
+    description:
+      "Read this desk's billed token total from the same ledger as Settings → Usage. totalTokens and billed are fresh input, output, and cache writes for range (default all). cacheReadTokens is listed separately and is not part of the total. models is the per-model breakdown. Nothing is reserved or changed. This is not plan leftover.",
+    input_schema: {
+      type: "object",
+      properties: {
+        range: {
+          type: "string",
+          enum: ["today", "week", "month", "all"],
+          description: "Which stretch to total. Default all, the whole ledger.",
+        },
+      },
+    },
+  },
+  {
     name: "workhorse_mcp_inventory",
     description: "Read configured MCP servers and observed tool schemas without starting servers or granting access.",
     input_schema: {
@@ -784,6 +799,9 @@ export function normalizeCustomToolName(name: string): string {
   if (lower === "workhorseagentstatus" || lower === "workhorse_agentstatus") return "workhorse_agent_status";
   if (lower === "workhorsecancelagent" || lower === "workhorse_cancelagent") return "workhorse_cancel_agent";
   if (lower === "workhorsequerycapacity" || lower === "workhorse_querycapacity") return "workhorse_query_capacity";
+  if (lower === "workhorsetokenusage" || lower === "workhorse_tokenusage" || lower === "token_usage") {
+    return "workhorse_token_usage";
+  }
   if (lower === "workhorsemcpinventory" || lower === "workhorse_mcpinventory") return "workhorse_mcp_inventory";
   if (lower === "workhorsebotknowledge" || lower === "workhorse_botknowledge") return "workhorse_bot_knowledge";
   if (lower === "listdir" || lower === "list_directory") return "list_dir";

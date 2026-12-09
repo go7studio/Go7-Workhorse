@@ -61,6 +61,7 @@ const DESK_TOOL_KEYS = new Set([
   "await_agents",
   "list_bots",
   "query_capacity",
+  "token_usage",
   "delegate",
   "list_tools",
   "detect_custom",

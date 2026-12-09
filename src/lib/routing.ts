@@ -195,6 +195,12 @@ export type RoutingRequest = {
   effortHint?: EffortLevel | null;
   /** What a typical finished run takes on this desk, part by part. Costs are priced on it. */
   typicalRun?: TypicalRun;
+  /**
+   * Filled by the orchestration ranker: typical-run dollars the cost term
+   * measures doublings against. Rows under the bar reuse it so their cost
+   * matches the rows that cleared.
+   */
+  costBaselinePerRun?: number;
 };
 
 export type RankedRoutingCandidate = RoutingCandidate & {
@@ -1440,6 +1446,28 @@ export function orchestrationTierWeights(tier: RoutingTaskTier): OrchestrationTi
   };
 }
 
+/** Depth saved on Bot knowledge. Missing or junk means the slider has not been set. */
+export function savedBotKnowledgeDepth(botKnowledge: { depth?: unknown } | null | undefined): RoutingTaskTier | undefined {
+  if (!botKnowledge || typeof botKnowledge !== "object") return undefined;
+  const depth = (botKnowledge as { depth?: unknown }).depth;
+  return depth === "quick" || depth === "balanced" || depth === "deep" ? depth : undefined;
+}
+
+/**
+ * Put a depth that survived in the raw desk file back onto settings.
+ * normalize drops unknown bot-knowledge fields, and drops the object entirely
+ * when the only thing saved is this depth.
+ */
+export function withBotKnowledgeDepth<T extends { botKnowledge?: object | undefined }>(settings: T, rawSettings: unknown): T {
+  const raw = rawSettings && typeof rawSettings === "object" ? (rawSettings as { botKnowledge?: unknown }).botKnowledge : undefined;
+  const depth = savedBotKnowledgeDepth(raw && typeof raw === "object" ? (raw as { depth?: unknown }) : undefined);
+  if (!depth) return settings;
+  return {
+    ...settings,
+    botKnowledge: { ...(settings.botKnowledge ?? {}), depth },
+  } as T;
+}
+
 /** One sentence per tier: "Quick: any bot; quality counts up to 40; …". */
 export function orchestrationTierNote(tier: RoutingTaskTier): string {
   const weights = orchestrationTierWeights(tier);
@@ -1812,6 +1840,33 @@ function sameCandidateIdentity(
  * the week or month is already used, the reserve, a 5h window filling up and
  * one close to full, and workers already running on the pool.
  */
+/** Quality, cost, speed, and plan for one tier. Cost is a positive deduction. Considerate is quality − cost + speed + plan. */
+export type TierVariableLine = {
+  quality: number;
+  cost: number;
+  speed: number;
+  plan: number;
+  considerate: number;
+};
+
+export function tierVariableLine(
+  tier: RoutingTaskTier,
+  input: { quality: number; costDoublings: number; speedDoublings: number; planPoints: number },
+): TierVariableLine {
+  const qualityPoints = Math.min(input.quality, ORCHESTRATION_QUALITY_CAP[tier]);
+  const costPoints = ORCHESTRATION_COST_WEIGHT[tier] * Math.max(0, input.costDoublings);
+  const speedWeight = ORCHESTRATION_SPEED_WEIGHT[tier];
+  const speedPoints = speedWeight > 0 ? speedWeight * input.speedDoublings : 0;
+  const planWeighted = ORCHESTRATION_PLAN_WEIGHT[tier] * input.planPoints;
+  return {
+    quality: oneDecimal(qualityPoints),
+    cost: oneDecimal(costPoints),
+    speed: oneDecimal(speedPoints),
+    plan: oneDecimal(planWeighted),
+    considerate: oneDecimal(qualityPoints - costPoints + speedPoints + planWeighted),
+  };
+}
+
 function rankOrchestrationCandidates(
   scorable: RoutingCandidate[],
   request: RoutingRequest,
@@ -1881,18 +1936,19 @@ function rankOrchestrationCandidates(
         ? takingWork
         : passing;
   const cheapest = Math.min(...baselinePool.map(runCost));
+  if (Number.isFinite(cheapest) && cheapest > 0) request.costBaselinePerRun = cheapest;
   const doublings = (row: Fit) => Math.max(0, Math.log2(runCost(row) / cheapest));
-  const ceiling = ORCHESTRATION_QUALITY_CAP[context.tier];
   const preferred = request.preferred ?? [];
   const ranked: RankedRoutingCandidate[] = passing.map((row) => {
     const { candidate, terms, planPoints } = row;
     const displaced = [...successorOf].filter(([, successor]) => successor === row).map(([older]) => older.candidate);
-    const qualityPoints = Math.min(terms.quality, ceiling);
-    const costPoints = ORCHESTRATION_COST_WEIGHT[context.tier] * doublings(row);
-    const speedWeight = ORCHESTRATION_SPEED_WEIGHT[context.tier];
-    const speedPoints = speedWeight > 0 ? speedWeight * terms.speed.doublings : 0;
-    const planWeighted = ORCHESTRATION_PLAN_WEIGHT[context.tier] * planPoints;
-    const considerate = oneDecimal(qualityPoints - costPoints + speedPoints + planWeighted);
+    const line = tierVariableLine(context.tier, {
+      quality: terms.quality,
+      costDoublings: doublings(row),
+      speedDoublings: terms.speed.doublings,
+      planPoints,
+    });
+    const considerate = line.considerate;
     const coordinatorPick = preferred.some((item) => sameCandidateIdentity(item, candidate));
     const draw = weeklyDrawState(candidate.capacity, now);
     return {
@@ -1915,10 +1971,10 @@ function rankOrchestrationCandidates(
           : {}),
         bar,
         points: {
-          quality: oneDecimal(qualityPoints),
-          cost: oneDecimal(costPoints),
-          speed: oneDecimal(speedPoints),
-          plan: oneDecimal(planWeighted),
+          quality: line.quality,
+          cost: line.cost,
+          speed: line.speed,
+          plan: line.plan,
         },
         considerate,
         coordinatorPick,
@@ -1987,6 +2043,43 @@ function rankOrchestrationCandidates(
       (a.orchestration?.cost.perRun ?? 0) - (b.orchestration?.cost.perRun ?? 0) ||
       a.label.localeCompare(b.label)
     );
+  });
+}
+
+/** The same tier variables the ranker stores, for a row that never cleared the bar. */
+export function tierVariablesForCandidate(
+  candidate: RoutingCandidate,
+  input: {
+    tier: RoutingTaskTier;
+    domain: TaskDomain;
+    settings: RoutingSettings;
+    now?: number;
+    busy?: number;
+    botKnowledge?: BotKnowledgeSettings;
+    role?: RoutingJobRole;
+    effortHint?: EffortLevel | null;
+    typicalRun?: TypicalRun;
+    cheapestPerRun?: number;
+  },
+): TierVariableLine {
+  const fit = orchestrationFit(candidate, {
+    tier: input.tier,
+    domain: input.domain,
+    role: input.role,
+    settings: input.settings,
+    now: input.now ?? Date.now(),
+    busy: input.busy ?? 0,
+    effortHint: input.effortHint,
+    ...(input.typicalRun ? { typicalRun: input.typicalRun } : {}),
+    botKnowledge: input.botKnowledge,
+  });
+  const perRun = Math.max(MIN_RUN_COST_USD, fit.terms.cost.perRun);
+  const cheapest = input.cheapestPerRun && input.cheapestPerRun > 0 ? Math.max(MIN_RUN_COST_USD, input.cheapestPerRun) : perRun;
+  return tierVariableLine(input.tier, {
+    quality: fit.terms.quality,
+    costDoublings: Math.max(0, Math.log2(perRun / cheapest)),
+    speedDoublings: fit.terms.speed.doublings,
+    planPoints: fit.planPoints,
   });
 }
 

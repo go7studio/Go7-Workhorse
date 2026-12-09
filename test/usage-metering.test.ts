@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { acpUpdateUsageSource, classifyAcpUpdate } from "../electron/grok-agent";
 import { parseCustomUsage } from "../electron/custom-http";
 import { largestKnownContextWindow } from "../src/lib/models";
+import { normalizeSettings } from "../src/lib/settings";
 import {
   applyCompactOutcome,
   backfillCursorUsage,
@@ -23,6 +24,7 @@ import {
   estimateFromSessionTurn,
   finalizeTurnUsage,
   formatIoLine,
+  formatTokens,
   heatmapPeak,
   heatmapTotal,
   leftoverForCard,
@@ -35,6 +37,7 @@ import {
   settleTurnUsage,
   stretchHeatmap,
   sumRequestBills,
+  tokenUsageReport,
   usageTimestamp,
   visibleUsageEvents,
   usageFocusFacts,
@@ -1171,4 +1174,92 @@ test("This stretch bills the range total, including events with no clock", () =>
   const repaired = normalizeUsage([undated]);
   assert.equal(repaired.length, 1);
   assert.ok(repaired[0]!.at > 1e12);
+});
+
+test("token usage report is the Usage ledger total, and agents can call it", async () => {
+  const now = new Date(2026, 11, 8, 17, 0, 0).getTime();
+  const day = 24 * 60 * 60 * 1000;
+  const settings = normalizeSettings({
+    llms: {
+      grok: { connected: true },
+      codex: { connected: true },
+      claude: { connected: true },
+      cursor: { connected: true, enabled: false },
+    },
+  });
+  const events = [
+    {
+      id: "today",
+      at: now,
+      provider: "grok" as const,
+      model: "grok-4.7",
+      inputTokens: 1_000_000,
+      outputTokens: 250_000,
+      cacheReadTokens: 9_000_000,
+      cacheWriteTokens: 0,
+    },
+    {
+      id: "month",
+      at: now - 10 * day,
+      provider: "codex" as const,
+      model: "gpt-6.1-sol",
+      inputTokens: 20_000,
+      outputTokens: 5_000,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
+    {
+      id: "older",
+      at: now - 100 * day,
+      provider: "grok" as const,
+      model: "grok-4.6",
+      inputTokens: 400_000,
+      outputTokens: 100_000,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
+    {
+      id: "hidden",
+      at: now,
+      provider: "cursor" as const,
+      model: "composer-2.5",
+      inputTokens: 9_000_000,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
+  ];
+  const all = tokenUsageReport({ events, settings, range: "all", now, screen: "all" });
+  assert.equal(all.totalTokens, 1_775_000);
+  assert.equal(all.cacheReadTokens, 9_000_000);
+  assert.equal(all.billed, formatTokens(1_775_000));
+  assert.equal(all.byRange.today.totalTokens, 1_250_000);
+  assert.equal(all.byRange.month.totalTokens, 1_275_000);
+  assert.equal(all.byRange.all.totalTokens, 1_775_000);
+  assert.equal(all.models.some((row) => row.provider === "cursor"), false);
+  assert.equal(all.models[0]?.totalTokens, 1_250_000);
+  assert.equal(all.peak?.tokens, 1_250_000);
+  assert.match(all.summary, /billed/);
+  assert.match(all.note, /not part of totalTokens/);
+  const month = tokenUsageReport({ events, settings, range: "month", now });
+  assert.equal(month.totalTokens, 1_275_000);
+  assert.equal(month.models.some((row) => row.model.includes("grok-4.6")), false);
+
+  const { customHttpTools, normalizeCustomToolName } = await import("../electron/custom-tools");
+  const { isQuietDeskTool } = await import("../src/lib/permissions");
+  assert.equal(normalizeCustomToolName("workhorse_tokenusage"), "workhorse_token_usage");
+  assert.equal(isQuietDeskTool("workhorse_token_usage"), true);
+  for (const role of ["orchestrator", "worker", "auditor"] as const) {
+    assert.ok(
+      customHttpTools([], { role }).some((tool) => tool.name === "workhorse_token_usage"),
+      `${role} can call workhorse_token_usage`,
+    );
+  }
+  const mcp = readFileSync(path.join(ROOT, "electron", "workhorse-mcp.ts"), "utf8");
+  const bridge = readFileSync(path.join(ROOT, "electron", "workhorse-bridge.ts"), "utf8");
+  const store = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
+  assert.match(mcp, /name: "workhorse_token_usage"/);
+  assert.match(mcp, /function tokenUsageOnDesk/);
+  assert.match(bridge, /raw\.action === "token-usage"/);
+  assert.match(store, /action === "token-usage"/);
 });

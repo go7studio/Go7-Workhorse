@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.22](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.21...v0.8.22) (2026-12-09)
+
+
+### Bug Fixes
+
+* allow external Workhorse Link runtimes to start follow-up waves on anchor chats ([f790826](https://github.com/go7studio/Go7-Workhorse/commit/f790826fa48faea6a556e74b252bee5f286ffafa))
+* allow external Workhorse Link runtimes to start follow-up waves on anchor chats ([5c46439](https://github.com/go7studio/Go7-Workhorse/commit/5c46439a11e2b39077e2bf21e547bacb230fac8d))
+
 ## [0.8.21](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.20...v0.8.21) (2026-12-09)
 
 

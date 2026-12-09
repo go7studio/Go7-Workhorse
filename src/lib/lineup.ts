@@ -56,7 +56,7 @@ function wavesSinceLastUserMessage(parent: Session): number {
 /** A report join closes an ordinary metered assignment unless work failed or the desk runs locally. */
 export function finishedAssignmentSpawnError(
   parent: Session,
-  options?: { localModel?: boolean },
+  options?: { localModel?: boolean; externalRuntime?: boolean },
 ): string | undefined {
   const lineup = parent.lineup;
   const stopped = parent.agentRun?.status === "cancelled";
@@ -74,6 +74,7 @@ export function finishedAssignmentSpawnError(
   // A paused plan is still this assignment. The next hire waits until it is
   // running again, and that refusal is the plan's, not a demand for a new ask.
   if (parent.planRun?.status === "paused") return "Agents can be assigned only while the plan is running.";
+  if (options?.externalRuntime && !stopped) return undefined;
   const newRequest = parent.messages.some((message) => message.role === "user" && message.createdAt > endedAt);
   if (newRequest) return undefined;
   const cancelled = stopped || lineup?.rows.some((row) => row.status === "cancelled");

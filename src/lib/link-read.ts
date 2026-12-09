@@ -196,7 +196,11 @@ export function linkReadRouteForTool(name: string, args: Record<string, unknown>
   if (name === "workhorse_mcp_inventory") return { route: "mcp", id: typeof args.sessionId === "string" ? args.sessionId.trim() : "" };
   if (name === "workhorse_agent_status") {
     const id = typeof args.id === "string" ? args.id.trim() : "";
-    return id ? { route: "status", id } : null;
+    if (id) return { route: "status", id };
+    if (Array.isArray(args.ids) && args.ids.some((item) => typeof item === "string" && Boolean(item.trim()))) {
+      return { route: "chats", id: "" };
+    }
+    return null;
   }
   // Capabilities reads one row: the calling chat's, for the desk role gate.
   if (name === "workhorse_capabilities") return from ? { route: "status", id: from } : null;

@@ -8,6 +8,7 @@
  * stays `external-runtime` for the configs already written.
  */
 import type { McpServerConfig } from "./types";
+import { WORKER_TERMINAL_NOTIFICATION } from "./link-notify";
 import type {
   LocalCapabilityContinuationContract,
   LocalCapabilityInvocationContract,
@@ -114,6 +115,8 @@ export const LINK_FOLLOW_THROUGH = {
   newSlice: "workhorse_delegate",
   namedWorker: "workhorse_ask_chat",
   later: "workhorse_agent_status",
+  notification: WORKER_TERMINAL_NOTIFICATION,
+  waitCli: "link wait <workerId...> [--any] [--timeout <sec>]",
 } as const;
 
 export type LinkHandshake = {

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { settledWorkers, workerJustSettled, isTerminalRunStatus } from "../src/lib/worker-settled";
 import { WORKER_TERMINAL_NOTIFICATION, createFramedSender, unannounced, workerTerminalNotification } from "../src/lib/link-notify";
-import { watchWorkerCompletions } from "../electron/link-watch";
+import { readWorkerRows, waitForWorkersToSettle, watchWorkerCompletions } from "../electron/link-watch";
 import { normalizeSession } from "../src/lib/session";
 import { persistDelayMs } from "../src/lib/desk-persist";
 import type { WorkerRunRow } from "../src/lib/worker-settled";
@@ -248,4 +248,83 @@ test("a settled worker skips the persist debounce, and cannot lose it", () => {
   const set = store.indexOf("settledPending.current = true");
   assert.ok(set > 0 && at > set, "the latch clears inside the write, not before it");
   assert.doesNotMatch(store, /const settled = workerJustSettled/, "no recomputed local");
+});
+
+test("waitForWorkersToSettle handles immediate, fs.watch all/any wakeups, and timeout", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wh-wait-"));
+  const statePath = path.join(dir, "workhorse-state.json");
+  try {
+    fs.writeFileSync(statePath, JSON.stringify({ sessions: [persisted("w1", "completed"), persisted("w2", "completed")] }));
+    const immediate = await waitForWorkersToSettle({
+      ids: ["w1", "w2"],
+      mode: "all",
+      timeoutMs: 2_000,
+      statePath,
+      readRows: async () => readWorkerRows(statePath),
+    });
+    assert.equal(immediate.settled, true);
+    assert.equal(immediate.timedOut, false);
+    assert.deepEqual(immediate.settledIds, ["w1", "w2"]);
+    assert.deepEqual(immediate.pendingIds, []);
+
+    fs.writeFileSync(statePath, JSON.stringify({ sessions: [persisted("w1", "running"), persisted("w2", "running")] }));
+    let fireAny: ((event: string, filename: string) => void) | undefined;
+    const waitAnyPromise = waitForWorkersToSettle({
+      ids: ["w1", "w2"],
+      mode: "any",
+      timeoutMs: 5_000,
+      statePath,
+      readRows: async () => readWorkerRows(statePath),
+      fallbackIntervalMs: 5_000,
+      watch: ((_target: string, _opts: unknown, listener: (event: string, filename: string) => void) => {
+        fireAny = listener;
+        return { close: () => undefined, on: () => undefined } as unknown as fs.FSWatcher;
+      }) as unknown as typeof fs.watch,
+    });
+    await new Promise((done) => setTimeout(done, 20));
+    fs.writeFileSync(statePath, JSON.stringify({ sessions: [persisted("w1", "completed"), persisted("w2", "running")] }));
+    fireAny?.("rename", "workhorse-state.json");
+    const anyResult = await waitAnyPromise;
+    assert.equal(anyResult.settled, true);
+    assert.equal(anyResult.timedOut, false);
+    assert.deepEqual(anyResult.settledIds, ["w1"]);
+    assert.deepEqual(anyResult.pendingIds, ["w2"]);
+
+    let fireAll: ((event: string, filename: string) => void) | undefined;
+    const waitAllPromise = waitForWorkersToSettle({
+      ids: ["w1", "w2"],
+      mode: "all",
+      timeoutMs: 5_000,
+      statePath,
+      readRows: async () => readWorkerRows(statePath),
+      fallbackIntervalMs: 5_000,
+      watch: ((_target: string, _opts: unknown, listener: (event: string, filename: string) => void) => {
+        fireAll = listener;
+        return { close: () => undefined, on: () => undefined } as unknown as fs.FSWatcher;
+      }) as unknown as typeof fs.watch,
+    });
+    await new Promise((done) => setTimeout(done, 20));
+    fs.writeFileSync(statePath, JSON.stringify({ sessions: [persisted("w1", "completed"), persisted("w2", "failed")] }));
+    fireAll?.("rename", "workhorse-state.json");
+    const allResult = await waitAllPromise;
+    assert.equal(allResult.settled, true);
+    assert.equal(allResult.timedOut, false);
+    assert.deepEqual(allResult.settledIds, ["w1", "w2"]);
+    assert.deepEqual(allResult.pendingIds, []);
+
+    const timedOut = await waitForWorkersToSettle({
+      ids: ["w_missing"],
+      mode: "all",
+      timeoutMs: 110,
+      statePath,
+      readRows: async () => readWorkerRows(statePath),
+      fallbackIntervalMs: 40,
+    });
+    assert.equal(timedOut.settled, false);
+    assert.equal(timedOut.timedOut, true);
+    assert.deepEqual(timedOut.settledIds, []);
+    assert.deepEqual(timedOut.pendingIds, ["w_missing"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -128,7 +128,7 @@ import { runGrokBotInboxCli } from "./grok-bot-inbox";
 import { atomicWriteJson } from "./state-persistence";
 import { appendLinkHistoryFile } from "./link-history-file";
 import { linkCallFromObservation, safeCallerName } from "../src/lib/link-history";
-import { watchWorkerCompletions } from "./link-watch";
+import { readWorkerRows, waitForWorkersToSettle, watchWorkerCompletions } from "./link-watch";
 import type { WorkerRunRow } from "../src/lib/worker-settled";
 import { createFramedSender } from "../src/lib/link-notify";
 import { sessionRulesFor } from "../src/lib/workhorse-rules";
@@ -141,7 +141,7 @@ type JsonRpc = {
 };
 
 export const WORKHORSE_MCP_INSTRUCTIONS =
-  "Workhorse is an execution desk. When the user asks to work with Workhorse or says set a goal, first use workhorse_list_chats to choose an explicit parent, then use workhorse_delegate before doing the task directly. fromSessionId is that parent id, never a worker. Give the desk the objective, constraints, exclusions, and working folder. Leave initialBrain unset for full Auto; set it only when the user or harness chooses the first coordinating brain. That choice does not pin descendants, which still route independently unless a slice is explicitly assigned. Workhorse auto-routes from task fit and current capacity and returns its decision. Grok 4.7 is ACP Grok or Cursor Grok, never Grok Bot. Naming grok-4.7 or grok-4.6 with no vendor lets leftover pick the pool. Auto does not allocate grok-bot as an orchestration or builder worker. Set initialBrain to grok-bot only when the user chose Grok Bot as the calling, analyzing, or dispatch brain. Ordinary delegation is one wave. Enable loop only when the user asks for adaptive sequential work; then call workhorse_continue_mission with the returned worker ids when work remains. A continuation keeps that pass's coordinating vendor, model, and effort by default; set initialBrain to change it or route to opt back into automatic routing. Delegation returns a worker id promptly. Stop this turn. The desk journals the terminal report and joins it into the parent chat. Do not sit in a poll loop. Do not pass wait=true. Later, workhorse_agent_status on that worker id or asked-chat childSessionId is how you follow through: next is wait, done, or failed. When done, the report is in that payload. Named worker or live chat: workhorse_ask_chat with that row's id, then workhorse_agent_status on the returned id. If several rows share a worker name, pass id. Do not spawn a second worker for the same slice. If delegation fails, report the exact Workhorse error before any direct fallback.";
+  "Workhorse is an execution desk. When the user asks to work with Workhorse or says set a goal, first use workhorse_list_chats to choose an explicit parent, then use workhorse_delegate before doing the task directly. fromSessionId is that parent id, never a worker. Give the desk the objective, constraints, exclusions, and working folder. Leave initialBrain unset for full Auto; set it only when the user or harness chooses the first coordinating brain. That choice does not pin descendants, which still route independently unless a slice is explicitly assigned. Workhorse auto-routes from task fit and current capacity and returns its decision. Grok 4.7 is ACP Grok or Cursor Grok, never Grok Bot. Naming grok-4.7 or grok-4.6 with no vendor lets leftover pick the pool. Auto does not allocate grok-bot as an orchestration or builder worker. Set initialBrain to grok-bot only when the user chose Grok Bot as the calling, analyzing, or dispatch brain. Ordinary delegation is one wave. Enable loop only when the user asks for adaptive sequential work; then call workhorse_continue_mission with the returned worker ids when work remains. A continuation keeps that pass's coordinating vendor, model, and effort by default; set initialBrain to change it or route to opt back into automatic routing. Delegation returns a worker id promptly. Stop this turn. The desk journals the terminal report and joins it into the parent chat. Do not sit in a poll loop. Do not pass wait=true. Later, wait for notifications/workhorse/worker_terminal, call workhorse_agent_status on that worker id or asked-chat childSessionId with waitSeconds (event-driven via fs.watch, plus ids/waitMode for a wave), or run 'link wait <workerIds...>' in a background task instead of sleeping or polling in a timer loop: next is wait, done, or failed. When done, the report is in that payload. Named worker or live chat: workhorse_ask_chat with that row's id, then workhorse_agent_status on the returned id. If several rows share a worker name, pass id. Do not spawn a second worker for the same slice. If delegation fails, report the exact Workhorse error before any direct fallback.";
 
 /** Parent and Link keep the delegate instructions. A worker seat gets its short rules. */
 export function mcpInitializeInstructions(role: ReturnType<typeof deskRoleOf> | undefined): string {
@@ -726,15 +726,28 @@ const TOOLS = [
   {
     name: "workhorse_agent_status",
     description:
-      "Follow through on a delegated worker or an asked chat. Pass the id from delegate or ask_chat (childSessionId). next is wait, done, or failed. When done, report is that turn's reply, not an older message. A worker also carries spend (tokens, inputTokens, outputTokens, cachedTokens, and costUsd when the desk knows the price) so you can say what the slice cost. Do not spawn another worker for the same slice.",
+      "Follow through on a delegated worker, worker wave, or asked chat. Pass id from delegate/ask_chat (or ids for a wave). next is wait, done, or failed. Pass waitSeconds (1-600) for an event-driven fs.watch wait (with MCP progress pings) instead of polling in a loop. When done, report is in this payload.",
     inputSchema: {
       type: "object",
       properties: {
         id: { type: "string", description: "Task, worker, or asked-chat id" },
+        ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "Multiple worker ids to check or await together as a wave.",
+        },
+        waitSeconds: {
+          type: "number",
+          description: "0 (default) returns at once; 1-600 blocks in an event-driven wait until settled or timed out.",
+        },
+        waitMode: {
+          type: "string",
+          enum: ["all", "any"],
+          description: "Wave completion condition when ids has multiple workers (default all).",
+        },
         fromSessionId: { type: "string", description: "Parent Workhorse chat id that asked or spawned this id." },
         traceId: { type: "string", description: "Trace id supplied in the Workhorse task context." },
       },
-      required: ["id"],
     },
   },
   {
@@ -3346,7 +3359,12 @@ function assertActsAsItself(profile: ReturnType<typeof currentMcpProfile>, args:
   }
 }
 
-async function callTool(name: string, args: Record<string, unknown>, from?: string): Promise<string> {
+type RpcCallContext = {
+  emitNotification?: (frame: object) => void;
+  progressToken?: string | number;
+};
+
+async function callTool(name: string, args: Record<string, unknown>, from?: string, rpc?: RpcCallContext): Promise<string> {
   const profile = profileForCaller(currentMcpProfile(), deskRoleOf(callerSession(from)));
   assertMcpToolAllowed(profile, name);
   assertActsAsItself(profile, args, from);
@@ -3405,7 +3423,7 @@ async function callTool(name: string, args: Record<string, unknown>, from?: stri
       if (linkInFlight.get(replayKey)?.answer === answer) linkInFlight.delete(replayKey);
     }
   }
-  return callDeskTool(name, args, from, localDiscovery);
+  return callDeskTool(name, args, from, localDiscovery, rpc);
 }
 
 async function callMutatingTool(name: string, args: Record<string, unknown>, from: string | undefined, envelope: LinkEnvelope, localDiscovery: LocalRuntimeDiscovery | null): Promise<string> {
@@ -3742,7 +3760,13 @@ function chromeSeat(sessionId: string): {
   };
 }
 
-async function callDeskTool(name: string, args: Record<string, unknown>, from?: string, localDiscovery: LocalRuntimeDiscovery | null = null): Promise<string> {
+async function callDeskTool(
+  name: string,
+  args: Record<string, unknown>,
+  from?: string,
+  localDiscovery: LocalRuntimeDiscovery | null = null,
+  rpc?: RpcCallContext,
+): Promise<string> {
   if (name === "workhorse_computer") {
     const sessionId = from?.trim() ?? "";
     if (!sessionId) throw new Error("Computer needs a chat.");
@@ -3967,44 +3991,155 @@ async function callDeskTool(name: string, args: Record<string, unknown>, from?: 
     );
   }
   if (name === "workhorse_agent_status") {
-    const id = typeof args.id === "string" ? args.id : "";
+    const singleId = typeof args.id === "string" ? args.id.trim() : "";
+    const explicitIds = Array.isArray(args.ids)
+      ? [...new Set(args.ids.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim()))]
+      : [];
+    const targetIds = explicitIds.length > 0 ? explicitIds : singleId ? [singleId] : [];
     const parent = typeof args.fromSessionId === "string" ? args.fromSessionId : from;
-    const fromState = (): string | null => {
-      const raw = readState() as { sessions?: unknown; externalTasks?: unknown; usage?: UsageEvent[] };
-      const sessions = Array.isArray(raw.sessions) ? (raw.sessions as Session[]) : [];
-      const task = normalizeTaskStore(raw.externalTasks).byId[id];
-      const resolved = resolveAgentStatus({
-        id,
-        fromSessionId: parent,
-        sessions,
-        externalTask: task,
-        // The desk ledger is already in state, so the caller gets what the
-        // slice cost without keeping a ledger of its own.
-        usage: Array.isArray(raw.usage) ? raw.usage : [],
-      });
-      if (!resolved.ok) return null;
-      if (typeof resolved.snapshot.next === "string") return JSON.stringify(resolved.snapshot, null, 2);
-      return JSON.stringify(withFollowThrough(resolved.snapshot), null, 2);
-    };
-    try {
-      const text = await postBridge("/bots", botsAsk({ action: "agent-status", message: id, name: id, traceId: typeof args.traceId === "string" ? args.traceId : undefined }, parent), { timeoutMs: 8_000, inbox: false });
+    const traceId = typeof args.traceId === "string" ? args.traceId : undefined;
+
+    const fetchSingleStatus = async (targetId: string, freshDiskFallback: boolean): Promise<string> => {
+      const fromState = (): string | null => {
+        const raw = (
+          freshDiskFallback && (process.env.WORKHORSE_STATE_PATH ?? "").trim()
+            ? loadLinkState(process.env.WORKHORSE_STATE_PATH ?? "")
+            : readState()
+        ) as { sessions?: unknown; externalTasks?: unknown; usage?: UsageEvent[] };
+        const sessions = Array.isArray(raw.sessions) ? (raw.sessions as Session[]) : [];
+        const task = normalizeTaskStore(raw.externalTasks).byId[targetId];
+        const resolved = resolveAgentStatus({
+          id: targetId,
+          fromSessionId: parent,
+          sessions,
+          externalTask: task,
+          // The desk ledger is already in state, so the caller gets what the
+          // slice cost without keeping a ledger of its own.
+          usage: Array.isArray(raw.usage) ? raw.usage : [],
+        });
+        if (!resolved.ok) return null;
+        if (typeof resolved.snapshot.next === "string") return JSON.stringify(resolved.snapshot, null, 2);
+        return JSON.stringify(withFollowThrough(resolved.snapshot), null, 2);
+      };
       try {
-        const parsed = JSON.parse(text) as unknown;
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          const record = parsed as Record<string, unknown>;
-          if (typeof record.next === "string") return text;
-          if (typeof record.status === "string") return JSON.stringify(withFollowThrough(record), null, 2);
+        const text = await postBridge(
+          "/bots",
+          botsAsk({ action: "agent-status", message: targetId, name: targetId, traceId }, parent),
+          { timeoutMs: 8_000, inbox: false },
+        );
+        try {
+          const parsed = JSON.parse(text) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const record = parsed as Record<string, unknown>;
+            if (typeof record.next === "string") return text;
+            if (typeof record.status === "string") return JSON.stringify(withFollowThrough(record), null, 2);
+          }
+        } catch {
+          /* plain text */
         }
-      } catch {
-        /* plain text */
+        return fromState() ?? text;
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        const recovered = fromState();
+        if (recovered && (detail === "unknown" || /bridge is not running/i.test(detail))) return recovered;
+        throw error;
       }
-      return fromState() ?? text;
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      const recovered = fromState();
-      if (recovered && (detail === "unknown" || /bridge is not running/i.test(detail))) return recovered;
-      throw error;
+    };
+
+    const rawWaitSeconds = typeof args.waitSeconds === "number" && Number.isFinite(args.waitSeconds) ? args.waitSeconds : 0;
+    const waitMode = args.waitMode === "any" ? "any" : "all";
+    const isCliWait = args.__cliWait === true;
+    let waitResult: Awaited<ReturnType<typeof waitForWorkersToSettle>> | undefined;
+    if (rawWaitSeconds > 0 && targetIds.length > 0) {
+      const waitSeconds = Math.max(1, Math.min(isCliWait ? 7_200 : 600, Math.floor(rawWaitSeconds)));
+      const statePath = (process.env.WORKHORSE_STATE_PATH ?? "").trim();
+      const emitProgress = (info: { settledIds: string[]; pendingIds: string[]; total: number }) => {
+        if (rpc?.progressToken === undefined || !rpc.emitNotification) return;
+        rpc.emitNotification({
+          jsonrpc: "2.0",
+          method: "notifications/progress",
+          params: {
+            progressToken: rpc.progressToken,
+            progress: info.settledIds.length,
+            total: info.total,
+            message: `${info.settledIds.length}/${info.total} settled (${info.pendingIds.length} running)`,
+          },
+        });
+      };
+      waitResult = await waitForWorkersToSettle({
+        ids: targetIds,
+        mode: waitMode,
+        timeoutMs: waitSeconds * 1_000,
+        statePath,
+        readRows: async () => (await deskWorkerRows()) ?? (statePath ? readWorkerRows(statePath) : []),
+        onProgress: (info) => emitProgress(info),
+      });
+      emitProgress({
+        settledIds: waitResult.settledIds,
+        pendingIds: waitResult.pendingIds,
+        total: targetIds.length,
+      });
     }
+
+    const freshFallback = Boolean(waitResult);
+    if (explicitIds.length > 0) {
+      const workers: Record<string, unknown> = {};
+      const derivedSettled: string[] = [];
+      const derivedPending: string[] = [];
+      for (const workerId of targetIds) {
+        try {
+          const text = await fetchSingleStatus(workerId, freshFallback);
+          try {
+            const parsed = JSON.parse(text) as Record<string, unknown>;
+            workers[workerId] = parsed;
+            if (parsed.next === "wait") derivedPending.push(workerId);
+            else derivedSettled.push(workerId);
+          } catch {
+            workers[workerId] = { raw: text };
+            derivedPending.push(workerId);
+          }
+        } catch (error) {
+          workers[workerId] = { id: workerId, error: error instanceof Error ? error.message : String(error) };
+          derivedPending.push(workerId);
+        }
+      }
+      const settledIds = waitResult ? waitResult.settledIds : derivedSettled;
+      const pendingIds = waitResult ? waitResult.pendingIds : derivedPending;
+      const settled = waitResult ? waitResult.settled : waitMode === "any" ? settledIds.length > 0 : pendingIds.length === 0;
+      return JSON.stringify(
+        {
+          mode: waitMode,
+          settled,
+          timedOut: waitResult ? waitResult.timedOut : false,
+          waitedMs: waitResult ? waitResult.elapsedMs : 0,
+          settledIds,
+          pendingIds,
+          workers,
+        },
+        null,
+        2,
+      );
+    }
+
+    const rawText = await fetchSingleStatus(singleId, freshFallback);
+    if (!waitResult) return rawText;
+    try {
+      const parsed = JSON.parse(rawText) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return JSON.stringify(
+          {
+            ...(parsed as Record<string, unknown>),
+            waitedMs: waitResult.elapsedMs,
+            ...(waitResult.timedOut ? { timedOut: true } : {}),
+          },
+          null,
+          2,
+        );
+      }
+    } catch {
+      /* plain text */
+    }
+    return rawText;
   }
   if (name === "workhorse_cancel_agent") {
     const id = typeof args.id === "string" ? args.id : "";
@@ -4509,7 +4644,7 @@ export function projectToolForProfile<T extends { name: string; description: str
 
 export async function handleWorkhorseRpc(
   message: JsonRpc,
-  ctx?: { fromSessionId?: string },
+  ctx?: { fromSessionId?: string; emitNotification?: (frame: object) => void },
 ): Promise<object | undefined> {
   if (message.method === "initialize") {
     rememberLinkClient(message.params);
@@ -4608,9 +4743,12 @@ export async function handleWorkhorseRpc(
   }
   if (message.method === "tools/call") {
     if (message.id === undefined) return undefined;
-    const params = (message.params ?? {}) as { name?: string; arguments?: Record<string, unknown> };
+    const params = (message.params ?? {}) as { name?: string; arguments?: Record<string, unknown>; _meta?: { progressToken?: unknown } };
     const toolName = params.name ?? "";
     const toolArgs = params.arguments ?? {};
+    const rawProgressToken = params._meta && typeof params._meta === "object" ? params._meta.progressToken : undefined;
+    const progressToken =
+      typeof rawProgressToken === "string" || typeof rawProgressToken === "number" ? rawProgressToken : undefined;
     const capture = shouldCaptureInboundProfile(currentMcpProfile()) && Boolean(toolName.trim());
     const captureCall = (ok: boolean, resultText?: string, errorDetail?: string) => {
       if (!capture) return;
@@ -4651,7 +4789,12 @@ export async function handleWorkhorseRpc(
     let snap: LinkDeskState = {};
     try {
       snap = await readSnapshotFor(toolName, toolArgs, ctx?.fromSessionId);
-      const text = await runWithLinkState(snap, () => callTool(toolName, toolArgs, ctx?.fromSessionId));
+      const text = await runWithLinkState(snap, () =>
+        callTool(toolName, toolArgs, ctx?.fromSessionId, {
+          emitNotification: ctx?.emitNotification,
+          progressToken,
+        }),
+      );
       runWithLinkState(snap, () => captureCall(true, text));
       return { jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text }] } };
     } catch (error) {
@@ -4681,10 +4824,20 @@ export async function handleWorkhorseRpc(
   return undefined;
 }
 
-async function onMessage(message: JsonRpc, framing: McpFraming): Promise<void> {
+async function onMessage(
+  message: JsonRpc,
+  _framing: McpFraming,
+  emitNotification?: (frame: object) => void,
+): Promise<void> {
   const from = resolveExternalSpawnFrom();
-  const response = await handleWorkhorseRpc(message, from ? { fromSessionId: from } : undefined);
-  if (response) process.stdout.write(encodeMcpFrame(response, framing));
+  const response = await handleWorkhorseRpc(message, {
+    ...(from ? { fromSessionId: from } : {}),
+    ...(emitNotification ? { emitNotification } : {}),
+  });
+  if (response) {
+    if (emitNotification) emitNotification(response);
+    else process.stdout.write(encodeMcpFrame(response, _framing));
+  }
 }
 
 /**
@@ -4736,7 +4889,7 @@ export async function runWorkhorseMcp(): Promise<void> {
     buffer = parsed.rest;
     for (const frame of parsed.frames) {
       sender.framingIs(frame.framing);
-      void onMessage(frame.message, frame.framing).catch((error: unknown) => {
+      void onMessage(frame.message, frame.framing, sender.send).catch((error: unknown) => {
         const failure = rpcFailureFrame(frame.message, error);
         if (failure) process.stdout.write(encodeMcpFrame(failure, frame.framing));
       });
@@ -4781,18 +4934,22 @@ export function linkCliCall(argv: string[]): { name: string; args: Record<string
   // Flags that take a value; anything else starting with -- is a switch.
   const VALUE_FLAGS = new Set([
     "--provider", "--model", "--effort", "--route", "--chat", "--task", "--trace", "--key", "--pass", "--message", "--limit", "--cursor", "--passes",
-    "--permission", "--sandbox",
+    "--permission", "--sandbox", "--timeout",
     "--host", "--capability", "--kind", "--role", "--media-type", "--origin", "--system",
     "--max-tokens", "--temperature", "--mode", "--seed", "--max-faces",
     "--target-engine", "--folder",
   ]);
   const flags = new Map<string, string>();
   const accepts: string[] = [];
+  const allowedBots: string[] = [];
   const positional: string[] = [];
   for (let index = 0; index < rest.length; index += 1) {
     const item = rest[index]!;
     if (item === "--accept") {
       accepts.push(rest[index + 1] ?? "");
+      index += 1;
+    } else if (item === "--allowed-bot") {
+      allowedBots.push(rest[index + 1] ?? "");
       index += 1;
     } else if (VALUE_FLAGS.has(item)) {
       flags.set(item.slice(2), rest[index + 1] ?? "");
@@ -4803,9 +4960,10 @@ export function linkCliCall(argv: string[]): { name: string; args: Record<string
       positional.push(item);
     }
   }
+  const cleanAllowedBots = allowedBots.map((item) => item.trim()).filter(Boolean);
   const flag = (name: string): string | undefined => flags.get(name) || undefined;
   const usage =
-    "usage: link capabilities | capacity [--provider <id>] [--callable] | mcp [--chat <id>] | chats [--parents] [--full] [--all] [--limit <n>] [--cursor <n>] | read <id> [--limit <n>] | ask --chat <id> --message <text> [--trace <id>] [--key <id>] | delegate --chat <id> --task <text> [--provider <id>] [--model <id>] [--effort <level>] [--permission <seat>] [--sandbox <profile>] [--accept <criterion>] [--passes <n>] [--folder <path>] [--trace <id>] [--key <id>] | status <workerId> | follow-up <workerId> <text> --chat <id> [--pass <n>] [--provider <id>] [--model <id>] [--effort <level>] [--permission <seat>] [--sandbox <profile>] [--route <tier>] [--trace <id>] [--key <id>] | grok-pending | grok-reply <id> --text <answer> | local-hosts | local-capabilities [--host <id>] | local-upload <path> --capability <id> --kind <kind> --role <role> --media-type <mime> | local-invoke <capabilityId> ['<invocation-json>'] | local-chat <prompt> | local-3d <sourceArtifactId> | local-job <jobId> | local-cancel <jobId> | local-artifact <artifactId> | local-materialize <artifactId> | local-continue <jobId> <continuationId> --chat <id> --folder <path>";
+    "usage: link capabilities | capacity [--provider <id>] [--callable] | mcp [--chat <id>] | chats [--parents] [--full] [--all] [--limit <n>] [--cursor <n>] | read <id> [--limit <n>] | ask --chat <id> --message <text> [--trace <id>] [--key <id>] | delegate --chat <id> --task <text> [--provider <id>] [--model <id>] [--effort <level>] [--allowed-bot <idOrName>] [--local-only] [--permission <seat>] [--sandbox <profile>] [--accept <criterion>] [--passes <n>] [--folder <path>] [--trace <id>] [--key <id>] | status <workerId> | wait <workerId...> [--any] [--timeout <sec>] [--chat <id>] [--trace <id>] | follow-up <workerId> <text> --chat <id> [--pass <n>] [--provider <id>] [--model <id>] [--effort <level>] [--allowed-bot <idOrName>] [--local-only] [--permission <seat>] [--sandbox <profile>] [--route <tier>] [--trace <id>] [--key <id>] | grok-pending | grok-reply <id> --text <answer> | local-hosts | local-capabilities [--host <id>] | local-upload <path> --capability <id> --kind <kind> --role <role> --media-type <mime> | local-invoke <capabilityId> ['<invocation-json>'] | local-chat <prompt> | local-3d <sourceArtifactId> | local-job <jobId> | local-cancel <jobId> | local-artifact <artifactId> | local-materialize <artifactId> | local-continue <jobId> <continuationId> --chat <id> --folder <path>";
   if (sub === "capabilities") return { name: "workhorse_capabilities", args: {} };
   if (sub === "mcp") return { name: "workhorse_mcp_inventory", args: { ...(flag("chat") ? { sessionId: flag("chat") } : {}) } };
   if (sub === "capacity") {
@@ -4866,6 +5024,8 @@ export function linkCliCall(argv: string[]): { name: string; args: Record<string
         ...(flag("permission") ? { permission: flag("permission") } : {}),
         ...(flag("sandbox") ? { sandbox: flag("sandbox") } : {}),
         ...(flag("folder") ? { folder: flag("folder") } : {}),
+        ...(cleanAllowedBots.length > 0 ? { allowedBots: cleanAllowedBots } : {}),
+        ...(flag("local-only") ? { localOnly: true } : {}),
         ...(criteria.length
           ? { loop: { acceptanceCriteria: criteria, ...(Number.isFinite(passes) && passes >= 2 ? { maxIterations: Math.min(8, Math.floor(passes)) } : {}) } }
           : {}),
@@ -4877,6 +5037,26 @@ export function linkCliCall(argv: string[]): { name: string; args: Record<string
   if (sub === "status") {
     if (!positional[0]) return { usage };
     return { name: "workhorse_agent_status", args: { id: positional[0] } };
+  }
+  if (sub === "wait") {
+    const ids = positional.map((item) => item.trim()).filter(Boolean);
+    if (ids.length === 0) return { usage };
+    const requestedTimeout = Number(flag("timeout") ?? "1800");
+    const waitSeconds = Number.isFinite(requestedTimeout) && requestedTimeout > 0
+      ? Math.max(1, Math.min(7_200, Math.floor(requestedTimeout)))
+      : 1_800;
+    const waitMode = flag("any") ? "any" : "all";
+    return {
+      name: "workhorse_agent_status",
+      args: {
+        ...(ids.length === 1 ? { id: ids[0] } : { ids }),
+        waitSeconds,
+        waitMode,
+        __cliWait: true,
+        ...(flag("chat") ? { fromSessionId: flag("chat") } : {}),
+        ...(flag("trace") ? { traceId: flag("trace") } : {}),
+      },
+    };
   }
   if (sub === "follow-up") {
     // Continue the wave that worker finished; the handler keeps its brain
@@ -4901,6 +5081,8 @@ export function linkCliCall(argv: string[]): { name: string; args: Record<string
         ...(flag("permission") ? { permission: flag("permission") } : {}),
         ...(flag("sandbox") ? { sandbox: flag("sandbox") } : {}),
         ...(flag("route") ? { route: flag("route") } : {}),
+        ...(cleanAllowedBots.length > 0 ? { allowedBots: cleanAllowedBots } : {}),
+        ...(flag("local-only") ? { localOnly: true } : {}),
         ...(flag("trace") ? { traceId: flag("trace") } : {}),
         ...(flag("key") ? { idempotencyKey: flag("key") } : {}),
       },

@@ -332,7 +332,13 @@ export function customBotModels(bot: (Pick<CustomBot, "model" | "models"> & { ba
   const first = bot.model.trim();
   if ((bot.baseUrl && isGrokBotUrl(bot.baseUrl)) || isGrokBotModel(first)) return first ? [first] : ["grok-bot"];
   const rest = (bot.models ?? []).map((item) => item.trim()).filter(Boolean);
-  return [...new Set([first, ...rest].filter(Boolean))];
+  const listed = [...new Set([first, ...rest].filter(Boolean))];
+  // A MiniMax slot that already serves M3 also offers M4. The saved model stays
+  // first, so chats already on M3 are not moved, and an M2.5-only slot is left alone.
+  const onMiniMax = /api\.minimax\.io/i.test(bot.baseUrl ?? "");
+  const servesM3 = listed.some((id) => id.toLowerCase() === "minimax-m3");
+  if (onMiniMax && servesM3 && !listed.some((id) => id.toLowerCase() === "minimax-m4")) listed.push("MiniMax-M4");
+  return listed;
 }
 
 /** True when this bot serves the model — the guard before pinning a chat to it. */

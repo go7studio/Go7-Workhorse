@@ -52,13 +52,14 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     id: "minimax",
     name: "MiniMax",
-    hint: "Token Plan keys start with sk-cp-. M3 is 1M context.",
+    hint: "Token Plan keys start with sk-cp-. M3 and M4 are 1M context.",
     color: "#ff9f0a",
     baseUrl: "https://api.minimax.io/v1",
     api: "openai-completions",
     billing: "subscription",
     keyPrefixes: ["sk-cp-"],
     models: [
+      { id: "MiniMax-M4", name: "MiniMax M4", contextWindow: 1_000_000 },
       { id: "MiniMax-M3", name: "MiniMax M3", contextWindow: 1_000_000 },
       { id: "MiniMax-M2.7", name: "MiniMax M2.7", contextWindow: 204_800 },
       { id: "MiniMax-M2.5", name: "MiniMax M2.5", contextWindow: 204_800 },

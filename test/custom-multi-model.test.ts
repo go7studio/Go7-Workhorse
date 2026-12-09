@@ -17,6 +17,9 @@ import {
 import { customModelsUrl, parseCustomModels } from "../electron/custom-models";
 import { byModel, customBotUsageEvents } from "../src/lib/usage";
 import { routingCandidatesForDesk } from "../src/lib/routing";
+import { knownContextWindow } from "../src/lib/provider-catalog";
+import { effortsFor } from "../src/lib/models";
+import { lookupPublishedDomainRating } from "../src/lib/domain-benchmark-catalog";
 import { DEFAULT_SETTINGS, firstAttachedChoice } from "../src/lib/settings";
 import type { CustomBot, UsageEvent } from "../src/lib/types";
 
@@ -35,6 +38,25 @@ const SYNTHETIC: CustomBot = {
   contextWindow: 256_000,
   createdAt: 1,
 };
+
+test("a MiniMax slot that serves M3 also offers M4 and keeps M3 first", () => {
+  const slot: CustomBot = {
+    ...SYNTHETIC,
+    id: "bot_ytqdek3rufjx",
+    name: "MiniMax",
+    baseUrl: "https://api.minimax.io/v1",
+    model: "MiniMax-M3",
+    models: ["MiniMax-M3"],
+  };
+  assert.deepEqual(customBotModels(slot), ["MiniMax-M3", "MiniMax-M4"]);
+  assert.equal(knownContextWindow("MiniMax-M4"), 1_000_000);
+  assert.equal(effortsFor("custom", "MiniMax-M4").some((item) => item.id === "off"), false);
+  assert.equal(lookupPublishedDomainRating("minimax-m4", "coding"), null);
+  const older: CustomBot = { ...slot, model: "MiniMax-M2.5", models: undefined };
+  assert.deepEqual(customBotModels(older), ["MiniMax-M2.5"]);
+  const otherHost: CustomBot = { ...slot, baseUrl: "https://api.synthetic.new/openai/v1" };
+  assert.deepEqual(customBotModels(otherHost), ["MiniMax-M3"]);
+});
 
 test("one connection serves the models approved on it", () => {
   assert.deepEqual(customBotModels(SYNTHETIC), ["hf:moonshotai/Kimi-K3", "hf:zai-org/GLM-5.2"]);

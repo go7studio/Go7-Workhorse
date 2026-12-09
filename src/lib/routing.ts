@@ -604,6 +604,10 @@ export function routingProfileForModel(
     base = profile(9, 3, 4, { strengths: CODE_PROSE });
   } else if (slug.includes("haiku")) {
     base = profile(5, 5, 1);
+  } else if (slug.includes("minimax-m4")) {
+    // Newer than M3. No public board score yet, so this is the same family
+    // prior as M3 and not the older generation's row below.
+    base = profile(6, 4, 2);
   } else if (slug.includes("minimax-m3")) {
     // Mid-field, not the balanced band, and not a coding specialist. The public
     // boards put it around 40th in Code Arena, 80th in the text arena, and

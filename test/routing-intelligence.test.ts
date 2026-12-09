@@ -112,6 +112,7 @@ test("slug order: the specific name wins before the generic one", () => {
   assert.equal(intelligence("claude-sonnet-5"), 9);
   assert.equal(intelligence("MiniMax-M3"), 6, "minimax-m3 before minimax");
   assert.equal(intelligence("MiniMax-M2.7"), 5, "generic minimax is last gen");
+  assert.equal(intelligence("MiniMax-M4"), 6, "M4 uses the M3 family prior, not the old generation");
   assert.equal(intelligence("hf:moonshotai/Kimi-K3"), 8, "kimi-k3 before kimi");
   assert.equal(intelligence("kimi-k2"), 7, "an older Kimi is not the flagship");
   assert.equal(intelligence("hf:zai-org/GLM-5.2"), 8, "glm-5.2 before glm-5");

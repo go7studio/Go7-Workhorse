@@ -27,7 +27,14 @@ type LooseState = Record<string, unknown>;
 const MINIMAX_DEFAULTS: ModelInfo[] = [
   { id: "MiniMax-M2.7", name: "MiniMax M2.7", effort: true, contextWindow: 204_800 },
   { id: "MiniMax-M3", name: "MiniMax M3", effort: true, contextWindow: 1_000_000 },
+  { id: "MiniMax-M2.5", name: "MiniMax M2.5", effort: true, contextWindow: 204_800 },
+  { id: "MiniMax-M4", name: "MiniMax M4", effort: true, contextWindow: 1_000_000 },
 ];
+
+/** Existing connections stay on M3. M4 is offered beside it, not forced onto old chats. */
+function preferredMiniMax(models: ModelInfo[]): ModelInfo {
+  return models.find((model) => /minimax-m3$/i.test(model.id)) ?? models[0];
+}
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -83,7 +90,7 @@ export function parseOpenClawMinimax(raw: unknown): { config: CustomLlm; models:
     }
   }
   const models = listed.length > 0 ? listed : MINIMAX_DEFAULTS;
-  const preferred = models.find((model) => /m3/i.test(model.id)) ?? models[0];
+  const preferred = preferredMiniMax(models);
   const preferredWindow = preferred.contextWindow;
   return {
     models,
@@ -119,6 +126,7 @@ export function detectCustomLogin(input: CustomLoginDetectInput = {}): CustomLog
   const envUrl = env.MINIMAX_BASE_URL?.trim() || "https://api.minimax.io/anthropic";
   if (envKey) {
     const models = MINIMAX_DEFAULTS;
+    const preferred = preferredMiniMax(models);
     return {
       connected: true,
       source: "env",
@@ -128,9 +136,9 @@ export function detectCustomLogin(input: CustomLoginDetectInput = {}): CustomLog
         name: "MiniMax",
         color: "#30d158",
         baseUrl: envUrl,
-        model: models[1]?.id ?? models[0].id,
+        model: preferred.id,
         apiKey: envKey,
-        contextWindow: models[1]?.contextWindow ?? 1_000_000,
+        contextWindow: preferred.contextWindow ?? 1_000_000,
         api: inferCustomApi(envUrl),
         source: "env",
         tested: false,

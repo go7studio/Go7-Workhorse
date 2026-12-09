@@ -279,10 +279,11 @@ function minimaxBudget(effort?: EffortLevel | string | null): number | undefined
 export function customThinking(model: string, effort?: EffortLevel | string | null): Record<string, unknown> | undefined {
   const slug = model.trim().toLowerCase();
   if (!slug.includes("minimax")) return undefined;
-  if (effort === "off") return { type: "disabled" };
+  // M4 thinking is always on. The dial changes the budget. Off is not a mode.
+  if (effort === "off" && !slug.includes("minimax-m4")) return { type: "disabled" };
   const budget = minimaxBudget(effort);
   if (budget) return { type: "enabled", budget_tokens: budget };
-  return { type: "enabled", budget_tokens: 4096 };
+  return { type: "enabled", budget_tokens: slug.includes("minimax-m4") ? 1024 : 4096 };
 }
 
 const REPLY_TOKENS = 4096;

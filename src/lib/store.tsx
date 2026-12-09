@@ -4205,7 +4205,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               sessions: snapshot.sessions,
               recent: recentRoutesRef.current,
               draws: measureRunDraws(snapshot.usage, snapshot.sessions),
-              ...(allowlist ? { narrow: (rows: RoutingCandidate[]) => filterCandidatesBySpawnAllowlist(rows, allowlist) } : {}),
+              narrow: (rows: RoutingCandidate[]) =>
+                filterLocalHostModelConflicts(
+                  allowlist ? filterCandidatesBySpawnAllowlist(rows, allowlist) : rows,
+                  snapshot.settings.customBots,
+                  snapshot.sessions,
+                  session,
+                ),
             },
           ).squad;
           const assignment = planDeskAssignment({

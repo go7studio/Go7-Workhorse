@@ -8,6 +8,19 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.21](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.20...v0.8.21) (2026-12-09)
+
+
+### Bug Fixes
+
+* add event-driven wait and progress pings to Workhorse Link ([df3b0d1](https://github.com/go7studio/Go7-Workhorse/commit/df3b0d102f37e6226ed62f401948b184347035c1))
+* keep worker schema compact and preserve onMessage read-loop signature ([b48106c](https://github.com/go7studio/Go7-Workhorse/commit/b48106cc518f0f9f941addea5990e7304d024d41))
+* keep Workhorse Link MCP schemas and replies lightweight ([35eb6b8](https://github.com/go7studio/Go7-Workhorse/commit/35eb6b8b912d1f2bd59d093eda73a53b25550f39))
+* keep Workhorse Link MCP schemas and replies lightweight ([0336e35](https://github.com/go7studio/Go7-Workhorse/commit/0336e359b528cbab4589ec47f6b833b6d2c2444c))
+* preserve continuation default sentence in compact Link instructions ([5a85df7](https://github.com/go7studio/Go7-Workhorse/commit/5a85df7c9fe67ea61be271d359b18da6de4dd449))
+* support allowedBots and localOnly scoping in Workhorse Link delegation ([b15ee5e](https://github.com/go7studio/Go7-Workhorse/commit/b15ee5e38a0ea64b19870c7d8a04b049fecf42d5))
+* support allowedBots and localOnly scoping in Workhorse Link delegation ([779519f](https://github.com/go7studio/Go7-Workhorse/commit/779519fa4027aa0932139438343210d19114537a))
+
 ## [0.8.20](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.19...v0.8.20) (2026-12-09)
 
 

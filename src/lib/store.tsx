@@ -833,20 +833,31 @@ export type Store = AppState & {
 
 function isLocalCustomTarget(
   bots: readonly import("./types").CustomBot[],
-  hint: { provider?: string; model?: string; chat?: string; bot?: string },
+  hint: { provider?: string; model?: string; chat?: string; bot?: string; localOnly?: boolean; allowedBots?: string[] },
 ): boolean {
+  if (hint.localOnly === true) {
+    return bots.some((bot) => bot.enabled !== false && isLocalCustomUrl(bot.baseUrl));
+  }
+  const matchesLocalBot = (query: string) =>
+    bots.some((bot) => {
+      if (!isLocalCustomUrl(bot.baseUrl)) return false;
+      const names = [bot.id, `bot:${bot.id}`, bot.name, bot.model, ...(bot.models ?? [])]
+        .map((item) => item?.trim().toLowerCase())
+        .filter((item): item is string => Boolean(item));
+      return names.includes(query);
+    });
+  if (Array.isArray(hint.allowedBots) && hint.allowedBots.length > 0) {
+    const allowed = hint.allowedBots
+      .map((value) => (typeof value === "string" ? value.trim().toLowerCase() : ""))
+      .filter(Boolean);
+    if (allowed.length > 0 && allowed.every(matchesLocalBot)) return true;
+  }
   if (hint.provider && hint.provider !== "custom") return false;
   const candidates = [hint.bot, hint.model, hint.chat]
     .map((value) => (typeof value === "string" ? value.trim().toLowerCase() : ""))
     .filter(Boolean);
   if (candidates.length === 0) return false;
-  return bots.some((bot) => {
-    if (!isLocalCustomUrl(bot.baseUrl)) return false;
-    const names = [bot.id, bot.name, bot.model, ...(bot.models ?? [])]
-      .map((item) => item?.trim().toLowerCase())
-      .filter((item): item is string => Boolean(item));
-    return candidates.some((query) => names.includes(query));
-  });
+  return candidates.some(matchesLocalBot);
 }
 
 type SendOptions = {
@@ -7244,7 +7255,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const localSpawn =
               isLocalCustomSession(caller, latest.settings.customBots) ||
               isLocalCustomTarget(latest.settings.customBots, payload);
-            const finishedAssignment = finishedAssignmentSpawnError(caller, { localModel: localSpawn });
+            const finishedAssignment = finishedAssignmentSpawnError(caller, {
+              localModel: localSpawn,
+              externalRuntime: exposure === "external-runtime",
+            });
             if (finishedAssignment) {
               await replyAsk({ error: finishedAssignment });
               return;
@@ -8216,7 +8230,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               (spec.provider === "custom" &&
                 Boolean(spec.customBotId && postIoBots.some((bot) => bot.id === spec.customBotId && isLocalCustomUrl(bot.baseUrl))));
             const closedAssignment = currentParent
-              ? finishedAssignmentSpawnError(currentParent, { localModel: localPostIo })
+              ? finishedAssignmentSpawnError(currentParent, {
+                  localModel: localPostIo,
+                  externalRuntime: exposure === "external-runtime",
+                })
               : "The parent chat no longer exists.";
             if (closedAssignment) {
               await replyAsk({ error: closedAssignment });

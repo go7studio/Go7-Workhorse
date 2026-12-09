@@ -254,3 +254,32 @@ test("a cancelled running step is ready for the next assign", () => {
   assert.match(body, /readyAfterCancel/);
   assert.match(body, /queueOpenPlanResume/);
 });
+
+test("external Link runtimes can spawn follow-up waves on idle anchor chats even after All workers finished", () => {
+  const anchor = parent({
+    provider: "grok",
+    model: "grok-4.7",
+  });
+  for (let i = 0; i <= MAX_LOCAL_FOLLOWUP_WAVES; i++) {
+    anchor.messages.push({ id: `fin_${i}`, role: "system", text: LINEUP_FINISHED_NOTICE, createdAt: 10 + i });
+  }
+  assert.match(finishedAssignmentSpawnError(anchor)!, /new user request/);
+  assert.equal(finishedAssignmentSpawnError(anchor, { externalRuntime: true }), undefined);
+
+  // Even when a prior wave contained a cancelled worker row, an un-paused anchor chat stays reusable for external Link.
+  anchor.lineup!.rows[0]!.status = "cancelled";
+  assert.match(finishedAssignmentSpawnError(anchor)!, /cancelled/);
+  assert.equal(finishedAssignmentSpawnError(anchor, { externalRuntime: true }), undefined);
+
+  // Paused plan and cancelled parent run still block external runtime spawns.
+  const paused = parent({ planRun: { status: "paused" } as Session["planRun"] });
+  assert.match(finishedAssignmentSpawnError(paused, { externalRuntime: true })!, /while the plan is running/);
+  const stopped = parent({
+    lineup: undefined,
+    agentRun: { status: "cancelled", startedAt: 2, finishedAt: 4, isolation: "shared" },
+  });
+  assert.match(finishedAssignmentSpawnError(stopped, { externalRuntime: true })!, /cancelled/);
+
+  const store = readFileSync(new URL("../src/lib/store.tsx", import.meta.url), "utf8");
+  assert.match(store, /externalRuntime:\s*exposure\s*===\s*"external-runtime"/);
+});

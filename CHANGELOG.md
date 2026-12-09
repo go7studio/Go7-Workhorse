@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.23](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.22...v0.8.23) (2026-12-09)
+
+
+### Features
+
+* use the saved depth and close tabs on middle-click ([0d84651](https://github.com/go7studio/Go7-Workhorse/commit/0d84651053361199bfe515c7cd5bf7b85812459c))
+* use the saved depth and close tabs on middle-click ([c7445c1](https://github.com/go7studio/Go7-Workhorse/commit/c7445c17e212bb64aab44c232e77ff64a79636bf))
+
 ## [0.8.22](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.21...v0.8.22) (2026-12-09)
 
 

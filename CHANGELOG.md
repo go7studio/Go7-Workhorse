@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.24](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.23...v0.8.24) (2026-12-09)
+
+
+### Features
+
+* offer MiniMax M4 beside M3 ([31f65a1](https://github.com/go7studio/Go7-Workhorse/commit/31f65a134b6d21ea9ab9cfd4de4198a24de0e215))
+* offer MiniMax M4 beside M3 ([1272530](https://github.com/go7studio/Go7-Workhorse/commit/12725304ff982c9c2adb7ce154d67f53940792a3))
+
 ## [0.8.23](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.22...v0.8.23) (2026-12-09)
 
 

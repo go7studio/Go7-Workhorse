@@ -28,6 +28,7 @@ import { EXTERNAL_RUNTIME_ALLOW, LINK_COMPAT_TOOLS, isMcpToolAllowed, mcpExposur
 import { applyFailedPeerAsk } from "../src/lib/grok-events";
 import { normalizeSession } from "../src/lib/session";
 import { handleWorkhorseRpc, linkCliCall, setInboundLearningSink, setLocalCapabilityHostClient, setWorkhorseDeskAsk } from "../electron/workhorse-mcp";
+import { resetLinkStateCache } from "../electron/link-state";
 import type { LocalCapabilityHostClient } from "../electron/local-capability-host";
 import type { InboundLearningDraft } from "../src/lib/learning-inbound";
 import { installReportMessage, installWorkhorseLink, workhorseLinkGenericConfig, workhorseLinkGrokBotOneshot, type InstallIo } from "../electron/mcp-install";
@@ -1533,4 +1534,127 @@ test("writeBridgeRecord asks for 0600 on the write and chmods the file after it"
   ]);
   assert.equal(record.url, "http://127.0.0.1:9");
   assert.equal(record.token, "t");
+});
+
+test("linkCliCall parses link wait and delegate/follow-up allowed-bot/local-only flags", () => {
+  assert.deepEqual(linkCliCall(["wait", "w1", "w2", "--any", "--timeout", "120", "--chat", "c1", "--trace", "tr1"]), {
+    name: "workhorse_agent_status",
+    args: {
+      ids: ["w1", "w2"],
+      waitSeconds: 120,
+      waitMode: "any",
+      __cliWait: true,
+      fromSessionId: "c1",
+      traceId: "tr1",
+    },
+  });
+  assert.deepEqual(linkCliCall(["delegate", "--chat", "c1", "--task", "Build sim", "--allowed-bot", "DGX Spark", "--local-only"]), {
+    name: "workhorse_delegate",
+    args: {
+      task: "Build sim",
+      fromSessionId: "c1",
+      allowedBots: ["DGX Spark"],
+      localOnly: true,
+    },
+  });
+  assert.deepEqual(linkCliCall(["follow-up", "w1", "Continue pass 2", "--chat", "c1", "--allowed-bot", "DGX Spark", "--local-only"]), {
+    name: "workhorse_continue_mission",
+    args: {
+      previousWorkerIds: ["w1"],
+      previousPass: 1,
+      remainingWork: "Continue pass 2",
+      fromSessionId: "c1",
+      allowedBots: ["DGX Spark"],
+      localOnly: true,
+    },
+  });
+});
+
+test("workhorse_agent_status waits via fs.watch with ids, progressToken, and atomic state update", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "wh-mcp-wait-"));
+  const statePath = path.join(dir, "workhorse-state.json");
+  const makeState = (statuses: [string, string]) => ({
+    sessions: [
+      { id: "p1", title: "Parent", provider: "grok", model: "grok-4.6", status: "idle", contextUsed: 0, messages: [] },
+      {
+        id: "w1",
+        parentId: "p1",
+        hidden: true,
+        title: "Piper · bio",
+        workerName: "Piper",
+        provider: "custom",
+        model: "qwen4-35b-a3b",
+        status: statuses[0] === "running" ? "running" : "idle",
+        contextUsed: 0,
+        messages: statuses[0] === "completed" ? [{ id: "m1", role: "assistant", text: "bio ready", createdAt: 2 }] : [],
+        agentRun: { status: statuses[0], startedAt: 1, ...(statuses[0] === "completed" ? { finishedAt: 2, report: "bio ready" } : {}) },
+      },
+      {
+        id: "w2",
+        parentId: "p1",
+        hidden: true,
+        title: "Otis · stage",
+        workerName: "Otis",
+        provider: "custom",
+        model: "qwen4-35b-a3b",
+        status: statuses[1] === "running" ? "running" : "idle",
+        contextUsed: 0,
+        messages: statuses[1] === "completed" ? [{ id: "m2", role: "assistant", text: "stage ready", createdAt: 3 }] : [],
+        agentRun: { status: statuses[1], startedAt: 1, ...(statuses[1] === "completed" ? { finishedAt: 3, report: "stage ready" } : {}) },
+      },
+    ],
+  });
+  writeFileSync(statePath, JSON.stringify(makeState(["completed", "running"])));
+  const previous = { profile: process.env.WORKHORSE_MCP_PROFILE, state: process.env.WORKHORSE_STATE_PATH };
+  process.env.WORKHORSE_MCP_PROFILE = "external-runtime";
+  process.env.WORKHORSE_STATE_PATH = statePath;
+  resetLinkStateCache();
+  setWorkhorseDeskAsk(async () => {
+    throw new Error("bridge is not running");
+  });
+  const notifications: Array<{ method?: string; params?: { progressToken?: string | number; progress?: number; total?: number } }> = [];
+  try {
+    const rpcPromise = handleWorkhorseRpc(
+      {
+        jsonrpc: "2.0",
+        id: 77,
+        method: "tools/call",
+        params: {
+          name: "workhorse_agent_status",
+          arguments: { ids: ["w1", "w2"], waitSeconds: 5, waitMode: "all", fromSessionId: "p1" },
+          _meta: { progressToken: "wave-1" },
+        },
+      },
+      { emitNotification: (frame) => notifications.push(frame as (typeof notifications)[number]) },
+    ) as Promise<{ result?: { content?: Array<{ text?: string }> }; error?: { message?: string } }>;
+    await new Promise((done) => setTimeout(done, 80));
+    writeFileSync(statePath, JSON.stringify(makeState(["completed", "completed"])));
+    const reply = await rpcPromise;
+    assert.equal(reply.error, undefined, reply.error?.message);
+    const body = JSON.parse(reply.result?.content?.[0]?.text ?? "{}") as {
+      mode: string;
+      settled: boolean;
+      timedOut: boolean;
+      settledIds: string[];
+      pendingIds: string[];
+      workers: Record<string, { next?: string; report?: string }>;
+    };
+    assert.equal(body.mode, "all");
+    assert.equal(body.settled, true);
+    assert.equal(body.timedOut, false);
+    assert.deepEqual(body.settledIds, ["w1", "w2"]);
+    assert.deepEqual(body.pendingIds, []);
+    assert.equal(body.workers.w1?.next, "done");
+    assert.equal(body.workers.w2?.next, "done");
+    assert.match(body.workers.w2?.report ?? "", /stage ready/);
+    assert.ok(notifications.some((n) => n.method === "notifications/progress" && n.params?.progressToken === "wave-1" && n.params?.progress === 2 && n.params?.total === 2));
+  } finally {
+    setWorkhorseDeskAsk(null as never);
+    if (previous.profile === undefined) delete process.env.WORKHORSE_MCP_PROFILE;
+    else process.env.WORKHORSE_MCP_PROFILE = previous.profile;
+    if (previous.state === undefined) delete process.env.WORKHORSE_STATE_PATH;
+    else process.env.WORKHORSE_STATE_PATH = previous.state;
+    resetLinkStateCache();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

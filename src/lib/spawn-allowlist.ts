@@ -1,8 +1,9 @@
-import { customBotAttached, customBotEnabled } from "./custom-bots";
+import { customBotAttached, customBotEnabled, customBotModels } from "./custom-bots";
 import { isGrokBotModel, isGrokBotName, isGrokBotUrl } from "./custom-http-identity";
 import { providerById } from "./providers";
 import type { CustomBot, ProviderId, Session, Settings } from "./types";
 import type { RoutingCandidate } from "./routing";
+import { isLocalEndpoint, isPrivateOrTailnetHost } from "./usage";
 import type { DeskCallRow } from "./watch";
 
 export const STOCK_SPAWN_IDS = ["grok", "claude", "codex", "cursor", "gemini"] as const;
@@ -147,11 +148,115 @@ export function rootSessionOf<T extends { id: string; parentId?: string }>(
   return current;
 }
 
+export function intersectSpawnAllowlists(
+  left: string[] | undefined,
+  right: string[] | undefined,
+): { allowlist?: string[]; empty?: boolean } {
+  const a = normalizeSpawnAllowlist(left);
+  const b = normalizeSpawnAllowlist(right);
+  if (!a && !b) return { allowlist: undefined };
+  if (!a) return { allowlist: b };
+  if (!b) return { allowlist: a };
+  const common = a.filter((id) => b.includes(id));
+  return common.length > 0 ? { allowlist: common } : { allowlist: [], empty: true };
+}
+
+function isLocalCustomBotForAllowlist(bot: CustomBot): boolean {
+  if (isGrokBotCustom(bot)) return false;
+  if (bot.routingProfile?.local === true) return true;
+  if (Object.values(bot.routingProfiles ?? {}).some((profile) => profile?.local === true)) return true;
+  return Boolean(bot.baseUrl && (isLocalEndpoint(bot.baseUrl) || isPrivateOrTailnetHost(bot.baseUrl)));
+}
+
+/**
+ * Resolve positive `allowedBots` names/ids/models and/or `localOnly: true` into
+ * canonical desk allowlist ids (`grok`, `claude`, `codex`, `cursor`, `bot:<id>`).
+ */
+export function resolveRequestedSpawnAllowlist(
+  input: { allowedBots?: string[]; localOnly?: boolean },
+  settings: { llms: Settings["llms"]; customBots: CustomBot[] },
+): { allowlist?: string[]; error?: string } {
+  const enabledBots = settings.customBots.filter(
+    (bot) => customBotEnabled(bot) && customBotAttached(bot) && !isGrokBotCustom(bot),
+  );
+  let requestedIds: string[] | undefined;
+  const entries = (input.allowedBots ?? [])
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (entries.length > 0) {
+    const resolved: string[] = [];
+    for (const entry of entries) {
+      const lower = entry.toLowerCase();
+      const normalized = normalizeSpawnAllowlist([entry])?.[0];
+      let matchedId: string | undefined;
+      if (normalized) {
+        if (normalized.startsWith("bot:")) {
+          const targetId = normalized.slice(4);
+          if (enabledBots.some((bot) => bot.id === targetId)) matchedId = normalized;
+        } else if (isStockSpawnId(normalized) && normalized !== "gemini") {
+          const link = settings.llms[normalized];
+          if (link?.connected && link.enabled !== false) matchedId = normalized;
+        }
+      }
+      if (!matchedId) {
+        for (const id of STOCK_SPAWN_IDS) {
+          if (id === "gemini") continue;
+          const link = settings.llms[id];
+          if (!link?.connected || link.enabled === false) continue;
+          if (id === lower || providerById(id).name.toLowerCase() === lower) {
+            matchedId = id;
+            break;
+          }
+        }
+      }
+      if (!matchedId) {
+        const bot = enabledBots.find((candidate) => {
+          if (candidate.id.toLowerCase() === lower || candidate.name.trim().toLowerCase() === lower) return true;
+          return customBotModels(candidate).some((model) => model.trim().toLowerCase() === lower);
+        });
+        if (bot) matchedId = `bot:${bot.id}`;
+      }
+      if (!matchedId) {
+        return { error: `allowedBots entry "${entry}" does not match any enabled bot on this desk` };
+      }
+      if (!resolved.includes(matchedId)) resolved.push(matchedId);
+    }
+    requestedIds = resolved;
+  }
+
+  let localIds: string[] | undefined;
+  if (input.localOnly === true) {
+    localIds = enabledBots.filter(isLocalCustomBotForAllowlist).map((bot) => `bot:${bot.id}`);
+    if (localIds.length === 0) {
+      return { error: "localOnly requested, but no enabled local custom bot is configured on this desk" };
+    }
+  }
+
+  const combined = intersectSpawnAllowlists(requestedIds, localIds);
+  if (combined.empty) {
+    return { error: "allowedBots and localOnly leave no eligible local bots on this desk" };
+  }
+  return { allowlist: combined.allowlist };
+}
+
 export function spawnAllowlistForCaller(
   sessions: Pick<Session, "id" | "parentId" | "spawnAllowlist">[],
   fromId: string,
 ): string[] | undefined {
-  return normalizeSpawnAllowlist(rootSessionOf(sessions, fromId)?.spawnAllowlist);
+  let current = sessions.find((item) => item.id === fromId);
+  const seen = new Set<string>();
+  let effective: string[] | undefined;
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    const own = normalizeSpawnAllowlist(current.spawnAllowlist);
+    if (own) {
+      effective = effective ? effective.filter((id) => own.includes(id)) : own;
+    }
+    if (!current.parentId) break;
+    current = sessions.find((item) => item.id === current!.parentId);
+  }
+  return effective;
 }
 
 export function orchestrateChipLabel(allowlist: string[] | undefined): string {

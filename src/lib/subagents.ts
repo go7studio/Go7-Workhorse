@@ -1375,7 +1375,7 @@ export function workerFollowThrough(
   if (status === "running" || status === "queued") {
     return {
       next: "wait",
-      how: "Call workhorse_agent_status with this id later. Do not spawn another worker for the same slice.",
+      how: "Wait for notifications/workhorse/worker_terminal, call workhorse_agent_status with waitSeconds (event-driven, no poll loop), or run 'link wait <id>' as a background task. Do not spawn another worker for the same slice.",
     };
   }
   if (status === "completed") {

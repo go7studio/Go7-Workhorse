@@ -203,7 +203,9 @@ import {
 import {
   filterCandidatesBySpawnAllowlist,
   filterCatalogBySpawnAllowlist,
+  intersectSpawnAllowlists,
   normalizeSpawnAllowlist,
+  resolveRequestedSpawnAllowlist,
   spawnAllowlistBlockedError,
   spawnAllowlistForCaller,
   spawnAllowlistIdForSpec,
@@ -7501,14 +7503,41 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               (payload.role === "auditor" ? "auditor" as const : routeSpawn ? "worker" as const : undefined);
             const routingRole = spawnRole === "helper" ? "worker" as const : spawnRole;
             const rankCoordinatorPick = orchestrationBench && coordinatorModel && !userLockedModel;
-            const spawnAllowlist = spawnAllowlistForCaller(latest.sessions, caller.id);
+            const callerAllowlist = spawnAllowlistForCaller(latest.sessions, caller.id);
+            const requestedAllowedBots = Array.isArray(payload.allowedBots)
+              ? payload.allowedBots.filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+              : undefined;
+            const requestedLocalOnly = payload.localOnly === true;
+            const resolvedAllowlist =
+              requestedAllowedBots?.length || requestedLocalOnly
+                ? resolveRequestedSpawnAllowlist(
+                    { allowedBots: requestedAllowedBots, localOnly: requestedLocalOnly },
+                    latest.settings,
+                  )
+                : {};
+            if (resolvedAllowlist.error) {
+              await replyAsk({ error: resolvedAllowlist.error });
+              return;
+            }
+            const combinedAllowlist = intersectSpawnAllowlists(callerAllowlist, resolvedAllowlist.allowlist);
+            if (combinedAllowlist.empty) {
+              await replyAsk({ error: "requested allowedBots/localOnly conflicts with this chat's Orchestrate allowlist" });
+              return;
+            }
+            const spawnAllowlist = combinedAllowlist.allowlist;
+            const routeSettings = requestedLocalOnly
+              ? { ...latest.settings.routing, allowLocal: true }
+              : latest.settings.routing;
+            const routeSettingsSnapshot = requestedLocalOnly
+              ? { ...latest.settings, routing: routeSettings }
+              : latest.settings;
             const runDraws = orchestrationBench ? measureRunDraws(latest.usage, latest.sessions) : undefined;
             const routeCandidates = routeSpawn
               ? filterLocalHostModelConflicts(
                   filterCandidatesBySpawnAllowlist(
                     constrainRouteCandidatesForSpawn(
                       withRunDraws(
-                        routingCandidatesForDesk(latest.settings, routeStatuses, latest.deskPlans ?? plansRef.current),
+                        routingCandidatesForDesk(routeSettingsSnapshot, routeStatuses, latest.deskPlans ?? plansRef.current),
                         runDraws,
                       ),
                       {
@@ -7575,7 +7604,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               ? chooseRoutingDecision(
                   routeCandidates,
                   routeRequest,
-                  latest.settings.routing,
+                  routeSettings,
                   latest.settings.botKnowledge,
                 )
               : null;
@@ -7584,11 +7613,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 source: "spawn",
                 candidates: routeCandidates,
                 request: routeRequest,
-                settings: latest.settings.routing,
+                settings: routeSettings,
                 botKnowledge: latest.settings.botKnowledge,
               });
               await replyAsk({
-                error: `no capable route: ${describeRoutingMiss(routeCandidates, routeRequest, latest.settings.routing)}`,
+                error: `no capable route: ${describeRoutingMiss(routeCandidates, routeRequest, routeSettings)}`,
               });
               return;
             }
@@ -8359,6 +8388,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               securityPolicy: parent.securityPolicy,
               environment,
               ...(childBound ? { boundFolder: childBound } : {}),
+              ...(spawnAllowlist ? { spawnAllowlist } : {}),
               status: "running",
               contextUsed: 0,
               agentRun: {

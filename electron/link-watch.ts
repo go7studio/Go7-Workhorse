@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadLinkRunRows } from "./link-state";
-import { settledWorkers, type WorkerRunRow } from "../src/lib/worker-settled";
+import { isTerminalRunStatus, settledWorkers, type WorkerRunRow } from "../src/lib/worker-settled";
 import { unannounced, workerTerminalNotification } from "../src/lib/link-notify";
 
 /**
@@ -40,7 +40,7 @@ export type LinkWatchHandle = {
  * transcripts and holds nothing between calls. Going through the shared
  * snapshot instead pinned the whole 29 MB file in every helper.
  */
-function readWorkerRows(statePath: string): WorkerRunRow[] {
+export function readWorkerRows(statePath: string): WorkerRunRow[] {
   try {
     const raw = loadLinkRunRows(statePath);
     if (!Array.isArray(raw.sessions)) return [];
@@ -170,4 +170,168 @@ export function watchWorkerCompletions(input: {
     },
     idle: () => pending,
   };
+}
+
+export type WorkerWaitMode = "all" | "any";
+
+export type WaitForWorkersResult = {
+  settled: boolean;
+  timedOut: boolean;
+  settledIds: string[];
+  pendingIds: string[];
+  elapsedMs: number;
+};
+
+/**
+ * Event-driven wait for one or more worker IDs using fs.watch on the state
+ * directory (matching atomic-replace writes) with a slow fallback heartbeat.
+ */
+export async function waitForWorkersToSettle(input: {
+  ids: string[];
+  mode?: WorkerWaitMode;
+  timeoutMs: number;
+  statePath: string;
+  readRows: () => Promise<WorkerRunRow[]>;
+  /** Injected in tests. */
+  watch?: typeof fs.watch;
+  fallbackIntervalMs?: number;
+  onProgress?: (info: { settledIds: string[]; pendingIds: string[]; elapsedMs: number; total: number }) => void;
+}): Promise<WaitForWorkersResult> {
+  const targets = [...new Set(input.ids.map((id) => id.trim()).filter(Boolean))];
+  if (targets.length === 0) {
+    return { settled: true, timedOut: false, settledIds: [], pendingIds: [], elapsedMs: 0 };
+  }
+  const mode: WorkerWaitMode = input.mode === "any" ? "any" : "all";
+  const startedAt = Date.now();
+  const timeoutMs = Math.max(100, input.timeoutMs);
+
+  const evaluate = (rows: WorkerRunRow[]) => {
+    const statusById = new Map<string, string | undefined>();
+    for (const row of rows) {
+      statusById.set(row.id, row.agentRun?.status);
+    }
+    const settledIds: string[] = [];
+    const pendingIds: string[] = [];
+    for (const target of targets) {
+      if (isTerminalRunStatus(statusById.get(target))) {
+        settledIds.push(target);
+      } else {
+        pendingIds.push(target);
+      }
+    }
+    const done = mode === "any" ? settledIds.length > 0 : pendingIds.length === 0;
+    return { settledIds, pendingIds, done };
+  };
+
+  let last = evaluate(await input.readRows());
+  if (last.done) {
+    return {
+      settled: true,
+      timedOut: false,
+      settledIds: last.settledIds,
+      pendingIds: last.pendingIds,
+      elapsedMs: Math.max(0, Date.now() - startedAt),
+    };
+  }
+
+  return new Promise<WaitForWorkersResult>((resolve) => {
+    let finished = false;
+    let checking = false;
+    let dirty = false;
+    let watcher: fs.FSWatcher | undefined;
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    let fallbackTimer: ReturnType<typeof setInterval> | undefined;
+
+    const cleanup = () => {
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (fallbackTimer) clearInterval(fallbackTimer);
+      deadlineTimer = undefined;
+      fallbackTimer = undefined;
+      try {
+        watcher?.close();
+      } catch {
+        // already gone
+      }
+      watcher = undefined;
+    };
+
+    const finish = (timedOut: boolean) => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      resolve({
+        settled: last.done,
+        timedOut,
+        settledIds: last.settledIds,
+        pendingIds: last.pendingIds,
+        elapsedMs: Math.max(0, Date.now() - startedAt),
+      });
+    };
+
+    const runCheck = async (emitHeartbeat = false) => {
+      if (finished) return;
+      if (checking) {
+        dirty = true;
+        return;
+      }
+      checking = true;
+      try {
+        do {
+          dirty = false;
+          const rows = await input.readRows();
+          if (finished) return;
+          if (rows.length > 0) {
+            last = evaluate(rows);
+            if (last.done) {
+              finish(false);
+              return;
+            }
+          }
+          if (emitHeartbeat) {
+            emitHeartbeat = false;
+            try {
+              input.onProgress?.({
+                settledIds: [...last.settledIds],
+                pendingIds: [...last.pendingIds],
+                elapsedMs: Math.max(0, Date.now() - startedAt),
+                total: targets.length,
+              });
+            } catch {
+              // ignore callback failures
+            }
+          }
+        } while (dirty && !finished);
+      } catch {
+        // transient read failure; next fs.watch or fallback tick recovers
+      } finally {
+        checking = false;
+      }
+    };
+
+    const statePath = input.statePath.trim();
+    if (statePath) {
+      const directory = path.dirname(statePath);
+      const basename = path.basename(statePath);
+      try {
+        watcher = (input.watch ?? fs.watch)(directory, { persistent: false }, (_event: string, filename: string | Buffer | null) => {
+          const name = typeof filename === "string" ? filename : filename?.toString();
+          if (name && !name.startsWith(basename)) return;
+          void runCheck(false);
+        });
+        watcher.on("error", () => undefined);
+      } catch {
+        watcher = undefined;
+      }
+    }
+
+    const intervalMs = Math.max(50, input.fallbackIntervalMs ?? (watcher ? 15_000 : 2_000));
+    fallbackTimer = setInterval(() => {
+      void runCheck(true);
+    }, intervalMs);
+    fallbackTimer.unref?.();
+
+    deadlineTimer = setTimeout(() => {
+      finish(true);
+    }, timeoutMs);
+  });
 }

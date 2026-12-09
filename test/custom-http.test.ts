@@ -1296,6 +1296,14 @@ test("MiniMax Anthropic request and stream usage parse", async () => {
   assert.deepEqual(buildAnthropicBody({ model: "MiniMax-M3", effort: "off", messages: [] }).thinking, {
     type: "disabled",
   });
+  assert.deepEqual(buildAnthropicBody({ model: "MiniMax-M4", effort: "off", messages: [] }).thinking, {
+    type: "enabled",
+    budget_tokens: 1024,
+  });
+  assert.deepEqual(buildAnthropicBody({ model: "MiniMax-M4", effort: "high", messages: [] }).thinking, {
+    type: "enabled",
+    budget_tokens: 8192,
+  });
   assert.deepEqual(buildAnthropicBody({ model: "MiniMax-M2.7", effort: "low", messages: [] }).thinking, {
     type: "enabled",
     budget_tokens: 2048,
@@ -1570,7 +1578,7 @@ test("MiniMax Anthropic request and stream usage parse", async () => {
     { connected: false, source: "none", config: EMPTY_CUSTOM_DRAFT },
   );
   assert.equal(fromKey.error, undefined);
-  assert.equal(fromKey.draft.model, "MiniMax-M3");
+  assert.equal(fromKey.draft.model, "MiniMax-M4");
   assert.equal(fromKey.draft.baseUrl, "https://api.minimax.io/v1");
   assert.equal(fromKey.draft.contextWindow, 1_000_000);
   const draft = {

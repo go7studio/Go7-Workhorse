@@ -77,6 +77,9 @@ export const MINIMAX_EFFORTS: ReasoningLevel[] = [
   { id: "high", label: "High", hint: "Deep thinking for hard work." },
 ];
 
+/** M4 thinking stays on. The dial changes the budget. There is no Off. */
+export const MINIMAX_M4_EFFORTS: ReasoningLevel[] = MINIMAX_EFFORTS.filter((item) => item.id !== "off");
+
 /** Qwen 3.8's published reasoning controls, plus its explicit direct mode. */
 export const QWEN38_EFFORTS: ReasoningLevel[] = [
   { id: "off", label: "Off", hint: "Answer directly without a thinking block." },
@@ -157,6 +160,13 @@ export const MODEL_CATALOG: Record<ProviderId, ModelInfo[]> = {
       effort: true,
       contextWindow: 1_000_000,
       reasoningLevels: MINIMAX_EFFORTS,
+    },
+    {
+      id: "MiniMax-M4",
+      name: "MiniMax M4",
+      effort: true,
+      contextWindow: 1_000_000,
+      reasoningLevels: MINIMAX_M4_EFFORTS,
     },
     {
       id: "MiniMax-M2.7",
@@ -447,6 +457,7 @@ export function thinkingLevelsForModel(modelId?: string): ReasoningLevel[] | und
   if (!modelId) return undefined;
   const slug = modelId.trim().toLowerCase();
   if (/qwen(?:[^a-z0-9]+)?3[._]8(?!\d)/.test(slug)) return QWEN38_EFFORTS;
+  if (slug.includes("minimax-m4")) return MINIMAX_M4_EFFORTS;
   if (!slug.includes("minimax")) return undefined;
   return MINIMAX_EFFORTS;
 }

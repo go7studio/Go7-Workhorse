@@ -4588,6 +4588,12 @@ const WORKER_HELPER_SPAWN_FIELDS = new Set([
   "traceId",
 ]);
 
+const WORKER_AGENT_STATUS_FIELDS = new Set([
+  "id",
+  "fromSessionId",
+  "traceId",
+]);
+
 function compactSchemaText(text: string, maxChars: number): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length <= maxChars) return clean;
@@ -4629,7 +4635,14 @@ export function projectToolForProfile<T extends { name: string; description: str
   if (profile !== "worker" && profile !== "auditor") return tool;
   const schema = tool.inputSchema as { properties?: Record<string, unknown>; [k: string]: unknown };
   const props = schema.properties;
-  const allow = profile === "worker" && tool.name === "workhorse_spawn_agent" ? WORKER_HELPER_SPAWN_FIELDS : undefined;
+  const allow =
+    profile === "worker"
+      ? tool.name === "workhorse_spawn_agent"
+        ? WORKER_HELPER_SPAWN_FIELDS
+        : tool.name === "workhorse_agent_status"
+          ? WORKER_AGENT_STATUS_FIELDS
+          : undefined
+      : undefined;
   return {
     ...tool,
     description: compactSchemaText(tool.description, 110),
@@ -4824,20 +4837,19 @@ export async function handleWorkhorseRpc(
   return undefined;
 }
 
+let activeNotificationSender: ((frame: object) => void) | undefined;
+
 async function onMessage(
   message: JsonRpc,
-  _framing: McpFraming,
-  emitNotification?: (frame: object) => void,
+  framing: McpFraming,
 ): Promise<void> {
   const from = resolveExternalSpawnFrom();
+  const emitNotification = activeNotificationSender;
   const response = await handleWorkhorseRpc(message, {
     ...(from ? { fromSessionId: from } : {}),
     ...(emitNotification ? { emitNotification } : {}),
   });
-  if (response) {
-    if (emitNotification) emitNotification(response);
-    else process.stdout.write(encodeMcpFrame(response, _framing));
-  }
+  if (response) process.stdout.write(encodeMcpFrame(response, framing));
 }
 
 /**
@@ -4867,6 +4879,7 @@ export async function runWorkhorseMcp(): Promise<void> {
   const sender = createFramedSender<McpFraming>((frame, framing) =>
     process.stdout.write(encodeMcpFrame(frame, framing)),
   );
+  activeNotificationSender = sender.send;
   const completions = watchWorkerCompletions({
     statePath: process.env.WORKHORSE_STATE_PATH ?? "",
     emit: sender.send,
@@ -4876,6 +4889,7 @@ export async function runWorkhorseMcp(): Promise<void> {
     console.error("workhorse mcp stdin", error);
   });
   process.stdin.on("end", () => {
+    activeNotificationSender = undefined;
     completions.stop();
     // The CLI's race, on this side: a frame past what the pipe takes sits on
     // Node's queue, and process.exit throws that queue away. An empty write is
@@ -4889,7 +4903,7 @@ export async function runWorkhorseMcp(): Promise<void> {
     buffer = parsed.rest;
     for (const frame of parsed.frames) {
       sender.framingIs(frame.framing);
-      void onMessage(frame.message, frame.framing, sender.send).catch((error: unknown) => {
+      void onMessage(frame.message, frame.framing).catch((error: unknown) => {
         const failure = rpcFailureFrame(frame.message, error);
         if (failure) process.stdout.write(encodeMcpFrame(failure, frame.framing));
       });

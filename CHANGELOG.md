@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.20](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.19...v0.8.20) (2026-12-09)
+
+
+### Bug Fixes
+
+* filter local host model conflicts during pre-turn desk staffing ([5737e87](https://github.com/go7studio/Go7-Workhorse/commit/5737e87a3dc5c0fa8d1afc24dc679ba57a43ebc9))
+* filter local host model conflicts during pre-turn desk staffing ([6f1b6f6](https://github.com/go7studio/Go7-Workhorse/commit/6f1b6f6afdeb16c6a5c0fa363b8e0ffd720a0443))
+
 ## [0.8.19](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.18...v0.8.19) (2026-12-08)
 
 

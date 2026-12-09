@@ -19,10 +19,13 @@ import {
   buildOpenAiBody,
   defaultStreamIdleTimeoutMs,
 } from "../electron/custom-http";
+import { findBots } from "../src/lib/bot-search";
 import { customHistoryCharCap, customPromptHistorySlice, customReplaySlice } from "../src/lib/custom-history";
-import { isRetryableWorkerError } from "../src/lib/subagents";
+import { normalizeSettings } from "../src/lib/settings";
+import { filterCandidatesBySpawnAllowlist } from "../src/lib/spawn-allowlist";
+import { filterLocalHostModelConflicts, isRetryableWorkerError } from "../src/lib/subagents";
 import { vendorFailedMessage } from "../src/lib/vendor-bridge";
-import type { ChatImage, ChatMessage } from "../src/lib/types";
+import type { ChatImage, ChatMessage, CustomBot, Settings } from "../src/lib/types";
 
 const SPARK_CONFIG = {
   baseUrl: "https://go7-dgx-spark.taila81b51.ts.net/v1",
@@ -428,4 +431,59 @@ test("join-turn failures use vendorFailedMessage instead of masking every error 
   const loadIdx = storeSource.indexOf(".loadTranscript(session.id)", guardIdx);
   const fallbackIdx = storeSource.indexOf("createPortableCheckpoint(session.messages", compactIdx);
   assert.ok(compactIdx > 0 && guardIdx > compactIdx && loadIdx > guardIdx && loadIdx < fallbackIdx);
+});
+
+test("pre-turn findBots staffing filters local host model conflicts so DGX Spark keeps qwen4-35b-a3b instead of recommending deepseek-v4-flash-0731", () => {
+  const storePath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "lib", "store.tsx");
+  const storeSource = fs.readFileSync(storePath, "utf8");
+  const preTurnStart = storeSource.indexOf("const allowlist = spawnAllowlistForCaller(snapshot.sessions, session.id);");
+  const preTurnEnd = storeSource.indexOf("const assignment = planDeskAssignment(", preTurnStart);
+  assert.ok(preTurnStart > 0 && preTurnEnd > preTurnStart);
+  const preTurnSlice = storeSource.slice(preTurnStart, preTurnEnd);
+  assert.match(preTurnSlice, /filterLocalHostModelConflicts\(/);
+  assert.match(preTurnSlice, /filterCandidatesBySpawnAllowlist\(rows, allowlist\)/);
+
+  const spark: CustomBot = {
+    id: "bot_073z7u6n2d3j",
+    name: "DGX Spark",
+    color: "#0071e3",
+    baseUrl: "https://go7-dgx-spark.taila81b51.ts.net/v1",
+    model: "qwen4-35b-a3b",
+    models: ["qwen4-35b-a3b", "qwen3.8-27b", "bloom-v40-continue", "deepseek-v4-flash-0731"],
+    apiKey: "sk-test",
+    api: "openai-completions",
+    contextWindow: 262_144,
+    createdAt: 1,
+    routingProfile: { intelligence: 1, speed: 2, cost: 1, local: true },
+  };
+  const settings = normalizeSettings({
+    customBots: [spark],
+    routing: { enabled: true, auto: true, allowLocal: true },
+  }) as Settings;
+  const parentSession = {
+    id: "sess_parent",
+    provider: "custom" as const,
+    model: "qwen4-35b-a3b",
+    customBotId: spark.id,
+    status: "running" as const,
+    spawnAllowlist: [`bot:${spark.id}`],
+  };
+  const result = findBots(
+    { task: "fix fullscreen UI", squad: 1 },
+    {
+      settings,
+      statuses: [],
+      plans: {},
+      sessions: [parentSession],
+      narrow: (rows) =>
+        filterLocalHostModelConflicts(
+          filterCandidatesBySpawnAllowlist(rows, [`bot:${spark.id}`]),
+          settings.customBots,
+          [parentSession],
+          parentSession,
+        ),
+    },
+  );
+  assert.equal(result.squad.length, 1);
+  assert.equal(result.squad[0]?.model, "qwen4-35b-a3b");
 });

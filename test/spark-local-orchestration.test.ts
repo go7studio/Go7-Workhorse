@@ -3,6 +3,11 @@ import test from "node:test";
 import { routingCandidatesForDesk, routingProfileForModel } from "../src/lib/routing";
 import { normalizeSettings } from "../src/lib/settings";
 import {
+  intersectSpawnAllowlists,
+  resolveRequestedSpawnAllowlist,
+  spawnAllowlistForCaller,
+} from "../src/lib/spawn-allowlist";
+import {
   activeLocalBotModel,
   filterLocalHostModelConflicts,
   isLocalCustomBot,
@@ -184,4 +189,61 @@ test("qwen4 routing profile meets balanced coding bar and DESK_SPAWN_LAW states 
   assert.equal(profile.intelligence, 8);
   assert.equal(profile.strengths?.includes("coding"), true);
   assert.match(DESK_SPAWN_LAW, /Local custom bots can run parallel workers on their active model, not another model\./i);
+});
+
+test("resolveRequestedSpawnAllowlist and spawnAllowlistForCaller enforce localOnly and Spark-only allowlists down the tree", () => {
+  const spark = sparkBot();
+  const remote = remoteMultiModelBot();
+  const grokBot = {
+    id: "bot_gb",
+    name: "Grok Bot",
+    baseUrl: "http://127.0.0.1:8787/v1",
+    model: "grok-bot",
+    apiKey: "sk-gb",
+    api: "openai-completions" as const,
+    color: "#333333",
+    contextWindow: 128_000,
+    createdAt: 1,
+  };
+  const settings = normalizeSettings({
+    llms: { claude: { connected: true, enabled: true }, codex: { connected: true, enabled: true } },
+    customBots: [spark, remote, grokBot],
+  }) as Settings;
+
+  assert.deepEqual(resolveRequestedSpawnAllowlist({ allowedBots: ["DGX Spark"] }, settings), {
+    allowlist: [`bot:${spark.id}`],
+  });
+  assert.deepEqual(resolveRequestedSpawnAllowlist({ allowedBots: ["qwen4-35b-a3b"] }, settings), {
+    allowlist: [`bot:${spark.id}`],
+  });
+  assert.deepEqual(resolveRequestedSpawnAllowlist({ localOnly: true }, settings), {
+    allowlist: [`bot:${spark.id}`],
+  });
+  assert.match(
+    resolveRequestedSpawnAllowlist({ allowedBots: ["Claude"], localOnly: true }, settings).error ?? "",
+    /leave no eligible local bots/,
+  );
+  assert.match(
+    resolveRequestedSpawnAllowlist({ allowedBots: ["Nonexistent Bot"] }, settings).error ?? "",
+    /does not match any enabled bot/,
+  );
+
+  // Child allowlists inherit onto grandchildren even when root chat has no spawnAllowlist.
+  const tree = [
+    { id: "root", parentId: undefined },
+    { id: "worker_1", parentId: "root", spawnAllowlist: [`bot:${spark.id}`] },
+    { id: "grandchild_1", parentId: "worker_1" },
+  ];
+  assert.equal(spawnAllowlistForCaller(tree, "root"), undefined);
+  assert.deepEqual(spawnAllowlistForCaller(tree, "worker_1"), [`bot:${spark.id}`]);
+  assert.deepEqual(spawnAllowlistForCaller(tree, "grandchild_1"), [`bot:${spark.id}`]);
+
+  // Narrowing works across levels and never widens a locked parent.
+  assert.deepEqual(intersectSpawnAllowlists(["claude", `bot:${spark.id}`], [`bot:${spark.id}`]), {
+    allowlist: [`bot:${spark.id}`],
+  });
+  assert.deepEqual(intersectSpawnAllowlists(["claude"], [`bot:${spark.id}`]), {
+    allowlist: [],
+    empty: true,
+  });
 });

@@ -71,6 +71,7 @@ import {
   workerProgressCheckpoint,
 } from "../src/lib/subagents";
 import { normalizeSession } from "../src/lib/session";
+import { normalizeSpawnAllowlist } from "../src/lib/spawn-allowlist";
 import { uid } from "../src/lib/id";
 import { deskToolEnv } from "./desk-path";
 import { readDeskCatalog } from "./vendor-models";
@@ -502,6 +503,15 @@ const TOOLS = [
         computer: { type: "boolean", description: "Pass false to leave Computer off; omit to inherit." },
         route: { type: "string", description: "auto (default), quick, balanced, or deep" },
         role: { type: "string", description: "auditor to review another worker's output; combine with exclude to avoid the builder" },
+        allowedBots: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional positive allowlist of bots, vendors, or models (e.g. ['DGX Spark']) inherited by this mission and all descendants; narrows any parent allowlist",
+        },
+        localOnly: {
+          type: "boolean",
+          description: "Restrict this delegation and all descendants strictly to local custom bots (zero cloud spend)",
+        },
         exclude: { type: "array", items: { type: "string" }, description: "Vendors, models, or bots to avoid" },
         constraints: { type: "array", items: { type: "string" }, description: "Task boundaries and acceptance rules" },
         capabilities: { type: "array", items: { type: "string" }, description: "Desired expertise" },
@@ -568,6 +578,15 @@ const TOOLS = [
         verifyCommand: {
           type: "string",
           description: "Optional replacement verification command for the next pass",
+        },
+        allowedBots: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional positive allowlist of bots, vendors, or models inherited by this pass and all descendants",
+        },
+        localOnly: {
+          type: "boolean",
+          description: "Restrict this continuation pass and all descendants strictly to local custom bots",
         },
         wait: { type: "boolean", description: "Ignored on Link." },
         fromSessionId: { type: "string", description: "Required parent chat id." },
@@ -2566,6 +2585,8 @@ async function spawnAgent(
     tools?: string[];
     constraints?: string[];
     paths?: string[];
+    allowedBots?: string[];
+    localOnly?: boolean;
     doneWhen?: string;
     verifyCommand?: string;
     exclude?: string[];
@@ -2744,6 +2765,8 @@ async function spawnAgent(
     tools: spawnInput.tools,
     constraints: spawnInput.constraints,
     paths: spawnInput.paths,
+    ...(spawnInput.allowedBots?.length ? { allowedBots: spawnInput.allowedBots } : {}),
+    ...(spawnInput.localOnly === true ? { localOnly: true } : {}),
     ...(spawnInput.doneWhen?.trim() ? { doneWhen: spawnInput.doneWhen.trim() } : {}),
     ...(spawnInput.verifyCommand?.trim() ? { verifyCommand: spawnInput.verifyCommand.trim() } : {}),
     exclude: spawnInput.exclude,
@@ -2791,6 +2814,8 @@ async function spawnAgent(
       tools: spawnInput.tools,
       constraints: spawnInput.constraints,
       paths: spawnInput.paths,
+      ...(spawnInput.allowedBots?.length ? { allowedBots: spawnInput.allowedBots } : {}),
+      ...(spawnInput.localOnly === true ? { localOnly: true } : {}),
       ...(spawnInput.doneWhen?.trim() ? { doneWhen: spawnInput.doneWhen.trim() } : {}),
       ...(spawnInput.verifyCommand?.trim() ? { verifyCommand: spawnInput.verifyCommand.trim() } : {}),
       exclude: spawnInput.exclude,
@@ -3145,6 +3170,25 @@ async function continueMission(args: Record<string, unknown>, from?: string): Pr
   // Where the wave's workers disagree the tightest wins; a worker with no
   // record contributes nothing rather than a guess.
   const passSeat = passGrantedAccess(source.map((session) => session.agentRun?.grantedAccess));
+  const explicitAllowedBots = Array.isArray(args.allowedBots)
+    ? args.allowedBots
+        .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+        .map((item) => item.trim())
+    : undefined;
+  const inheritedAllowlists = source
+    .map((session) => normalizeSpawnAllowlist(session.spawnAllowlist))
+    .filter((list): list is string[] => Boolean(list?.length));
+  const inheritedAllowedBots =
+    inheritedAllowlists.length > 0
+      ? inheritedAllowlists.reduce((acc, nextList) => acc.filter((id) => nextList.includes(id)))
+      : undefined;
+  const effectiveAllowedBots =
+    explicitAllowedBots && explicitAllowedBots.length > 0
+      ? explicitAllowedBots
+      : inheritedAllowedBots && inheritedAllowedBots.length > 0
+        ? inheritedAllowedBots
+        : undefined;
+  const effectiveLocalOnly = args.localOnly === true ? true : undefined;
   return spawnAgent(
     {
       prompt: missionContinuationPrompt({
@@ -3183,6 +3227,8 @@ async function continueMission(args: Record<string, unknown>, from?: string): Pr
       ...(typeof args.verifyCommand === "string" && args.verifyCommand.trim()
         ? { verifyCommand: args.verifyCommand.trim() }
         : {}),
+      ...(effectiveAllowedBots?.length ? { allowedBots: effectiveAllowedBots } : {}),
+      ...(effectiveLocalOnly ? { localOnly: true } : {}),
       exclude: union("exclusions"),
       timeoutSeconds: typeof args.timeoutSeconds === "number" ? args.timeoutSeconds : undefined,
       tokenBudget: typeof args.tokenBudget === "number" ? args.tokenBudget : undefined,
@@ -3386,6 +3432,12 @@ async function callMutatingTool(name: string, args: Record<string, unknown>, fro
         sandbox: typeof args.sandbox === "string" ? args.sandbox : undefined,
         computer: args.computer === true || args.computer === false ? args.computer : undefined,
         route,
+        allowedBots: Array.isArray(args.allowedBots)
+          ? args.allowedBots
+              .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+              .map((item) => item.trim())
+          : undefined,
+        localOnly: args.localOnly === true ? true : undefined,
         exclude: mergedDelegateExclusions(task, args.exclude),
         constraints: Array.isArray(args.constraints) ? args.constraints.filter((item): item is string => typeof item === "string") : undefined,
         capabilities: Array.isArray(args.capabilities) ? args.capabilities.filter((item): item is string => typeof item === "string") : undefined,

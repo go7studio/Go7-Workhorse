@@ -251,7 +251,7 @@ test("handleWorkhorseRpc rejects forbidden tools and parentless spawn on externa
     assert.equal(isMcpToolAllowed("external-runtime", "workhorse_spawn_agent"), true);
     assert.equal(isMcpToolAdvertised("external-runtime", "workhorse_spawn_agent"), false);
     const delegateFields = listed.result?.tools?.find((tool) => tool.name === "workhorse_delegate")?.inputSchema?.properties ?? {};
-    for (const field of ["task", "initialBrain", "loop", "constraints", "capabilities", "skills", "tools", "exclude", "folder", "wait", "fromSessionId", "traceId"]) {
+    for (const field of ["task", "initialBrain", "loop", "constraints", "capabilities", "skills", "tools", "allowedBots", "localOnly", "exclude", "folder", "wait", "fromSessionId", "traceId"]) {
       assert.ok(field in delegateFields, `workhorse_delegate publishes ${field}`);
     }
     for (const field of ["provider", "model", "effort", "worker", "chat"]) {
@@ -265,7 +265,7 @@ test("handleWorkhorseRpc rejects forbidden tools and parentless spawn on externa
     const awaitFields = mcpToolInputSchema("workhorse_await_agents")?.properties ?? {};
     assert.ok("workerIds" in awaitFields, "workhorse_await_agents publishes wave worker ids");
     const continueFields = mcpToolInputSchema("workhorse_continue_mission")?.properties ?? {};
-    for (const field of ["previousWorkerIds", "previousPass", "remainingWork", "evidence", "initialBrain", "route", "fromSessionId", "traceId"]) {
+    for (const field of ["previousWorkerIds", "previousPass", "remainingWork", "evidence", "initialBrain", "route", "allowedBots", "localOnly", "fromSessionId", "traceId"]) {
       assert.ok(field in continueFields, `workhorse_continue_mission publishes ${field}`);
     }
     const deleted = (await handleWorkhorseRpc({
@@ -888,6 +888,141 @@ test("adaptive mission continuation reconciles raw phase, inherits its folder an
       /DID NOT FINISH LAST PASS[\s\S]*worker_pass_1 ended interrupted/,
       "and the next pass is told whose slice is still open",
     );
+  } finally {
+    setWorkhorseDeskAsk(null);
+    if (previous.profile === undefined) delete process.env.WORKHORSE_MCP_PROFILE;
+    else process.env.WORKHORSE_MCP_PROFILE = previous.profile;
+    if (previous.state === undefined) delete process.env.WORKHORSE_STATE_PATH;
+    else process.env.WORKHORSE_STATE_PATH = previous.state;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workhorse_delegate and workhorse_continue_mission forward and inherit allowedBots and localOnly", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "wh-link-local-only-"));
+  const folder = path.join(dir, "repo");
+  mkdirSync(folder, { recursive: true });
+  const statePath = path.join(dir, "state.json");
+  writeFileSync(statePath, JSON.stringify({
+    projects: [{ id: "proj_neon", name: "Neon", folders: [{ path: folder }] }],
+    sessions: [
+      {
+        id: "parent_unlocked",
+        projectId: "proj_neon",
+        title: "Test Chat",
+        provider: "custom",
+        model: "qwen4-35b-a3b",
+        customBotId: "bot_spark",
+        status: "idle",
+        messages: [],
+        folder,
+      },
+      {
+        id: "worker_spark_p1",
+        parentId: "parent_unlocked",
+        projectId: "proj_neon",
+        hidden: true,
+        title: "Piper · Pass 1",
+        provider: "custom",
+        model: "qwen4-35b-a3b",
+        customBotId: "bot_spark",
+        spawnAllowlist: ["bot:bot_spark"],
+        status: "idle",
+        messages: [{ id: "r1", role: "assistant", text: "Spark pass 1 done.", createdAt: 2 }],
+        agentRun: {
+          status: "completed",
+          startedAt: 1,
+          finishedAt: 2,
+          isolation: "shared",
+          mission: {
+            id: "mission_local",
+            mode: "adaptive",
+            objective: "Keep everything on Spark",
+            acceptanceCriteria: ["Passes verify"],
+            iteration: 1,
+            maxIterations: 3,
+            previousWorkerIds: [],
+            phase: "review",
+          },
+        },
+      },
+    ],
+  }));
+  const previous = { profile: process.env.WORKHORSE_MCP_PROFILE, state: process.env.WORKHORSE_STATE_PATH };
+  process.env.WORKHORSE_MCP_PROFILE = "external-runtime";
+  process.env.WORKHORSE_STATE_PATH = statePath;
+  let capturedSpawn: import("../electron/peer-inbox").PeerAsk | undefined;
+  setWorkhorseDeskAsk(async (ask) => {
+    if (ask.action === "await-agents") {
+      return {
+        text: JSON.stringify({
+          ok: true,
+          running: [],
+          reports: [{
+            title: "Pass 1",
+            status: "completed",
+            text: "Spark pass 1 done.",
+            childSessionId: "worker_spark_p1",
+            provider: "custom",
+            model: "qwen4-35b-a3b",
+            effort: "high",
+            mission: {
+              id: "mission_local",
+              mode: "adaptive",
+              objective: "Keep everything on Spark",
+              acceptanceCriteria: ["Passes verify"],
+              iteration: 1,
+              maxIterations: 3,
+              previousWorkerIds: [],
+            },
+          }],
+        }),
+      };
+    }
+    capturedSpawn = ask;
+    return { text: JSON.stringify({ ok: true, workerId: "worker_spark_next" }) };
+  });
+  try {
+    const delegated = (await handleWorkhorseRpc({
+      jsonrpc: "2.0",
+      id: 701,
+      method: "tools/call",
+      params: {
+        name: "workhorse_delegate",
+        arguments: {
+          task: "Build Neon feature strictly on Spark",
+          fromSessionId: "parent_unlocked",
+          allowedBots: ["DGX Spark"],
+          localOnly: true,
+          folder,
+        },
+      },
+    })) as { error?: { message?: string } };
+    assert.equal(delegated.error, undefined, delegated.error?.message);
+    const delegatedSpawn = capturedSpawn as unknown as import("../electron/peer-inbox").PeerAsk | undefined;
+    assert.deepEqual(delegatedSpawn?.allowedBots, ["DGX Spark"]);
+    assert.equal(delegatedSpawn?.localOnly, true);
+
+    capturedSpawn = undefined;
+    const continued = (await handleWorkhorseRpc({
+      jsonrpc: "2.0",
+      id: 702,
+      method: "tools/call",
+      params: {
+        name: "workhorse_continue_mission",
+        arguments: {
+          previousWorkerIds: ["worker_spark_p1"],
+          previousPass: 1,
+          remainingWork: "Run verify pass on Spark.",
+          fromSessionId: "parent_unlocked",
+          localOnly: true,
+        },
+      },
+    })) as { error?: { message?: string } };
+    assert.equal(continued.error, undefined, continued.error?.message);
+    const continuedSpawn = capturedSpawn as unknown as import("../electron/peer-inbox").PeerAsk | undefined;
+    assert.deepEqual(continuedSpawn?.allowedBots, ["bot:bot_spark"], "pass 2 inherits prior wave spawnAllowlist automatically");
+    assert.equal(continuedSpawn?.localOnly, true);
   } finally {
     setWorkhorseDeskAsk(null);
     if (previous.profile === undefined) delete process.env.WORKHORSE_MCP_PROFILE;

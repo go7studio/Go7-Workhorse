@@ -25,6 +25,8 @@ export type BotKnowledgeSettings = {
   byModel?: Record<string, BotKnowledgeRubricOverride>;
   /** Scores are out of 100. A save without this was made out of 10 and is read times ten. */
   scale?: typeof RUBRIC_SCALE;
+  /** Cheap, Balanced, or Expensive. This is the depth Orchestrate uses. */
+  depth?: "quick" | "balanced" | "deep";
 };
 
 /** Rubric scores are on the same 0–100 as the boards. */
@@ -45,10 +47,17 @@ function clampSortWeight(value: number): number {
   return Math.min(10, Math.max(0, Math.round(value)));
 }
 
+function readDepth(raw: unknown): BotKnowledgeSettings["depth"] {
+  if (!raw || typeof raw !== "object") return undefined;
+  const depth = (raw as { depth?: unknown }).depth;
+  return depth === "quick" || depth === "balanced" || depth === "deep" ? depth : undefined;
+}
+
 export function normalizeBotKnowledge(raw: unknown): BotKnowledgeSettings {
-  if (!raw || typeof raw !== "object") return {};
+  const depth = readDepth(raw);
+  if (!raw || typeof raw !== "object") return depth ? { depth } : {};
   const record = raw as Partial<BotKnowledgeSettings>;
-  if (!record.byModel || typeof record.byModel !== "object") return {};
+  if (!record.byModel || typeof record.byModel !== "object") return depth ? { depth } : {};
   // The first rubric was out of 10. Its scores keep their place on the new scale.
   const factor = record.scale === RUBRIC_SCALE ? 1 : RUBRIC_SCALE / 10;
   const byModel: Record<string, BotKnowledgeRubricOverride> = {};
@@ -71,7 +80,8 @@ export function normalizeBotKnowledge(raw: unknown): BotKnowledgeSettings {
       ...(hasWeight ? { sortWeight } : {}),
     };
   }
-  return Object.keys(byModel).length > 0 ? { byModel, scale: RUBRIC_SCALE } : {};
+  if (Object.keys(byModel).length === 0) return depth ? { depth } : {};
+  return depth ? { byModel, scale: RUBRIC_SCALE, depth } : { byModel, scale: RUBRIC_SCALE };
 }
 
 export function botKnowledgeRubricForModel(

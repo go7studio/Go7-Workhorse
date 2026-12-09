@@ -25,6 +25,7 @@ import {
 } from "../src/lib/bot-setup";
 import { applyCreateWorkhorseProject, normalizeProject } from "../src/lib/project";
 import { normalizeSettings } from "../src/lib/settings";
+import { parseTokenUsageRange, tokenUsageReport, type TokenUsageReport } from "../src/lib/usage";
 import { applyVendorCatalog, resetVendorCatalog } from "../src/lib/models";
 import { retiredAutoModelError } from "../src/lib/routing";
 import { passGrantedAccess } from "../src/lib/permissions";
@@ -599,7 +600,7 @@ const TOOLS = [
   {
     name: "workhorse_list_chats",
     description:
-      "List live chats as compact JSON (use activeOnly, project, or limit to keep output small).",
+      "List live chats. Use activeOnly, project, or limit when the JSON should stay small. Running and queued rows stay ahead of idle ones.",
     inputSchema: {
       type: "object",
       properties: {
@@ -615,7 +616,7 @@ const TOOLS = [
   },
   {
     name: "workhorse_read_chat",
-    description: "Read another chat's transcript (prefer id from list_chats).",
+    description: "Read a chat transcript. Prefer the id from list_chats. A title matches only when one live chat uses that title.",
     inputSchema: {
       type: "object",
       properties: {
@@ -787,6 +788,22 @@ const TOOLS = [
     },
   },
   {
+    name: "workhorse_token_usage",
+    description:
+      "Read billed tokens. Totals match Settings → Usage for today, week, month, or all. Cache reads are separate and are not part of the total. This is not plan leftover; use workhorse_query_capacity for that.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        range: {
+          type: "string",
+          enum: ["today", "week", "month", "all"],
+          description: "today, week, month, or all.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "workhorse_mcp_inventory",
     description:
       "Read configured MCP servers and observed tool schemas without starting servers or granting access. Optional sessionId shows that chat's runtime and preset scope. Configured, authorized, connected and available are distinct; unknown means unverified. Tools execute only inside an authorized chat, not through this inventory.",
@@ -844,7 +861,7 @@ const TOOLS = [
   },
   {
     name: "workhorse_probe_runtime",
-    description: "Probe local Godot, Android, iOS, and configured MCP capability before assigning device work.",
+    description: "Probe local runtimes. Covers Godot, Android, iOS, and configured MCP before device work. The result says what is installed and reachable.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -1029,7 +1046,7 @@ const TOOLS = [
   {
     name: "workhorse_list_references",
     description:
-      "List this project’s References (URL, note, or file). Call this before adding a duplicate. Use when the user asks what is pinned on the project.",
+      "List project references. Each row is a URL, note, or file. Call this before adding a duplicate so the project home does not gain the same pin twice.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1080,7 +1097,7 @@ const TOOLS = [
   {
     name: "workhorse_read_skill",
     description:
-      "Read one SKILL.md by name (or origin:name) when the request is that workflow. Returns instructions only. If the skill needs files or shell, say so — a custom HTTP bot cannot run those scripts.",
+      "Read one skill. Pass the name or origin:name when the request is that workflow. Returns instructions only. If the skill needs files or shell, say so — a custom HTTP bot cannot run those scripts.",
     inputSchema: {
       type: "object",
       properties: { skill: { type: "string", description: "Skill name, or grok:pdf" } },
@@ -2100,6 +2117,41 @@ function capacityPlans(raw: ReturnType<typeof readState>, settings: ReturnType<t
     else delete custom[id];
   }
   return { ...plans, custom };
+}
+
+function tokenUsageFromState(range: ReturnType<typeof parseTokenUsageRange>): TokenUsageReport & { source: "saved" } {
+  const raw = readState() as { usage?: UsageEvent[]; settings?: unknown; usageRange?: unknown };
+  const settings = normalizeSettings(raw.settings);
+  const screen = parseTokenUsageRange(raw.usageRange);
+  return {
+    ...tokenUsageReport({
+      events: Array.isArray(raw.usage) ? raw.usage : [],
+      settings,
+      range: range ?? "all",
+      ...(screen ? { screen } : {}),
+    }),
+    source: "saved",
+  };
+}
+
+/**
+ * The live desk answers from the ledger the Usage screen is showing. A desk
+ * that is down still answers from the last saved file, marked source "saved".
+ */
+async function tokenUsageOnDesk(args: Record<string, unknown>, from?: string): Promise<string> {
+  const range = parseTokenUsageRange(args.range);
+  try {
+    const text = await postBridge(
+      "/bots",
+      botsAsk({ action: "token-usage", message: range ?? "token-usage" }, from),
+      { timeoutMs: 8_000, inbox: false },
+    );
+    const parsed = JSON.parse(text) as { totalTokens?: unknown };
+    if (typeof parsed.totalTokens === "number") return text;
+  } catch {
+    /* the saved ledger still answers */
+  }
+  return JSON.stringify(tokenUsageFromState(range), null, 2);
 }
 
 function queryCapacity(args: Record<string, unknown>): string {
@@ -3979,6 +4031,9 @@ async function callDeskTool(
   }
   if (name === "workhorse_query_capacity") {
     return queryCapacity(args);
+  }
+  if (name === "workhorse_token_usage") {
+    return tokenUsageOnDesk(args, from);
   }
   if (name === "workhorse_mcp_inventory") {
     const snapshot = readState();

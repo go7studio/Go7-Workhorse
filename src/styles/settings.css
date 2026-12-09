@@ -787,6 +787,11 @@
   inset: 0;
 }
 
+.fuel-ring,
+.fuel-ring svg {
+  overflow: visible;
+}
+
 .fuel-ring .fuel-track,
 .fuel-ring .fuel-fill {
   fill: none;

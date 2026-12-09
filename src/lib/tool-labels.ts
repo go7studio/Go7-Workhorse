@@ -24,6 +24,7 @@ const TOOL_NAMES: Record<string, { title: string; kind?: PeerToolKind; verb?: st
   await_agents: { title: "Wait for agents", kind: "call", verb: "Waiting" },
   list_bots: { title: "List bots" },
   query_capacity: { title: "Query capacity" },
+  token_usage: { title: "Read token usage", kind: "read", verb: "Reading" },
   delegate: { title: "Delegate" },
   list_tools: { title: "List tools" },
   detect_custom: { title: "Detect custom bot" },

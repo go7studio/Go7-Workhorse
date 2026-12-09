@@ -31,6 +31,8 @@ export type PeerAction =
   | "find-bots"
   /** Read Settings → Bot knowledge: scores, plan terms, and usage weights. */
   | "bot-knowledge"
+  /** Read the Settings → Usage billed token total. */
+  | "token-usage"
   | "computer"
   | "viewer"
   /** Open a browser-rail page: start, review, terminal, preview, blender, or workshop. */
@@ -45,6 +47,8 @@ export type PeerAction =
   | "select-chat"
   /** Put text in the unsent composer. name "pick" fills the highlighted slash command. */
   | "draft"
+  /** Open Settings on a section, so a check can show Bot knowledge without a click. */
+  | "open-settings"
   /** List non-LLM external API tool connectors enabled for the caller runtime (no secrets). */
   | "list-api-tools"
   /** Execute a configured non-LLM external API tool connector action using main-process vault credentials. */

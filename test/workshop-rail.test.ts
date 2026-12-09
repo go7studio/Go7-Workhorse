@@ -20,7 +20,7 @@ import {
 import { PaintCard, PaintWidget } from "../src/ui/workshop-paint";
 import { BROWSER_PANE, evenPaneWidth } from "../src/lib/pane";
 import { activityHeaderLit, finishActivityHeaderClose, pressActivityHeader, renderActivityHeaderFace } from "../src/ui/ActivityPanel";
-import { browserDebugSnap, browserHeaderClass, browserHeaderPressed, closeBrowser, closeBrowserPage, closeBrowserPages, openBrowserPage, openNewBrowserTab, pressHeaderBrowser, selectBrowserPage } from "../src/ui/pane-browser";
+import { browserDebugSnap, browserHeaderClass, browserHeaderPressed, closeBrowser, closeBrowserPage, closeBrowserPages, middleButtonClosesTab, openBrowserPage, openNewBrowserTab, pressHeaderBrowser, selectBrowserPage } from "../src/ui/pane-browser";
 import { WorkshopRail } from "../src/ui/WorkshopRail";
 import { clipLog, feedAge, feedTone, flagWords, joinParts, primaryStatus, probeRows } from "../src/ui/workshop-live";
 
@@ -500,6 +500,27 @@ test("a second New tab is its own page, and Workshop shows with no pack On", () 
   } finally {
     closeBrowserPages("start");
     closeBrowserPage("workshop");
+  }
+});
+
+test("middle-click closes an open browser tab", () => {
+  assert.equal(middleButtonClosesTab(1), true);
+  assert.equal(middleButtonClosesTab(0), false);
+  assert.equal(middleButtonClosesTab(2), false);
+  const rail = readFileSync(path.join(ROOT, "src", "ui", "WorkshopRail.tsx"), "utf8");
+  const tabs = rail.match(/<PaneTab /g) ?? [];
+  assert.equal(tabs.length, 2, "the browser-only bar and the workshop bar both close on middle-click");
+  assert.match(rail, /middleButtonClosesTab\(event\.button\)/);
+  assert.match(rail, /closeBrowserPage\(tab\.id\)/);
+  openBrowserPage({ id: "start", title: "New tab" });
+  openNewBrowserTab();
+  try {
+    assert.equal(browserDebugSnap().pages.length, 2);
+    closeBrowserPage("start");
+    assert.equal(browserDebugSnap().pages.includes("start"), false);
+    assert.equal(browserDebugSnap().pages.length, 1);
+  } finally {
+    closeBrowserPages("start");
   }
 });
 

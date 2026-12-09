@@ -87,6 +87,10 @@ export function FuelRing({
   stroke?: number;
 }) {
   const stroke = strokeProp ?? (size >= 140 ? 10 : 8);
+  // The glow is a round shadow. The svg box has to be bigger than the ring
+  // or the shadow is clipped into a square.
+  const glowPad = 22;
+  const canvas = size + glowPad * 2;
   const radius = size / 2 - stroke;
   const length = 2 * Math.PI * radius;
   const leftover = value === undefined ? undefined : Math.max(0, Math.min(1, value));
@@ -110,7 +114,11 @@ export function FuelRing({
         ...(color ? { ["--fuel" as string]: color } : {}),
       }}
     >
-      <svg viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+      <svg
+        viewBox={`${-glowPad} ${-glowPad} ${canvas} ${canvas}`}
+        aria-hidden="true"
+        style={{ width: canvas, height: canvas, left: -glowPad, top: -glowPad, right: "auto", bottom: "auto", overflow: "visible" }}
+      >
         <circle className="fuel-track" cx={size / 2} cy={size / 2} r={radius} strokeWidth={stroke} />
         {shown > 0 && (
           <circle

@@ -246,7 +246,6 @@ import {
   chooseRoutingDecision,
   retiredAutoModelError,
   describeRoutingMiss,
-  inferRoutingTier,
   inferTaskDomain,
   outcomesFromLearningEvents,
   RECENT_ROUTE_MS,
@@ -256,9 +255,11 @@ import {
   routingDecisionLogDetail,
   routingIdentityExcluded,
   routingProfileForModel,
+  savedBotKnowledgeDepth,
   shouldRouteSessionTurn,
   shouldShadowRouteSessionTurn,
   spawnEffortFor,
+  withBotKnowledgeDepth,
   withRunDraws,
 } from "./routing";
 import { mergeBotKnowledgeRubric, normalizeBotKnowledge } from "./bot-knowledge-rubric";
@@ -486,6 +487,8 @@ import {
   settleTurnUsage,
   usageHasBilledTokens,
   usageHomeForReport,
+  parseTokenUsageRange,
+  tokenUsageReport,
 } from "./usage";
 import {
   beginAssignmentBudget,
@@ -773,6 +776,8 @@ export type Store = AppState & {
   updateWatch: (patch: Partial<WatchSettings>) => void;
   updateRouting: (patch: Partial<RoutingSettings>) => void;
   saveBotKnowledgeRubric: (key: string, rubric: import("./bot-knowledge-rubric").BotKnowledgeRubricOverride | null) => void;
+  /** Cheap / Balanced / Expensive. This is the depth Orchestrate uses. */
+  saveBotKnowledgeDepth: (tier: "quick" | "balanced" | "deep") => void;
   updateSkillDiscovery: (patch: Partial<SkillDiscoverySettings>) => void;
   updateAgentSystems: (patch: Partial<AgentSystemsSettings>) => void;
   updateJudge: (patch: Partial<JudgeSettings>) => void;
@@ -1148,7 +1153,7 @@ function hydrate(value: unknown, liveRunIds?: ReadonlySet<string>): AppState {
     ? record.projects.map(normalizeProject).filter((item): item is Project => item !== null)
     : [];
   const panel = (record as { panel?: unknown }).panel;
-  const settings = normalizeSettings(record.settings);
+  const settings = withBotKnowledgeDepth(normalizeSettings(record.settings), record.settings);
   const normalizedSessions = Array.isArray(record.sessions)
     ? record.sessions.map((row) => normalizeSession(row, liveRunIds)).filter((item): item is Session => item !== null)
     : [];
@@ -3264,7 +3269,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           statuses,
           plans: plansRef.current,
           domain,
-          tier: inferRoutingTier(originalText, images, { role: "orchestrator" }),
+          tier: savedBotKnowledgeDepth(stateRef.current.settings.botKnowledge) ?? "balanced",
           prompt: originalText,
           activeLoad: activeRouteLoad(stateRef.current.sessions, recentRoutesRef.current),
           draws: measureRunDraws(stateRef.current.usage, stateRef.current.sessions),
@@ -5699,6 +5704,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const latest = stateRef.current;
           if (payload.mode === "bots") {
             const action = payload.action ?? (payload.message === "create" || payload.message === "delete" ? payload.message : "list");
+            if (action === "open-settings") {
+              const fromMessage = payload.message && payload.message !== "open-settings" ? payload.message.trim() : "";
+              const asked = (payload.name || payload.chat || fromMessage || "bot-knowledge").trim();
+              if (!isSettingsSection(asked)) {
+                await replyAsk({ error: "Unknown settings section." });
+                return;
+              }
+              flushSync(() => {
+                setState((current) => ({ ...current, panel: "settings", settingsSection: asked }));
+              });
+              const rubric = (payload.chat || "").trim();
+              if (asked === "bot-knowledge" && rubric) {
+                window.setTimeout(() => {
+                  window.dispatchEvent(new CustomEvent("workhorse-open-rubric", { detail: rubric }));
+                }, 60);
+              }
+              await replyAsk({ text: JSON.stringify({ ok: true, section: asked }) });
+              return;
+            }
             if (action === "draft") {
               const typed = payload.message === "draft" ? "" : payload.message;
               const wanted = (payload.chat || "").trim();
@@ -6003,6 +6027,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 },
               );
               await replyAsk({ text: JSON.stringify(result, null, 2) });
+              return;
+            }
+            if (action === "token-usage") {
+              const range = parseTokenUsageRange(payload.message);
+              const report = tokenUsageReport({
+                events: latest.usage,
+                settings: latest.settings,
+                range: range ?? "all",
+                screen: latest.usageRange,
+              });
+              await replyAsk({ text: JSON.stringify({ ...report, source: "desk" }, null, 2) });
               return;
             }
             if (action === "browser-add") {
@@ -7467,6 +7502,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 return;
               }
             }
+            const savedDepth = savedBotKnowledgeDepth(latest.settings.botKnowledge);
             const routeTier = payload.route === "quick" || payload.route === "balanced" || payload.route === "deep"
               ? payload.route
               : undefined;
@@ -7580,10 +7616,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               { parentId: caller.id, projectId: spawnProjectId },
               spawnSliceLabel(String(payload.message ?? "")),
             );
+            const deskDepth = isNested ? ("quick" as const) : (savedDepth ?? "balanced");
             const routeRequest = {
               prompt: payload.message,
               attachments: payload.attachments,
-              tier: routeTier ?? (isNested ? "quick" as const : undefined),
+              tier: routeTier ?? deskDepth,
               role: routingRole,
               outcomes: outcomesFromLearningEvents(learningOutcomeEvents),
               exclude: effectiveExclusions,
@@ -7702,12 +7739,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const evaluateSpawnCandidate = (routeDecision: ReturnType<typeof chooseRoutingDecision>) => {
               const spawnProvider = cursorGrokLock?.provider ?? routeDecision?.provider ?? payload.provider;
               const spawnModel = cursorGrokLock?.model ?? routeDecision?.model ?? payload.model;
-              const selectedTier =
-                routeDecision?.taskTier ??
-                routeTier ??
-                inferRoutingTier(payload.message, payload.attachments, {
-                  role: routingRole,
-                });
+              const selectedTier = routeDecision?.taskTier ?? routeTier ?? deskDepth;
               const resolvedSpec = resolveSpawnSpec(
                 {
                   fromSessionId: parent.id,
@@ -11499,16 +11531,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const saveBotKnowledgeRubric = useCallback(
     (key: string, rubric: import("./bot-knowledge-rubric").BotKnowledgeRubricOverride | null) => {
       setState((current) => {
+        const depth = savedBotKnowledgeDepth(current.settings.botKnowledge);
         const merged = mergeBotKnowledgeRubric(current.settings.botKnowledge, key, rubric);
-        const botKnowledge = normalizeBotKnowledge(merged);
+        const normalized = normalizeBotKnowledge(merged);
+        const botKnowledge = (depth ? { ...normalized, depth } : normalized) as typeof normalized;
         const nextSettings = { ...current.settings };
-        if (botKnowledge.byModel && Object.keys(botKnowledge.byModel).length > 0) nextSettings.botKnowledge = botKnowledge;
+        const hasModels = Boolean(botKnowledge.byModel && Object.keys(botKnowledge.byModel).length > 0);
+        if (hasModels || depth) nextSettings.botKnowledge = botKnowledge;
         else delete nextSettings.botKnowledge;
         return { ...current, settings: nextSettings };
       });
     },
     [],
   );
+
+  const saveBotKnowledgeDepth = useCallback((tier: "quick" | "balanced" | "deep") => {
+    setState((current) => ({
+      ...current,
+      settings: {
+        ...current.settings,
+        botKnowledge: {
+          ...(current.settings.botKnowledge ?? {}),
+          depth: tier,
+        } as NonNullable<typeof current.settings.botKnowledge>,
+      },
+    }));
+  }, []);
 
   const updateSkillDiscovery = useCallback((patch: Partial<SkillDiscoverySettings>) => {
     setState((current) => ({
@@ -12085,6 +12133,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       updateWatch,
       updateRouting,
       saveBotKnowledgeRubric,
+      saveBotKnowledgeDepth,
       updateSkillDiscovery,
       updateAgentSystems,
       updateJudge,
@@ -12257,6 +12306,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       updateWatch,
       updateRouting,
       saveBotKnowledgeRubric,
+      saveBotKnowledgeDepth,
       updateSkillDiscovery,
       updateAgentSystems,
       updateJudge,

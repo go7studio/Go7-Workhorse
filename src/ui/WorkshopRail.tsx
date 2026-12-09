@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type AnimationEvent, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type AnimationEvent, type MouseEvent, type RefObject } from "react";
 import { WORKSHOP_UNKNOWN } from "../lib/workshop-pack";
 import { feedAge, feedTone, primaryStatus, useWorkshopLive } from "./workshop-live";
 import { Chip, Module, PaintWidget, PackCards } from "./workshop-paint";
@@ -8,7 +8,7 @@ import { BROWSER_PANE, clampPaneWidth, evenPaneWidth } from "../lib/pane";
 import { SplitHandle } from "./SplitHandle";
 import { windowDragProps } from "./window-drag";
 import { PaneAddress, PaneWebPage } from "./PaneWebPage";
-import { closeBrowserPage, isBrowserStart, isBrowserWeb, openNewBrowserTab, requestBrowserAdd, selectBrowserPage, setBrowserHost, setBrowserSlot, subscribeBrowserWidth, useBrowserSnap, type BrowserAdd, type BrowserPage } from "./pane-browser";
+import { closeBrowserPage, isBrowserStart, isBrowserWeb, middleButtonClosesTab, openNewBrowserTab, requestBrowserAdd, selectBrowserPage, setBrowserHost, setBrowserSlot, subscribeBrowserWidth, useBrowserSnap, type BrowserAdd, type BrowserPage } from "./pane-browser";
 
 /** Rail view state is local to this window. It is never journaled with the desk. */
 const VIEW_KEY = "workhorse.workshop-rail";
@@ -25,6 +25,42 @@ function PaneMark({ kind }: { kind: "close" | "add" }) {
       <circle className="pane-tab-mark-ring" cx="9" cy="9" r="8" />
       <path d={kind === "close" ? "M5.7 5.7 L12.3 12.3 M12.3 5.7 L5.7 12.3" : "M9 5.7 V12.3 M5.7 9 H12.3"} />
     </svg>
+  );
+}
+
+/** Middle-click closes the tab on the press, and blocks the autoscroll that button would start. */
+function onTabMiddleClick(id: string, event: MouseEvent<HTMLElement>) {
+  if (!middleButtonClosesTab(event.button)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeBrowserPage(id);
+}
+
+function PaneTab({ tab, active }: { tab: { id: string; title: string }; active: string }) {
+  return (
+    <div
+      className={`pane-tab${tab.id === active ? " is-active" : ""}`}
+      onMouseDown={(event) => onTabMiddleClick(tab.id, event)}
+      onAuxClick={(event) => {
+        if (!middleButtonClosesTab(event.button)) return;
+        event.preventDefault();
+      }}
+    >
+      <button type="button" role="tab" aria-selected={tab.id === active} title={tab.title} onClick={() => selectBrowserPage(tab.id)}>
+        {tab.title}
+      </button>
+      <button
+        type="button"
+        className="pane-tab-close"
+        aria-label={`Close ${tab.title}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          closeBrowserPage(tab.id);
+        }}
+      >
+        <PaneMark kind="close" />
+      </button>
+    </div>
   );
 }
 
@@ -401,22 +437,7 @@ export function WorkshopRail() {
           <div className="pane-tabbar">
             <div className="pane-tabs" role="tablist" aria-label="Open panes">
               {tabs.map((tab) => (
-                <div key={tab.id} className={`pane-tab${tab.id === active ? " is-active" : ""}`}>
-                  <button type="button" role="tab" aria-selected={tab.id === active} title={tab.title} onClick={() => selectBrowserPage(tab.id)}>
-                    {tab.title}
-                  </button>
-                  <button
-                    type="button"
-                    className="pane-tab-close"
-                    aria-label={`Close ${tab.title}`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      closeBrowserPage(tab.id);
-                    }}
-                  >
-                    <PaneMark kind="close" />
-                  </button>
-                </div>
+                <PaneTab key={tab.id} tab={tab} active={active} />
               ))}
             </div>
             <button className="pane-tab-add" type="button" aria-label="New tab" onClick={() => openNewBrowserTab()}>
@@ -513,22 +534,7 @@ export function WorkshopRail() {
         <div className="pane-tabbar">
           <div className="pane-tabs" role="tablist" aria-label="Open panes">
             {tabs.map((tab) => (
-              <div key={tab.id} className={`pane-tab${tab.id === active ? " is-active" : ""}`}>
-                <button type="button" role="tab" aria-selected={tab.id === active} title={tab.title} onClick={() => selectBrowserPage(tab.id)}>
-                  {tab.title}
-                </button>
-                <button
-                  type="button"
-                  className="pane-tab-close"
-                  aria-label={`Close ${tab.title}`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    closeBrowserPage(tab.id);
-                  }}
-                >
-                  <PaneMark kind="close" />
-                </button>
-              </div>
+              <PaneTab key={tab.id} tab={tab} active={active} />
             ))}
           </div>
           <button

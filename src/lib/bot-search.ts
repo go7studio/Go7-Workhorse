@@ -3,9 +3,9 @@ import { priceLabel, runCostLabel } from "./model-prices";
 import { botKnowledgePoolLabel, botKnowledgeSnapshot, orchestrationKnowledgeBrief, ORCHESTRATION_TASK_DOMAINS, planLineFor } from "./domain-benchmark";
 import {
   activeRouteLoad,
-  inferRoutingTier,
   orchestrationTierNote,
   rankRoutingCandidates,
+  savedBotKnowledgeDepth,
   routingCandidatesForDesk,
   routingPoolKey,
   withRunDraws,
@@ -117,6 +117,12 @@ function isTier(value: unknown): value is RoutingTaskTier {
   return value === "quick" || value === "balanced" || value === "deep";
 }
 
+/** An explicit tier wins. Otherwise the saved depth, or Balanced, which is what the slider shows. */
+function tierOrSaved(explicit: unknown, botKnowledge: { depth?: unknown } | null | undefined): RoutingTaskTier {
+  if (isTier(explicit)) return explicit;
+  return savedBotKnowledgeDepth(botKnowledge) ?? "balanced";
+}
+
 function requirementsOf(needs: FindBotsInput["needs"]): Partial<ModelInputCapabilities> | undefined {
   if (!needs || typeof needs !== "object") return undefined;
   const out: Partial<ModelInputCapabilities> = {};
@@ -129,7 +135,7 @@ function requirementsOf(needs: FindBotsInput["needs"]): Partial<ModelInputCapabi
 export function findBots(input: FindBotsInput, desk: FindBotsDesk): FindBotsResult {
   const task = typeof input.task === "string" ? input.task.trim().slice(0, TASK_CHARS) : "";
   const domain = isDomain(input.domain) ? input.domain : inferTaskDomain(task);
-  const tier = isTier(input.tier) ? input.tier : inferRoutingTier(task, [], { role: "worker" });
+  const tier = tierOrSaved(input.tier, desk.settings.botKnowledge);
   const wanted = typeof input.squad === "number" && Number.isFinite(input.squad) ? Math.round(input.squad) : 1;
   const squadSize = Math.min(FIND_BOTS_MAX_SQUAD, Math.max(1, wanted));
   const exclude = Array.isArray(input.exclude)
@@ -265,6 +271,8 @@ export type BotKnowledgeAgentRow = {
   clearsBar: boolean;
   rank?: number;
   considerate?: number;
+  /** This depth's quality, cost (a deduction), speed, and plan. */
+  tierPoints?: { quality: number; cost: number; speed: number; plan: number };
   runCost?: string;
   speed?: string;
   planLine: string;
@@ -303,7 +311,7 @@ export function botKnowledgeForAgents(
   const named = Array.isArray(input.domains) ? [...new Set(input.domains.filter(isDomain))] : [];
   const domain = isDomain(input.domain) ? input.domain : named[0] ?? (task ? inferTaskDomain(task) : "coding");
   const domains = named.length > 0 ? [...new Set([domain, ...named])] : undefined;
-  const tier = isTier(input.tier) ? input.tier : task ? inferRoutingTier(task, [], { role: "worker" }) : "balanced";
+  const tier = tierOrSaved(input.tier, desk.settings.botKnowledge);
   const now = desk.now ?? Date.now();
   const all = withRunDraws(routingCandidatesForDesk(desk.settings, desk.statuses, desk.plans), desk.draws);
   const candidates = desk.narrow ? desk.narrow(all) : all;
@@ -341,6 +349,7 @@ export function botKnowledgeForAgents(
       clearsBar: row.clearsBar,
       ...(row.rank !== undefined ? { rank: row.rank } : {}),
       ...(row.considerate !== undefined ? { considerate: row.considerate } : {}),
+      ...(row.tierPoints ? { tierPoints: row.tierPoints } : {}),
       ...(row.runCost ? { runCost: row.runCost } : {}),
       ...(row.speed ? { speed: row.speed } : {}),
       planLine: row.planLine,

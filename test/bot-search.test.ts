@@ -5,7 +5,7 @@ import test from "node:test";
 import { customHttpTools } from "../electron/custom-tools";
 import { botKnowledgeForAgents, findBots, findBotsDigest, FIND_BOTS_MAX_SQUAD, type FindBotsDesk } from "../src/lib/bot-search";
 import { orchestrationKnowledgeBrief, botKnowledgeSnapshot } from "../src/lib/domain-benchmark";
-import { routingProfileForModel, type RoutingCandidate } from "../src/lib/routing";
+import { routingProfileForModel, savedBotKnowledgeDepth, withBotKnowledgeDepth, type RoutingCandidate } from "../src/lib/routing";
 import { normalizeSettings } from "../src/lib/settings";
 import type { GrokPlanUsage, ProviderId, Settings } from "../src/lib/types";
 import { deskCallCatalog, formatDeskRoster } from "../src/lib/watch";
@@ -230,4 +230,56 @@ test("a Cursor Fable and a Claude Fable are named as different pools", () => {
   assert.match(brief, /Fable 5 \(Claude\)/);
   assert.equal(`${cursorFable!.label} (${cursorFable!.loginLabel})`, "Claude Fable 5.2 (Cursor · API)");
   assert.equal(`${cursorGrok!.label} (${cursorGrok!.loginLabel})`, "Cursor Grok 4.7 (Cursor · Composer)");
+});
+
+test("tier variables change with depth, and an omitted tier uses the saved depth", () => {
+  const plans = { codex: weekly(20), claude: weekly(20), custom: { mm: weekly(20) } };
+  const read = (tier?: "quick" | "balanced" | "deep", saved?: Settings) =>
+    botKnowledgeSnapshot({
+      settings: saved ?? settings,
+      routing: (saved ?? settings).routing,
+      statuses: [],
+      plans,
+      domain: "coding",
+      ...(tier ? { tier } : {}),
+      now,
+    });
+  const quick = read("quick");
+  const deep = read("deep");
+  assert.ok(quick.models.length > 0 && quick.models.every((row) => row.tierPoints), "every quick row has tier variables");
+  assert.ok(deep.models.every((row) => row.tierPoints), "every deep row has tier variables");
+  const differed = quick.models.find((row) => {
+    const other = deep.models.find((item) => item.provider === row.provider && item.model === row.model && item.customBotId === row.customBotId);
+    const a = row.tierPoints;
+    const b = other?.tierPoints;
+    if (!a || !b) return false;
+    return a.quality !== b.quality && a.cost !== b.cost && a.speed !== b.speed && a.plan !== b.plan;
+  });
+  assert.ok(differed, "the same model shows different quality, cost, speed, and plan on quick vs deep");
+  const under = deep.models.find((row) => !row.clearsBar);
+  assert.ok(under?.tierPoints, "a row under the bar still has the tier's variables");
+  const picks = deep.models.filter((row) => row.callable && row.clearsBar);
+  const firstRest = deep.models.findIndex((row) => !(row.callable && row.clearsBar));
+  if (firstRest >= 0) assert.ok(picks.length <= firstRest, "callable rows that clear the bar come first");
+  for (let index = 1; index < picks.length; index += 1) {
+    assert.ok((picks[index - 1]!.rank ?? 0) <= (picks[index]!.rank ?? 0), "pick order follows the ranker");
+  }
+
+  const saved = { ...settings, botKnowledge: { ...(settings.botKnowledge ?? {}), depth: "deep" } } as Settings;
+  const omitted = read(undefined, saved);
+  assert.equal(omitted.tier, "deep");
+  assert.match(orchestrationKnowledgeBrief(omitted), /Tier: deep\./);
+  const deepTask = "investigate the root cause of this production security bug and prove linearizability";
+  assert.equal(botKnowledgeForAgents({ task: deepTask }, desk({ settings: saved })).tier, "deep");
+  assert.equal(botKnowledgeForAgents({ domain: "coding", tier: "quick" }, desk({ settings: saved })).tier, "quick");
+  assert.equal(findBots({ task: "rename the helper", domain: "coding" }, desk({ settings: saved })).tier, "deep");
+  assert.equal(botKnowledgeForAgents({ task: deepTask }, desk()).tier, "balanced", "no saved depth stays on Balanced");
+  assert.match(orchestrationKnowledgeBrief(read()), /Tier: balanced\./);
+
+  const raw = { botKnowledge: { depth: "quick", byModel: { "codex:gpt-5.6-sol": { domainScores: { coding: 90 } } }, scale: 100 } };
+  const restored = withBotKnowledgeDepth(normalizeSettings(raw), raw);
+  assert.equal(savedBotKnowledgeDepth(restored.botKnowledge), "quick");
+  assert.equal(restored.botKnowledge?.byModel?.["codex:gpt-5.6-sol"]?.domainScores?.coding, 90);
+  const depthOnly = withBotKnowledgeDepth(normalizeSettings({ botKnowledge: { depth: "quick" } }), { botKnowledge: { depth: "quick" } });
+  assert.equal(savedBotKnowledgeDepth(depthOnly.botKnowledge), "quick");
 });

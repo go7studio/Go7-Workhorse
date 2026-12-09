@@ -970,15 +970,31 @@ export function deskCallRowForCatalogModel(
   return rows.find((row) => row.id === query.provider);
 }
 
+/**
+ * The word on the Bot knowledge card. Ready is the quiet case. The others
+ * name the block, so a row does not have to start with "Not callable".
+ */
 export function botKnowledgeCallableCaption(row: Pick<DeskCallRow, "canCall" | "reason" | "status">): string {
-  if (row.canCall) return "Callable";
+  if (row.canCall) return "Ready";
   const reason = row.reason ?? "";
-  if (/window is used up/i.test(reason)) return "Not callable · 5-hour window";
-  if (row.status === "spent" || /no leftover left this week/i.test(reason)) return "Not callable · weekly pool empty";
-  if (row.status === "day_bank") return "Not callable · daily bank";
-  if (row.status === "cannot_start") return "Not callable · cannot start";
-  if (row.status === "disabled" || row.status === "not_connected") return "Not callable";
-  return "Not callable";
+  if (/window is used up/i.test(reason)) return "5h empty";
+  if (row.status === "spent" || /no leftover left this week/i.test(reason)) return "Week empty";
+  if (row.status === "day_bank") return "Held";
+  if (row.status === "cannot_start") return "Can't start";
+  if (row.status === "disabled" || row.status === "not_connected") return "Off";
+  return "Blocked";
+}
+
+/** Hover text. Ready is one sentence. A block keeps the desk's own reason. */
+export function botKnowledgeCallableDetail(row: Pick<DeskCallRow, "canCall" | "reason">): string {
+  if (row.canCall) return "Orchestrate can elect this model.";
+  return row.reason?.trim() || "Orchestrate will not elect this model.";
+}
+
+export function botKnowledgeCallableTone(label: string): "ready" | "warn" | "off" {
+  if (label === "Ready") return "ready";
+  if (label === "Week empty" || label === "5h empty" || label === "Held") return "warn";
+  return "off";
 }
 
 export function vendorCallBlocked(

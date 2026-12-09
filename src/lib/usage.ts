@@ -1,6 +1,6 @@
 import { customBotEnabled, customBotServes, findCustomBotByModel } from "./custom-bots";
 import { projectedOccupancyAfterCompact } from "./portable-compaction";
-import { contextWindowFor, largestKnownContextWindow, modelsFor, normalizeModelId, usageModelKey, usageToneForModel } from "./models";
+import { contextWindowFor, largestKnownContextWindow, modelsFor, normalizeModelId, usageModelKey, usageModelLabel, usageToneForModel } from "./models";
 import { PROVIDERS } from "./providers";
 import { vendorEnabled, vendorLabel, vendorTint } from "./settings";
 import {
@@ -2140,6 +2140,124 @@ export function formatIoLine(row: {
   if (cached > 0) parts.push(`${formatTokens(cached)} cached`);
   parts.push(`${formatTokens(row.outputTokens)} out`);
   return parts.join(" · ");
+}
+
+export const TOKEN_USAGE_NOTE =
+  "totalTokens is fresh input plus output plus cache writes. cacheReadTokens is context replayed and is not part of totalTokens. This is the Settings → Usage ledger, not a plan leftover.";
+
+export type TokenUsageModelRow = {
+  provider: ProviderId;
+  model: string;
+  label: string;
+  totalTokens: number;
+  billed: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  events: number;
+  detail: string;
+};
+
+export type TokenUsageReport = {
+  range: UsageRange;
+  /** The range Settings → Usage is showing, when the desk knows it. */
+  screen?: UsageRange;
+  totalTokens: number;
+  billed: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  events: number;
+  detail: string;
+  summary: string;
+  peak: { label: string; tokens: number; billed: string } | null;
+  /** Set when the All-range dots cover less than the ledger. The headline on the page is this figure. */
+  stretchTokens?: number;
+  stretchBilled?: string;
+  byRange: Record<UsageRange, { totalTokens: number; billed: string }>;
+  models: TokenUsageModelRow[];
+  modelsOmitted?: number;
+  note: string;
+};
+
+export function parseTokenUsageRange(value: unknown): UsageRange | undefined {
+  return value === "today" || value === "week" || value === "month" || value === "all" ? value : undefined;
+}
+
+/**
+ * The billed total Settings → Usage prints, plus the model rows under it.
+ * Cache reads stay out of `totalTokens`, the same way `eventTotal` does.
+ */
+export function tokenUsageReport(input: {
+  events: UsageEvent[];
+  settings: Pick<Settings, "llms" | "customBots">;
+  range?: UsageRange;
+  now?: number;
+  screen?: UsageRange;
+}): TokenUsageReport {
+  const now = input.now ?? Date.now();
+  const range = input.range ?? "all";
+  const visible = visibleUsageEvents(input.events, input.settings);
+  const ranged = visible.filter((event) => inRange(event, range, now));
+  const totals = rollup(ranged);
+  const modelsAll = byModel(ranged, input.settings.customBots).map((row) => ({
+    provider: row.provider,
+    model: row.label,
+    label: usageModelLabel(row.provider, row.label),
+    totalTokens: row.totalTokens,
+    billed: formatTokens(row.totalTokens),
+    inputTokens: row.inputTokens,
+    outputTokens: row.outputTokens,
+    cacheReadTokens: row.cacheReadTokens,
+    cacheWriteTokens: row.cacheWriteTokens,
+    events: row.events,
+    detail: formatIoLine(row),
+  }));
+  const models = modelsAll.slice(0, 40);
+  const map = stretchHeatmap(ranged, range, now, input.settings.customBots);
+  const stretchTokens = heatmapTotal(map);
+  const peakCell = heatmapPeak(map);
+  const peak =
+    peakCell && peakCell.tokens < stretchTokens
+      ? { label: peakCell.label, tokens: peakCell.tokens, billed: formatTokens(peakCell.tokens) }
+      : null;
+  const billed = formatTokens(totals.totalTokens);
+  const byRange = {
+    today: rangeSlice(visible, "today", now),
+    week: rangeSlice(visible, "week", now),
+    month: rangeSlice(visible, "month", now),
+    all: rangeSlice(visible, "all", now),
+  };
+  const stretchNote = stretchTokens === totals.totalTokens ? "" : ` · ${formatTokens(stretchTokens)} on this stretch`;
+  const summary = peak ? `${billed} billed · Peak ${peak.label} ${peak.billed}${stretchNote}` : `${billed} billed${stretchNote}`;
+  return {
+    range,
+    ...(input.screen ? { screen: input.screen } : {}),
+    totalTokens: totals.totalTokens,
+    billed,
+    inputTokens: totals.inputTokens,
+    outputTokens: totals.outputTokens,
+    cacheReadTokens: totals.cacheReadTokens,
+    cacheWriteTokens: totals.cacheWriteTokens,
+    events: totals.events,
+    detail: formatIoLine(totals),
+    summary,
+    peak,
+    ...(stretchTokens === totals.totalTokens
+      ? {}
+      : { stretchTokens, stretchBilled: formatTokens(stretchTokens) }),
+    byRange,
+    models,
+    ...(modelsAll.length > models.length ? { modelsOmitted: modelsAll.length - models.length } : {}),
+    note: TOKEN_USAGE_NOTE,
+  };
+}
+
+function rangeSlice(events: UsageEvent[], range: UsageRange, now: number): { totalTokens: number; billed: string } {
+  const totalTokens = rollup(events.filter((event) => inRange(event, range, now))).totalTokens;
+  return { totalTokens, billed: formatTokens(totalTokens) };
 }
 
 export function formatCost(totals: UsageTotals): string {

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { ORCHESTRATION_TASK_DOMAINS } from "../lib/domain-benchmark";
 import {
   botKnowledgeModelKey,
@@ -49,7 +50,7 @@ export function BotKnowledgeRubricButton({
   onOpen: () => void;
 }) {
   return (
-    <button type="button" className="bk-rubric-cog" aria-label={`Rubric for ${label}`} title="Edit rubric" onClick={onOpen}>
+    <button type="button" className="bk-rubric-cog" aria-label={`Adjust scores for ${label}`} title="Adjust scores" onClick={onOpen}>
       <RubricGearIcon />
     </button>
   );
@@ -94,14 +95,29 @@ export function BotKnowledgeRubricSheet({
     setSortWeight(saved?.sortWeight ?? 0);
   }, [key, saved?.domainScores, saved?.sortWeight]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const scroller = document.querySelector(".settings.settings-full");
-    if (scroller instanceof HTMLElement) scroller.scrollTop = 0;
+    const prevOverflow = scroller instanceof HTMLElement ? scroller.style.overflow : "";
+    const prevPadding = scroller instanceof HTMLElement ? scroller.style.paddingRight : "";
+    // Hiding the bar widens the list by the bar's width and the cards step sideways.
+    // Put that width back as padding so the cards stay put.
+    if (scroller instanceof HTMLElement) {
+      const gap = scroller.offsetWidth - scroller.clientWidth;
+      const base = Number.parseFloat(getComputedStyle(scroller).paddingRight) || 0;
+      scroller.style.overflow = "hidden";
+      if (gap > 0) scroller.style.paddingRight = `${base + gap}px`;
+    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      if (scroller instanceof HTMLElement) {
+        scroller.style.overflow = prevOverflow;
+        scroller.style.paddingRight = prevPadding;
+      }
+      window.removeEventListener("keydown", onKey);
+    };
   }, [onClose]);
 
   const displayScore = (domain: TaskDomain) =>
@@ -124,8 +140,8 @@ export function BotKnowledgeRubricSheet({
     onClose();
   };
 
-  return (
-    <div className="bk-rubric-backdrop" role="presentation" onClick={onClose}>
+  const sheet = (
+    <div className="bk-rubric-backdrop bk-rubric-fore" role="presentation" onClick={onClose}>
       <div
         className="bk-rubric-sheet"
         role="dialog"
@@ -221,4 +237,5 @@ export function BotKnowledgeRubricSheet({
       </div>
     </div>
   );
+  return typeof document === "undefined" ? sheet : createPortal(sheet, document.body);
 }

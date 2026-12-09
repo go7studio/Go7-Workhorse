@@ -1188,6 +1188,7 @@ const QUIET_DESK_TOOLS = new Set([
   "list_chats",
   "list_bots",
   "query_capacity",
+  "token_usage",
   "list_tools",
   "list_references",
   "read_chat",

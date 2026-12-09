@@ -65,6 +65,11 @@ export function closeBrowserPages(prefix: string) {
   }
 }
 
+/** The middle mouse button. A desktop browser closes the tab under it. */
+export function middleButtonClosesTab(button: number): boolean {
+  return button === 1;
+}
+
 export function closeBrowserPage(id: string) {
   if (id === "workshop") {
     const activeId = snap.activeId === "workshop" ? snap.pages[0]?.id ?? "workshop" : snap.activeId;

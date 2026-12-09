@@ -141,7 +141,7 @@ type JsonRpc = {
 };
 
 export const WORKHORSE_MCP_INSTRUCTIONS =
-  "Workhorse is an execution desk. When the user asks to work with Workhorse or says set a goal, first use workhorse_list_chats to choose an explicit parent, then use workhorse_delegate before doing the task directly. fromSessionId is that parent id, never a worker. Give the desk the objective, constraints, exclusions, and working folder. Leave initialBrain unset for full Auto; set it only when the user or harness chooses the first coordinating brain. That choice does not pin descendants, which still route independently unless a slice is explicitly assigned. Workhorse auto-routes from task fit and current capacity and returns its decision. Grok 4.7 is ACP Grok or Cursor Grok, never Grok Bot. Naming grok-4.7 or grok-4.6 with no vendor lets leftover pick the pool. Auto does not allocate grok-bot as an orchestration or builder worker. Set initialBrain to grok-bot only when the user chose Grok Bot as the calling, analyzing, or dispatch brain. Ordinary delegation is one wave. Enable loop only when the user asks for adaptive sequential work; then call workhorse_continue_mission with the returned worker ids when work remains. A continuation keeps that pass's coordinating vendor, model, and effort by default; set initialBrain to change it or route to opt back into automatic routing. Delegation returns a worker id promptly. Stop this turn. The desk journals the terminal report and joins it into the parent chat. Do not sit in a poll loop. Do not pass wait=true. Later, wait for notifications/workhorse/worker_terminal, call workhorse_agent_status on that worker id or asked-chat childSessionId with waitSeconds (event-driven via fs.watch, plus ids/waitMode for a wave), or run 'link wait <workerIds...>' in a background task instead of sleeping or polling in a timer loop: next is wait, done, or failed. When done, the report is in that payload. Named worker or live chat: workhorse_ask_chat with that row's id, then workhorse_agent_status on the returned id. If several rows share a worker name, pass id. Do not spawn a second worker for the same slice. If delegation fails, report the exact Workhorse error before any direct fallback.";
+  "Workhorse execution desk. Use workhorse_list_chats to choose an explicit parent (fromSessionId, never a worker), then workhorse_delegate before doing the task directly. Leave initialBrain unset for full Auto; set it only when the user picks the first brain (that does not pin descendants unless allowedBots/localOnly is passed). Workhorse auto-routes from task fit and current capacity. Grok 4.7 is ACP Grok or Cursor Grok, never Grok Bot; Auto does not allocate grok-bot as an orchestration or builder worker (set initialBrain=grok-bot only when explicitly requested). Ordinary delegation is one wave. Use loop for adaptive work and call workhorse_continue_mission with previousWorkerIds when work remains. A continuation keeps that pass's coordinating vendor, model, and effort by default. Delegation returns a worker id immediately — stop and do not pass wait=true. The desk journals the terminal report and joins it into the parent chat. Do not sit in a poll loop: wait for notifications/workhorse/worker_terminal, call workhorse_agent_status on that worker id (or asked-chat childSessionId) with waitSeconds (event-driven, supports ids/waitMode), or run 'link wait <ids...>' in a background task. Named chat/worker: workhorse_ask_chat, then workhorse_agent_status. If delegation fails, report the error before falling back.";
 
 /** Parent and Link keep the delegate instructions. A worker seat gets its short rules. */
 export function mcpInitializeInstructions(role: ReturnType<typeof deskRoleOf> | undefined): string {
@@ -599,13 +599,16 @@ const TOOLS = [
   {
     name: "workhorse_list_chats",
     description:
-      "List live chats. Active and recent (24h) workers come back as compact JSON (all=true for older workers, parents=true to omit workers, full=true for previews).",
+      "List live chats as compact JSON (use activeOnly, project, or limit to keep output small).",
     inputSchema: {
       type: "object",
       properties: {
         parents: { type: "boolean", description: "Omit worker sessions" },
         full: { type: "boolean", description: "Include preview, sidebar, provider, and model" },
         all: { type: "boolean", description: "Include workers finished over 24h ago" },
+        activeOnly: { type: "boolean", description: "Keep only running/queued chats and workers" },
+        project: { type: "string", description: "Case-insensitive project name substring filter" },
+        limit: { type: "number", description: "Cap returned rows (running/queued first)" },
       },
       additionalProperties: false,
     },
@@ -772,12 +775,13 @@ const TOOLS = [
   {
     name: "workhorse_query_capacity",
     description:
-      "Discover Workhorse subscriptions, models, authentication readiness, client transport, leftover and callability, plus separate custom API accounts. This is not a reservation and records no usage. Prefer this over workhorse_list_bots for a machine-readable snapshot.",
+      "Inspect Workhorse subscriptions, models, leftover, callability, and custom accounts. Pass summary=true for compact output.",
     inputSchema: {
       type: "object",
       properties: {
         provider: { type: "string", description: "Optional vendor or custom account id" },
         callableOnly: { type: "boolean", description: "If true, return only rows you can call now" },
+        summary: { type: "boolean", description: "If true, cap per-row models to 4 with modelCount" },
       },
       additionalProperties: false,
     },
@@ -2110,16 +2114,25 @@ function queryCapacity(args: Record<string, unknown>): string {
     permits: raw.watchPermits ?? {},
     dayMarks: raw.watchDayMarks,
   });
-  return JSON.stringify(
-    projectCapacitySnapshot(rows, {
-      now: Date.now(),
-      fetchedAt: stateFetchedAt(),
-      provider: typeof args.provider === "string" ? args.provider : undefined,
-      callableOnly: args.callableOnly === true,
-      plans,
-      settings,
-    }),
-  );
+  const snapshot = projectCapacitySnapshot(rows, {
+    now: Date.now(),
+    fetchedAt: stateFetchedAt(),
+    provider: typeof args.provider === "string" ? args.provider : undefined,
+    callableOnly: args.callableOnly === true,
+    plans,
+    settings,
+  });
+  if (args.summary === true) {
+    return JSON.stringify({
+      ...snapshot,
+      rows: snapshot.rows.map((row) => ({
+        ...row,
+        modelCount: row.models.length,
+        models: row.models.slice(0, 4),
+      })),
+    });
+  }
+  return JSON.stringify(snapshot);
 }
 
 /**
@@ -3359,6 +3372,10 @@ function assertActsAsItself(profile: ReturnType<typeof currentMcpProfile>, args:
   }
 }
 
+function linkJson(value: unknown): string {
+  return isLinkProfile() ? JSON.stringify(value) : JSON.stringify(value, null, 2);
+}
+
 type RpcCallContext = {
   emitNotification?: (frame: object) => void;
   progressToken?: string | number;
@@ -3369,7 +3386,7 @@ async function callTool(name: string, args: Record<string, unknown>, from?: stri
   assertMcpToolAllowed(profile, name);
   assertActsAsItself(profile, args, from);
   if (name === "workhorse_capabilities") {
-    return JSON.stringify(await runtimeLinkHandshake(profile), null, 2);
+    return linkJson(await runtimeLinkHandshake(profile));
   }
   const localDiscovery = name.startsWith("workhorse_local_") ? await discoverLocalRuntime(profile) : null;
   if (name === "workhorse_local_job" && !localDiscovery) {
@@ -3872,6 +3889,9 @@ async function callDeskTool(
       full: args.full === true,
       parents: args.parents === true,
       all: args.all === true,
+      activeOnly: args.activeOnly === true,
+      project: typeof args.project === "string" ? args.project : undefined,
+      limit: typeof args.limit === "number" ? args.limit : undefined,
     });
   }
   if (name === "workhorse_read_chat") {
@@ -3888,7 +3908,7 @@ async function callDeskTool(
       readTranscriptSidecar(file),
     );
     if (!transcript) throw new Error(`No Workhorse chat matches “${chat}”`);
-    return JSON.stringify(transcript, null, 2);
+    return linkJson(transcript);
   }
   if (name === "workhorse_spawn_agent") {
     const prompt = typeof args.prompt === "string" ? args.prompt : typeof args.message === "string" ? args.message : "";
@@ -4018,8 +4038,8 @@ async function callDeskTool(
           usage: Array.isArray(raw.usage) ? raw.usage : [],
         });
         if (!resolved.ok) return null;
-        if (typeof resolved.snapshot.next === "string") return JSON.stringify(resolved.snapshot, null, 2);
-        return JSON.stringify(withFollowThrough(resolved.snapshot), null, 2);
+        if (typeof resolved.snapshot.next === "string") return linkJson(resolved.snapshot);
+        return linkJson(withFollowThrough(resolved.snapshot));
       };
       try {
         const text = await postBridge(
@@ -4031,8 +4051,8 @@ async function callDeskTool(
           const parsed = JSON.parse(text) as unknown;
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
             const record = parsed as Record<string, unknown>;
-            if (typeof record.next === "string") return text;
-            if (typeof record.status === "string") return JSON.stringify(withFollowThrough(record), null, 2);
+            if (typeof record.next === "string") return linkJson(record);
+            if (typeof record.status === "string") return linkJson(withFollowThrough(record));
           }
         } catch {
           /* plain text */
@@ -4106,19 +4126,15 @@ async function callDeskTool(
       const settledIds = waitResult ? waitResult.settledIds : derivedSettled;
       const pendingIds = waitResult ? waitResult.pendingIds : derivedPending;
       const settled = waitResult ? waitResult.settled : waitMode === "any" ? settledIds.length > 0 : pendingIds.length === 0;
-      return JSON.stringify(
-        {
-          mode: waitMode,
-          settled,
-          timedOut: waitResult ? waitResult.timedOut : false,
-          waitedMs: waitResult ? waitResult.elapsedMs : 0,
-          settledIds,
-          pendingIds,
-          workers,
-        },
-        null,
-        2,
-      );
+      return linkJson({
+        mode: waitMode,
+        settled,
+        timedOut: waitResult ? waitResult.timedOut : false,
+        waitedMs: waitResult ? waitResult.elapsedMs : 0,
+        settledIds,
+        pendingIds,
+        workers,
+      });
     }
 
     const rawText = await fetchSingleStatus(singleId, freshFallback);
@@ -4126,15 +4142,11 @@ async function callDeskTool(
     try {
       const parsed = JSON.parse(rawText) as unknown;
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return JSON.stringify(
-          {
-            ...(parsed as Record<string, unknown>),
-            waitedMs: waitResult.elapsedMs,
-            ...(waitResult.timedOut ? { timedOut: true } : {}),
-          },
-          null,
-          2,
-        );
+        return linkJson({
+          ...(parsed as Record<string, unknown>),
+          waitedMs: waitResult.elapsedMs,
+          ...(waitResult.timedOut ? { timedOut: true } : {}),
+        });
       }
     } catch {
       /* plain text */
@@ -4594,6 +4606,23 @@ const WORKER_AGENT_STATUS_FIELDS = new Set([
   "traceId",
 ]);
 
+const WORKER_LIST_CHATS_FIELDS = new Set([
+  "parents",
+  "full",
+  "all",
+]);
+
+const LINK_HINTED_SCHEMA_FIELDS = new Set([
+  "initialBrain",
+  "loop",
+  "allowedBots",
+  "localOnly",
+  "waitSeconds",
+  "waitMode",
+  "activeOnly",
+  "summary",
+]);
+
 function compactSchemaText(text: string, maxChars: number): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length <= maxChars) return clean;
@@ -4605,6 +4634,8 @@ function compactSchemaText(text: string, maxChars: number): string {
 function compactSchemaProperties(
   props: Record<string, unknown>,
   allowKeys?: ReadonlySet<string>,
+  maxDescChars = 64,
+  keepDescKeys?: ReadonlySet<string>,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, raw] of Object.entries(props)) {
@@ -4614,42 +4645,75 @@ function compactSchemaProperties(
       continue;
     }
     const row = raw as Record<string, unknown>;
-    if (typeof row.description === "string") {
-      out[key] = { ...row, description: compactSchemaText(row.description, 64) };
-    } else {
-      out[key] = row;
+    const compacted: Record<string, unknown> = { ...row };
+    if (keepDescKeys && !keepDescKeys.has(key)) {
+      delete compacted.description;
+    } else if (typeof row.description === "string") {
+      compacted.description = compactSchemaText(row.description, maxDescChars);
     }
+    if (row.properties && typeof row.properties === "object" && !Array.isArray(row.properties)) {
+      compacted.properties = compactSchemaProperties(
+        row.properties as Record<string, unknown>,
+        undefined,
+        maxDescChars,
+        keepDescKeys,
+      );
+    }
+    if (row.items && typeof row.items === "object" && !Array.isArray(row.items)) {
+      const itemRow = row.items as Record<string, unknown>;
+      if (keepDescKeys) {
+        const nextItem = { ...itemRow };
+        delete nextItem.description;
+        compacted.items = nextItem;
+      } else if (typeof itemRow.description === "string") {
+        compacted.items = { ...itemRow, description: compactSchemaText(itemRow.description, maxDescChars) };
+      }
+    }
+    out[key] = compacted;
   }
   return out;
 }
 
 /**
- * Trim non-orchestrator MCP schemas at `tools/list` time so worker and auditor
- * turns do not spend token budget on orchestrator-only options or multi-sentence
- * desk prose while keeping every advertised tool name and property intact.
+ * Trim non-orchestrator MCP schemas at `tools/list` time so worker, auditor,
+ * and Link turns stay small in context windows while keeping every advertised
+ * tool name and property intact.
  */
 export function projectToolForProfile<T extends { name: string; description: string; inputSchema: Record<string, unknown> }>(
   tool: T,
   profile: McpExposureProfile,
 ): T {
+  if (profile === "external-runtime") {
+    const schema = tool.inputSchema as { properties?: Record<string, unknown>; [k: string]: unknown };
+    return {
+      ...tool,
+      description: compactSchemaText(tool.description, 60),
+      inputSchema: schema.properties
+        ? {
+            ...schema,
+            properties: compactSchemaProperties(schema.properties, undefined, 36, LINK_HINTED_SCHEMA_FIELDS),
+          }
+        : schema,
+    };
+  }
   if (profile !== "worker" && profile !== "auditor") return tool;
   const schema = tool.inputSchema as { properties?: Record<string, unknown>; [k: string]: unknown };
   const props = schema.properties;
   const allow =
-    profile === "worker"
-      ? tool.name === "workhorse_spawn_agent"
-        ? WORKER_HELPER_SPAWN_FIELDS
-        : tool.name === "workhorse_agent_status"
-          ? WORKER_AGENT_STATUS_FIELDS
-          : undefined
-      : undefined;
+    tool.name === "workhorse_agent_status"
+      ? WORKER_AGENT_STATUS_FIELDS
+      : tool.name === "workhorse_list_chats"
+        ? WORKER_LIST_CHATS_FIELDS
+        : profile === "worker" && tool.name === "workhorse_spawn_agent"
+          ? WORKER_HELPER_SPAWN_FIELDS
+          : undefined;
   return {
     ...tool,
     description: compactSchemaText(tool.description, 110),
     inputSchema: props
       ? {
           ...schema,
-          properties: compactSchemaProperties(props, allow),
+          properties: compactSchemaProperties(props, allow, 44),
         }
       : schema,
   };
@@ -4948,7 +5012,7 @@ export function linkCliCall(argv: string[]): { name: string; args: Record<string
   // Flags that take a value; anything else starting with -- is a switch.
   const VALUE_FLAGS = new Set([
     "--provider", "--model", "--effort", "--route", "--chat", "--task", "--trace", "--key", "--pass", "--message", "--limit", "--cursor", "--passes",
-    "--permission", "--sandbox", "--timeout",
+    "--permission", "--sandbox", "--timeout", "--project",
     "--host", "--capability", "--kind", "--role", "--media-type", "--origin", "--system",
     "--max-tokens", "--temperature", "--mode", "--seed", "--max-faces",
     "--target-engine", "--folder",
@@ -4977,7 +5041,7 @@ export function linkCliCall(argv: string[]): { name: string; args: Record<string
   const cleanAllowedBots = allowedBots.map((item) => item.trim()).filter(Boolean);
   const flag = (name: string): string | undefined => flags.get(name) || undefined;
   const usage =
-    "usage: link capabilities | capacity [--provider <id>] [--callable] | mcp [--chat <id>] | chats [--parents] [--full] [--all] [--limit <n>] [--cursor <n>] | read <id> [--limit <n>] | ask --chat <id> --message <text> [--trace <id>] [--key <id>] | delegate --chat <id> --task <text> [--provider <id>] [--model <id>] [--effort <level>] [--allowed-bot <idOrName>] [--local-only] [--permission <seat>] [--sandbox <profile>] [--accept <criterion>] [--passes <n>] [--folder <path>] [--trace <id>] [--key <id>] | status <workerId> | wait <workerId...> [--any] [--timeout <sec>] [--chat <id>] [--trace <id>] | follow-up <workerId> <text> --chat <id> [--pass <n>] [--provider <id>] [--model <id>] [--effort <level>] [--allowed-bot <idOrName>] [--local-only] [--permission <seat>] [--sandbox <profile>] [--route <tier>] [--trace <id>] [--key <id>] | grok-pending | grok-reply <id> --text <answer> | local-hosts | local-capabilities [--host <id>] | local-upload <path> --capability <id> --kind <kind> --role <role> --media-type <mime> | local-invoke <capabilityId> ['<invocation-json>'] | local-chat <prompt> | local-3d <sourceArtifactId> | local-job <jobId> | local-cancel <jobId> | local-artifact <artifactId> | local-materialize <artifactId> | local-continue <jobId> <continuationId> --chat <id> --folder <path>";
+    "usage: link capabilities | capacity [--provider <id>] [--callable] | mcp [--chat <id>] | chats [--parents] [--full] [--all] [--active] [--project <text>] [--limit <n>] [--cursor <n>] | read <id> [--limit <n>] | ask --chat <id> --message <text> [--trace <id>] [--key <id>] | delegate --chat <id> --task <text> [--provider <id>] [--model <id>] [--effort <level>] [--allowed-bot <idOrName>] [--local-only] [--permission <seat>] [--sandbox <profile>] [--accept <criterion>] [--passes <n>] [--folder <path>] [--trace <id>] [--key <id>] | status <workerId> | wait <workerId...> [--any] [--timeout <sec>] [--chat <id>] [--trace <id>] | follow-up <workerId> <text> --chat <id> [--pass <n>] [--provider <id>] [--model <id>] [--effort <level>] [--allowed-bot <idOrName>] [--local-only] [--permission <seat>] [--sandbox <profile>] [--route <tier>] [--trace <id>] [--key <id>] | grok-pending | grok-reply <id> --text <answer> | local-hosts | local-capabilities [--host <id>] | local-upload <path> --capability <id> --kind <kind> --role <role> --media-type <mime> | local-invoke <capabilityId> ['<invocation-json>'] | local-chat <prompt> | local-3d <sourceArtifactId> | local-job <jobId> | local-cancel <jobId> | local-artifact <artifactId> | local-materialize <artifactId> | local-continue <jobId> <continuationId> --chat <id> --folder <path>";
   if (sub === "capabilities") return { name: "workhorse_capabilities", args: {} };
   if (sub === "mcp") return { name: "workhorse_mcp_inventory", args: { ...(flag("chat") ? { sessionId: flag("chat") } : {}) } };
   if (sub === "capacity") {
@@ -4999,6 +5063,8 @@ export function linkCliCall(argv: string[]): { name: string; args: Record<string
         ...(flag("parents") ? { parents: true } : {}),
         ...(flag("full") ? { full: true } : {}),
         ...(flag("all") ? { all: true } : {}),
+        ...(flag("active") ? { activeOnly: true } : {}),
+        ...(flag("project") ? { project: flag("project") } : {}),
       },
       // Absent unless asked for, so an unpaged call is the call it always was.
       ...(Object.keys(page).length > 0 ? { page } : {}),

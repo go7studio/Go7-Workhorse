@@ -1658,3 +1658,92 @@ test("workhorse_agent_status waits via fs.watch with ids, progressToken, and ato
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("formatLinkChatList, queryCapacity summary, and external-runtime replies stay compact", async () => {
+  const now = 1_750_000_000_000;
+  const rows = [
+    { id: "c1", title: "Alpha", status: "idle", projectName: "Neon Arcade", lastActivityAt: now },
+    { id: "w1", title: "W1", parentId: "c1", status: "running", projectName: "Neon Arcade", currentStep: "editing", lastActivityAt: now },
+    { id: "c2", title: "Beta", status: "idle", projectName: "Other", lastActivityAt: now },
+  ];
+  const activeOnly = JSON.parse(formatLinkChatList(rows, { activeOnly: true, now })) as Array<{ id: string }>;
+  assert.deepEqual(activeOnly.map((r) => r.id), ["w1"]);
+  const byProject = JSON.parse(formatLinkChatList(rows, { project: "neon", now })) as Array<{ id: string }>;
+  assert.deepEqual(byProject.map((r) => r.id), ["c1", "w1"]);
+  const limited = JSON.parse(formatLinkChatList(rows, { limit: 1, now })) as Array<{ id: string }>;
+  assert.deepEqual(limited.map((r) => r.id), ["w1"], "running rows sort first when limited");
+
+  const dir = mkdtempSync(path.join(tmpdir(), "wh-link-compact-"));
+  const statePath = path.join(dir, "workhorse-state.json");
+  writeFileSync(statePath, JSON.stringify({
+    settings: {
+      providers: {
+        cursor: {
+          connected: true,
+          enabled: true,
+          models: Array.from({ length: 12 }, (_, idx) => ({ id: `m${idx}`, name: `Model ${idx}` })),
+        },
+      },
+      customBots: [],
+    },
+    sessions: [
+      { id: "c1", title: "Parent", provider: "grok", model: "grok-4.6", status: "idle", contextUsed: 0, messages: [] },
+      {
+        id: "w1",
+        parentId: "c1",
+        hidden: true,
+        title: "Worker",
+        provider: "grok",
+        model: "grok-4.6",
+        status: "idle",
+        contextUsed: 0,
+        messages: [{ id: "a1", role: "assistant", text: "done", createdAt: 2 }],
+        agentRun: { status: "completed", startedAt: 1, finishedAt: 2, report: "done" },
+      },
+    ],
+  }));
+  const prev = { profile: process.env.WORKHORSE_MCP_PROFILE, state: process.env.WORKHORSE_STATE_PATH };
+  process.env.WORKHORSE_MCP_PROFILE = "external-runtime";
+  process.env.WORKHORSE_STATE_PATH = statePath;
+  resetLinkStateCache();
+  setWorkhorseDeskAsk(async () => {
+    throw new Error("bridge is not running");
+  });
+  try {
+    const capRes = (await handleWorkhorseRpc({
+      jsonrpc: "2.0",
+      id: 11,
+      method: "tools/call",
+      params: { name: "workhorse_query_capacity", arguments: { summary: true } },
+    })) as { result?: { content?: Array<{ text?: string }> } };
+    const capText = capRes.result?.content?.[0]?.text ?? "";
+    assert.equal(capText.includes("\n  "), false, "capacity output is minified");
+    const cap = JSON.parse(capText) as { rows: Array<{ id: string; models: unknown[]; modelCount?: number }> };
+    const cursorApi = cap.rows.find((r) => r.id === "cursor:other-models" || r.models.length > 0);
+    assert.ok(cursorApi);
+    assert.ok(cursorApi.models.length <= 4, `expected <= 4 models in summary, got ${cursorApi.models.length}`);
+    assert.ok(typeof cursorApi.modelCount === "number");
+
+    const statusRes = (await handleWorkhorseRpc({
+      jsonrpc: "2.0",
+      id: 12,
+      method: "tools/call",
+      params: { name: "workhorse_agent_status", arguments: { id: "w1", fromSessionId: "c1" } },
+    })) as { result?: { content?: Array<{ text?: string }> } };
+    const statusText = statusRes.result?.content?.[0]?.text ?? "";
+    assert.equal(statusText.includes("\n  "), false, "external-runtime agent_status output is minified");
+
+    assert.deepEqual(linkCliCall(["chats", "--active", "--project", "neon"]), {
+      name: "workhorse_list_chats",
+      args: { activeOnly: true, project: "neon" },
+    });
+  } finally {
+    setWorkhorseDeskAsk(null as never);
+    if (prev.profile === undefined) delete process.env.WORKHORSE_MCP_PROFILE;
+    else process.env.WORKHORSE_MCP_PROFILE = prev.profile;
+    if (prev.state === undefined) delete process.env.WORKHORSE_STATE_PATH;
+    else process.env.WORKHORSE_STATE_PATH = prev.state;
+    resetLinkStateCache();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

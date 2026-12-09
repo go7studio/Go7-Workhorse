@@ -60,6 +60,18 @@ test("worker and auditor profiles receive compacted MCP tool schemas without orc
     };
     const auditorBytes = JSON.stringify(auditorRes.result?.tools ?? []).length;
     assert.ok(auditorBytes < 2_500, `expected auditor schema < 2,500 bytes, got ${auditorBytes}`);
+
+    process.env.WORKHORSE_MCP_PROFILE = "external-runtime";
+    const initRes = (await handleWorkhorseRpc({ jsonrpc: "2.0", id: 4, method: "initialize" })) as {
+      result?: { instructions?: string };
+    };
+    const instr = initRes.result?.instructions ?? "";
+    assert.ok(instr.length < 1_400, `expected external-runtime instructions < 1,400 chars, got ${instr.length}`);
+    const linkRes = (await handleWorkhorseRpc({ jsonrpc: "2.0", id: 5, method: "tools/list" })) as {
+      result?: { tools?: Array<{ name: string }> };
+    };
+    const linkBytes = JSON.stringify(linkRes.result?.tools ?? []).length;
+    assert.ok(linkBytes < 6_500, `expected external-runtime tools/list < 6,500 bytes, got ${linkBytes}`);
   } finally {
     if (prevProfile === undefined) delete process.env.WORKHORSE_MCP_PROFILE;
     else process.env.WORKHORSE_MCP_PROFILE = prevProfile;

@@ -227,11 +227,28 @@ export function formatLinkChatList(
     /** When this worker last did something. The stale filter reads it. */
     lastActivityAt?: number;
   }>,
-  opts?: { full?: boolean; parents?: boolean; all?: boolean; now?: number },
+  opts?: { full?: boolean; parents?: boolean; all?: boolean; activeOnly?: boolean; project?: string; limit?: number; now?: number },
 ): string {
   const now = opts?.now ?? Date.now();
-  const fresh = opts?.all ? rows : rows.filter((row) => !linkChatRowIsStaleWorker(row, now));
-  const listed = opts?.parents ? fresh.filter((row) => !row.parentId) : fresh;
+  let filtered = opts?.all ? rows : rows.filter((row) => !linkChatRowIsStaleWorker(row, now));
+  if (opts?.parents) filtered = filtered.filter((row) => !row.parentId);
+  if (opts?.activeOnly) filtered = filtered.filter((row) => row.status === "running" || row.status === "queued");
+  const projectNeedle = typeof opts?.project === "string" ? opts.project.trim().toLowerCase() : "";
+  if (projectNeedle) {
+    filtered = filtered.filter((row) => (row.projectName ?? "").toLowerCase().includes(projectNeedle));
+  }
+  const limit = typeof opts?.limit === "number" && Number.isFinite(opts.limit) && opts.limit > 0
+    ? Math.floor(opts.limit)
+    : undefined;
+  const listed = limit !== undefined
+    ? [...filtered]
+        .sort((a, b) => {
+          const aLive = a.status === "running" || a.status === "queued" ? 1 : 0;
+          const bLive = b.status === "running" || b.status === "queued" ? 1 : 0;
+          return bLive - aLive;
+        })
+        .slice(0, limit)
+    : filtered;
   if (opts?.full) return JSON.stringify(listed);
   const compact: LinkChatListRow[] = listed.map((row) => ({
     id: row.id,

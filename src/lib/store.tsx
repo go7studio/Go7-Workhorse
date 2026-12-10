@@ -37,6 +37,7 @@ import {
   withPreset,
 } from "./environment-presets";
 import { browserDebugSnap, closeBrowser, openNewBrowserTab, requestBrowserAdd, type BrowserAdd } from "../ui/pane-browser";
+import { closeRewindAsk, showRewindAsk } from "../ui/rewind-ask";
 import { openPaneMedia } from "../ui/pane-media";
 import { rememberWorkedOpen } from "../ui/worked-open";
 import { landingSettled, transcriptLandingGap } from "./transcript-scroll";
@@ -5820,6 +5821,65 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   scrollHeight: thread instanceof HTMLElement ? thread.scrollHeight : null,
                   clientHeight: thread instanceof HTMLElement ? thread.clientHeight : null,
                   fieldHeight: field instanceof HTMLElement ? field.offsetHeight : null,
+                }),
+              });
+              return;
+            }
+            if (action === "open-rewind") {
+              const named = (payload.chat || "").trim();
+              const fromMessage = payload.message === "open-rewind" ? "" : payload.message.trim();
+              const query = named || fromMessage;
+              const folded = query.toLowerCase();
+              const session = !query
+                ? latest.sessions.find((item) => item.id === latest.activeSessionId)
+                : latest.sessions.find((item) => item.id === query)
+                  ?? latest.sessions.find((item) => item.title.toLowerCase() === folded && !item.parentId)
+                  ?? latest.sessions.find((item) => item.title.toLowerCase() === folded)
+                  ?? latest.sessions.find((item) => item.title.toLowerCase().includes(folded) && !item.parentId);
+              if ((payload.name || "") === "close") {
+                const flag = window as Window & { __workhorseOpenRewind?: string };
+                delete flag.__workhorseOpenRewind;
+                closeRewindAsk();
+                window.dispatchEvent(new CustomEvent("workhorse-open-rewind", { detail: "" }));
+                await replyAsk({ text: JSON.stringify({ ok: true, closed: true }) });
+                return;
+              }
+              if (!session) {
+                await replyAsk({ error: query ? "No chat matches that name." : "No chat is open." });
+                return;
+              }
+              const user = [...session.messages].reverse().find((item) => item.role === "user");
+              if (!user) {
+                await replyAsk({ error: "That chat has no prompt to rewind." });
+                return;
+              }
+              const flag = window as Window & { __workhorseOpenRewind?: string };
+              flag.__workhorseOpenRewind = user.id;
+              const next = {
+                ...latest,
+                sessions: latest.sessions,
+                activeProjectId: session.projectId,
+                activeSessionId: session.id,
+                panel: null as null,
+                sheet: null as null,
+              };
+              stateRef.current = next;
+              flushSync(() => setState(next));
+              showRewindAsk(user.id, user.text, {
+                rewindTo: (id) => rewindTo(id),
+                resendFrom: (id, text) => resendFrom(id, text),
+              });
+              const dialog = document.getElementById("rewind-ask");
+              const labels = dialog
+                ? Array.from(dialog.querySelectorAll("button"), (button) => (button.textContent || "").trim()).filter(Boolean)
+                : [];
+              await replyAsk({
+                text: JSON.stringify({
+                  ok: labels.includes("Rewind") && labels.includes("Rewind and Resend"),
+                  sessionId: session.id,
+                  title: session.title,
+                  messageId: user.id,
+                  labels,
                 }),
               });
               return;

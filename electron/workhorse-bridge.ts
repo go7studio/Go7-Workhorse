@@ -176,7 +176,8 @@ export async function startWorkhorseBridge(
             raw.action === "open-clip" ||
             raw.action === "select-chat" ||
             raw.action === "draft" ||
-            raw.action === "open-settings"
+            raw.action === "open-settings" ||
+            raw.action === "open-rewind"
               ? raw.action
               : bots
                 ? "list"

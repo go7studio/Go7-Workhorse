@@ -11,6 +11,7 @@ import { PermissionCard } from "./ui/PermissionBar";
 import { ProjectHome } from "./ui/ProjectHome";
 import { ReferenceSheet } from "./ui/ReferenceSheet";
 import { SessionPane } from "./ui/SessionPane";
+import { RewindAskHost } from "./ui/UserTurn";
 import { Sidebar } from "./ui/Sidebar";
 import { WatchNotices } from "./ui/WatchNotices";
 import { Welcome } from "./ui/Welcome";
@@ -140,6 +141,7 @@ export function App() {
         {surface === "session" && <WorkshopRail />}
       </div>
       <PermissionCard />
+      <RewindAskHost />
       <ChromeAccessCard />
       <WatchNotices hidden={surface === "project-home"} />
       <NewProjectSheet />

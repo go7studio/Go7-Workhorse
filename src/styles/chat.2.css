@@ -2106,6 +2106,18 @@
   width: min(480px, calc(100vw - 48px));
 }
 
+.permission-card.rewind-card {
+  width: min(560px, calc(100vw - 48px));
+}
+
+.permission-card.rewind-card .actions {
+  flex-wrap: nowrap;
+}
+
+.permission-card.rewind-card .actions button {
+  white-space: nowrap;
+}
+
 .permission-card {
   width: min(400px, calc(100vw - 48px));
   max-width: 100%;

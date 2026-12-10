@@ -912,6 +912,17 @@ test("rewindToUserMessage keeps earlier turns and drops everything after the edi
   assert.doesNotMatch(row, /Edit last prompt/);
   const turn = readFileSync(path.join(ROOT, "src", "ui", "UserTurn.tsx"), "utf8");
   assert.match(turn, /resendFrom/);
+  assert.match(turn, /askRewind\(message\.id\)/);
+  const rewindAsk = readFileSync(path.join(ROOT, "src", "ui", "rewind-ask.ts"), "utf8");
+  assert.match(rewindAsk, /textContent = "Rewind"/);
+  assert.match(rewindAsk, /textContent = "Rewind and Resend"/);
+  assert.match(rewindAsk, /desk\.rewindTo\(id\)/);
+  assert.match(rewindAsk, /desk\.resendFrom\(id, text\)/);
+  const bridge = readFileSync(path.join(ROOT, "electron", "workhorse-bridge.ts"), "utf8");
+  assert.match(bridge, /raw\.action === "open-rewind"/);
+  const rewindStore = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
+  assert.match(rewindStore, /action === "open-rewind"/);
+  assert.match(rewindStore, /showRewindAsk\(user\.id, user\.text/);
   const meter = readFileSync(path.join(ROOT, "src", "ui", "ContextMeter.tsx"), "utf8");
   assert.match(meter, /context-pop/);
   const css = deskCss();

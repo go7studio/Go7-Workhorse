@@ -1,10 +1,10 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { splitGoalCommand } from "../lib/commands";
 import { SlashText } from "./SlashText";
 import { attachmentLabel, groupAttachments, imageSrc, isPicture } from "../lib/images";
 import { peerPromptParts } from "../lib/session-bridge";
-import { useStoreSelector } from "../lib/store";
+import { useStoreReader, useStoreSelector } from "../lib/store";
+import { closeRewindAsk, showRewindAsk } from "./rewind-ask";
 import type { ChatImage, ChatMessage } from "../lib/types";
 import { ImageZoom } from "./ImageZoom";
 import { isMediaNote, MediaNoteCard, noteIsParked, videoNoteFor } from "./MediaFocus";
@@ -111,7 +111,6 @@ export const UserTurn = memo(function UserTurn({
   }), sameUserTurnStore);
   const editing = store.editing;
   const [draft, setDraft] = useState(message.text);
-  const [rewindAsk, setRewindAsk] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -235,36 +234,52 @@ export const UserTurn = memo(function UserTurn({
                 ...(peer ? [] : [{ id: "edit", label: "Edit", run: () => store.requestEditMessage(message.id) }]),
                 { id: "copy", label: "Copy", run: () => copyText(peer?.text ?? message.text) },
                 { id: "fork", label: "Fork", run: () => store.forkFrom(message.id) },
-                { id: "rewind", label: "Rewind", run: () => { setRewindAsk(true); return false; } },
+                { id: "rewind", label: "Rewind", run: () => { askRewind(message.id); return false; } },
               ]
         }
       />
-      {rewindAsk
-        ? createPortal(
-            <div className="palette-overlay permission-overlay" role="dialog" aria-modal="true" aria-label="Rewind">
-              <div className="permission-card">
-                <strong>Rewind to this prompt?</strong>
-                <span>Later messages are removed, and files those turns changed go back.</span>
-                <div className="actions">
-                  <button className="tiny" type="button" onClick={() => setRewindAsk(false)}>
-                    Cancel
-                  </button>
-                  <button
-                    className="primary"
-                    type="button"
-                    onClick={() => {
-                      setRewindAsk(false);
-                      store.rewindTo(message.id);
-                    }}
-                  >
-                    Rewind
-                  </button>
-                </div>
-              </div>
-            </div>,
-            document.body,
-          )
-        : null}
     </article>
   );
 });
+
+type RewindFlag = Window & { __workhorseOpenRewind?: string };
+
+function askRewind(messageId: string) {
+  const flag = window as RewindFlag;
+  flag.__workhorseOpenRewind = messageId;
+  window.dispatchEvent(new CustomEvent("workhorse-open-rewind", { detail: messageId }));
+}
+
+/** One confirm for every prompt, so Rewind opens even when that row is not on screen. */
+export function RewindAskHost() {
+  const read = useStoreReader();
+
+  useEffect(() => {
+    const open = (id: string) => {
+      if (!id) {
+        closeRewindAsk();
+        return;
+      }
+      const desk = read();
+      const active = desk.sessions.find((item) => item.id === desk.activeSessionId);
+      const session = active?.messages.some((item) => item.id === id)
+        ? active
+        : desk.sessions.find((item) => item.messages.some((message) => message.id === id));
+      const message = session?.messages.find((item) => item.id === id && item.role === "user");
+      if (!message) return;
+      showRewindAsk(message.id, message.text, desk);
+      const flag = window as RewindFlag;
+      if (flag.__workhorseOpenRewind === id) delete flag.__workhorseOpenRewind;
+    };
+    const flag = window as RewindFlag;
+    if (flag.__workhorseOpenRewind) open(flag.__workhorseOpenRewind);
+    const onOpen = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (typeof id === "string") open(id);
+    };
+    window.addEventListener("workhorse-open-rewind", onOpen);
+    return () => window.removeEventListener("workhorse-open-rewind", onOpen);
+  }, [read]);
+
+  return null;
+}

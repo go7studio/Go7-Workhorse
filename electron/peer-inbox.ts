@@ -49,6 +49,8 @@ export type PeerAction =
   | "draft"
   /** Open Settings on a section, so a check can show Bot knowledge without a click. */
   | "open-settings"
+  /** Open the rewind confirm on a chat's latest prompt. name "close" dismisses it. */
+  | "open-rewind"
   /** List non-LLM external API tool connectors enabled for the caller runtime (no secrets). */
   | "list-api-tools"
   /** Execute a configured non-LLM external API tool connector action using main-process vault credentials. */

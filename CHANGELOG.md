@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.25](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.24...v0.8.25) (2026-12-10)
+
+
+### Features
+
+* offer Rewind and Rewind and Resend ([1b45a7a](https://github.com/go7studio/Go7-Workhorse/commit/1b45a7a70b3d40cab37863c8f771a774edf3394d))
+* offer Rewind and Rewind and Resend ([86395d6](https://github.com/go7studio/Go7-Workhorse/commit/86395d6f058f1bb714bd226816b261bef1ef592a))
+
 ## [0.8.24](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.23...v0.8.24) (2026-12-09)
 
 

@@ -8,6 +8,15 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.26](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.25...v0.8.26) (2026-12-11)
+
+
+### Bug Fixes
+
+* lighten the Workhorse horse so it reads on ink ([f7e763d](https://github.com/go7studio/Go7-Workhorse/commit/f7e763db537fc6cbd865fcd3c6dd40318f34780a))
+* move the Workhorse marks onto the Go7 colours ([16b53d4](https://github.com/go7studio/Go7-Workhorse/commit/16b53d41347fcf9cc38d32a0d839f3ea0df4950d))
+* move the Workhorse marks onto the Go7 colours ([7905810](https://github.com/go7studio/Go7-Workhorse/commit/7905810da78f618d5ddbb1c62e7f979dc8eab1e1))
+
 ## [0.8.25](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.24...v0.8.25) (2026-12-10)
 
 

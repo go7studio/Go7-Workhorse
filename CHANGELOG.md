@@ -8,6 +8,15 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.27](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.26...v0.8.27) (2026-12-12)
+
+
+### Bug Fixes
+
+* keep the picture click helper name the suite already checks ([fc223ba](https://github.com/go7studio/Go7-Workhorse/commit/fc223ba48c305c64eee75bba53cf331ce3c4c734))
+* zoom a picture from the click and close the player outside the card ([f487526](https://github.com/go7studio/Go7-Workhorse/commit/f4875267ce8c36a02531199c22a4b40a6ab9a185))
+* zoom a picture from the click and close the player outside the card ([e3887fb](https://github.com/go7studio/Go7-Workhorse/commit/e3887fbf68a55b34681de1ed25b4bea74056a058))
+
 ## [0.8.26](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.25...v0.8.26) (2026-12-11)
 
 

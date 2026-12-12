@@ -13,7 +13,7 @@ export function zoomOriginPercent(box: Box, cursorX: number, cursorY: number): {
   };
 }
 
-function originFromClick(event: MouseEvent<HTMLImageElement>): { x: number; y: number } {
+function anchorFromClick(event: MouseEvent<HTMLImageElement>): { x: number; y: number } {
   return zoomOriginPercent(event.currentTarget.getBoundingClientRect(), event.clientX, event.clientY);
 }
 
@@ -74,7 +74,7 @@ export function ImageZoom({
       setScale(1);
       return;
     }
-    setOrigin(originFromClick(event));
+    setOrigin(anchorFromClick(event));
     setScale(2);
   };
 

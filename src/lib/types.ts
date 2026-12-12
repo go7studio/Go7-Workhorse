@@ -170,6 +170,8 @@ export type ChatMessage = {
   toolStatus?: string;
   toolDetail?: string;
   thought?: string;
+  /** When this tool row started. Later updates keep it and refresh createdAt. */
+  startedAt?: number;
   workedMs?: number;
   subagentSessionId?: string;
   provider?: ProviderId;

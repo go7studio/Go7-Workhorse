@@ -17,6 +17,7 @@ import {
   earlierWorkLabel,
   formatWorked,
   groupWorkRows,
+  toolLineTimeLabel,
   isActiveWorkRow,
   packWorkRows,
   namedCrewSummary,
@@ -103,7 +104,12 @@ function sameCrewWorkers(left: CrewSummaryWorker[], right: CrewSummaryWorker[]):
   });
 }
 
-function ToolLine({ tool, peer }: { tool: ChatMessage; peer?: boolean }) {
+function toolStatusText(status: string, time?: string): string {
+  if (status && time) return `${status} · ${time}`;
+  return status || time || "";
+}
+
+function ToolLine({ tool, peer, now }: { tool: ChatMessage; peer?: boolean; now: number }) {
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState(false);
   const busy = useRef(false);
@@ -112,7 +118,7 @@ function ToolLine({ tool, peer }: { tool: ChatMessage; peer?: boolean }) {
   const info = describePeerTool(line.title, line.detail);
   const title = info?.title || prettyToolTitle(line.title);
   const rawStatus = line.status || tool.toolStatus || "";
-  const status = rawStatus ? prettyToolStatus(rawStatus) : "";
+  const status = toolStatusText(rawStatus ? prettyToolStatus(rawStatus) : "", toolLineTimeLabel(tool, now));
   const detail = info ? "" : line.detail;
   const live = !toolIsFinished(tool.toolStatus);
   const failed = toolStatusFailed(rawStatus) || toolStatusFailed(tool.toolStatus);
@@ -624,7 +630,7 @@ function WorkRow({
     return (
       <div key={firstId} className="work-step" data-kind="tool">
         <Arrive delay={delay} instant={smooth}>
-          <ToolLine tool={only} peer={isPeerTool(only)} />
+          <ToolLine tool={only} peer={isPeerTool(only)} now={now} />
           {active && toolIsFinished(only.toolStatus) ? (
             <p className="tool-line live">
               <span className="tool-name">Thinking</span>
@@ -658,10 +664,10 @@ function WorkRow({
               !visible.slice(0, index).some((prev) => prev.type === "tool" && isPeerTool(prev.message)) ? (
                 <div className="peer-work">
                   <span className="peer-work-label">Other chats</span>
-                  <ToolLine tool={step.message} peer />
+                  <ToolLine tool={step.message} peer now={now} />
                 </div>
               ) : (
-                <ToolLine tool={step.message} peer={peer} />
+                <ToolLine tool={step.message} peer={peer} now={now} />
               )}
               {showOpen && threads[0]?.subagentSessionId ? (
                 <button

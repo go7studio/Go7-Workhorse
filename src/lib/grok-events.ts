@@ -101,23 +101,52 @@ export function toolIsFinished(status?: string): boolean {
   );
 }
 
+/** Keep the moment a tool row opened, and the span once it finishes. createdAt stays the last touch. */
+export function toolTiming(
+  message: Pick<ChatMessage, "startedAt" | "createdAt" | "workedMs" | "toolStatus">,
+  status: string | undefined,
+  now: number,
+): { startedAt: number; workedMs?: number } {
+  const startedAt =
+    typeof message.startedAt === "number" && message.startedAt > 0
+      ? message.startedAt
+      : typeof message.createdAt === "number" && message.createdAt > 0
+        ? message.createdAt
+        : now;
+  if (!toolIsFinished(status)) return { startedAt };
+  if (toolIsFinished(message.toolStatus) && typeof message.workedMs === "number" && message.workedMs >= 0) {
+    return { startedAt, workedMs: message.workedMs };
+  }
+  return { startedAt, workedMs: Math.max(0, Math.round(now - startedAt)) };
+}
+
 export function finishOpenToolMessages(
   messages: ChatMessage[],
   status: "failed" | "completed",
   detail?: string,
+  now = Date.now(),
 ): ChatMessage[] {
   return messages.map((message) => {
     if ((message.kind !== "tool" && message.kind !== "subagent") || toolIsFinished(message.toolStatus)) {
       return message;
     }
+    const timing = toolTiming(message, status, now);
     if (message.kind === "subagent") {
-      return { ...message, toolStatus: status, text: detail?.trim() || message.text };
+      return {
+        ...message,
+        toolStatus: status,
+        text: detail?.trim() || message.text,
+        startedAt: timing.startedAt,
+        ...(timing.workedMs !== undefined ? { workedMs: timing.workedMs } : {}),
+      };
     }
     const { title, detail: previous } = splitToolLine(message.text);
     return {
       ...message,
       toolStatus: status,
       text: formatToolLine(title, status, detail?.trim() || previous),
+      startedAt: timing.startedAt,
+      ...(timing.workedMs !== undefined ? { workedMs: timing.workedMs } : {}),
     };
   });
 }
@@ -149,7 +178,14 @@ export function failPeerAskMessages(
         Boolean(target) &&
         `${message.fromTitle ?? ""} ${message.text ?? ""}`.toLowerCase().includes(target);
       if (matchesChild || matchesTitle) {
-        return { ...message, toolStatus: "failed", text: input.error };
+        const timing = toolTiming(message, "failed", Date.now());
+        return {
+          ...message,
+          toolStatus: "failed",
+          text: input.error,
+          startedAt: timing.startedAt,
+          ...(timing.workedMs !== undefined ? { workedMs: timing.workedMs } : {}),
+        };
       }
       return message;
     }
@@ -158,7 +194,14 @@ export function failPeerAskMessages(
     const hay = `${title} ${detail}`.toLowerCase();
     const isAsk = /ask|call|spawn|asking|calling/i.test(title);
     if (isAsk && (!target || hay.includes(target) || Boolean(childId))) {
-      return { ...message, toolStatus: "failed", text: formatToolLine(title, "failed", detail || input.error) };
+      const timing = toolTiming(message, "failed", Date.now());
+      return {
+        ...message,
+        toolStatus: "failed",
+        text: formatToolLine(title, "failed", detail || input.error),
+        startedAt: timing.startedAt,
+        ...(timing.workedMs !== undefined ? { workedMs: timing.workedMs } : {}),
+      };
     }
     return message;
   });
@@ -365,12 +408,21 @@ export function upsertToolMessage(messages: ChatMessage[], event: ToolRowInput, 
         : "";
   const text = formatToolLine(title, event.status, usable);
   if (existing >= 0) {
-    return messages.map((message, index) =>
-      index === existing
-        ? { ...message, text, toolStatus: event.status, ...(nextDetail ? { toolDetail: nextDetail } : {}), createdAt: now }
-        : message,
-    );
+    return messages.map((message, index) => {
+      if (index !== existing) return message;
+      const timing = toolTiming(message, event.status, now);
+      return {
+        ...message,
+        text,
+        toolStatus: event.status,
+        ...(nextDetail ? { toolDetail: nextDetail } : {}),
+        createdAt: now,
+        startedAt: timing.startedAt,
+        ...(timing.workedMs !== undefined ? { workedMs: timing.workedMs } : {}),
+      };
+    });
   }
+  const timing = toolTiming({ createdAt: now }, event.status, now);
   return [
     ...messages,
     {
@@ -382,6 +434,8 @@ export function upsertToolMessage(messages: ChatMessage[], event: ToolRowInput, 
       ...(nextDetail ? { toolDetail: nextDetail } : {}),
       text,
       createdAt: now,
+      startedAt: timing.startedAt,
+      ...(timing.workedMs !== undefined ? { workedMs: timing.workedMs } : {}),
     },
   ];
 }

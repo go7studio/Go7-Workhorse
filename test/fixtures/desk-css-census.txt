@@ -161,7 +161,7 @@ bd6d0af196b9  .settings-pulse
 2564c4b8b13c  .row-state
 73750255c6d0  .row-state.bad
 f0a6191ed969  .main
-9bafd03f7114  [data-theme="workhorse"] .main
+4a1f3796eb36  [data-theme="workhorse"] .main
 808425a8756f  .session, .welcome, .picker
 e63f99580b67  .session.has-thread, .session.has-file, .session.has-workshop
 ffddd1544776  .session-col
@@ -207,7 +207,7 @@ d9ab26dc2deb  .context-meter-wrap.compact .context-copy
 83fecae83cb0  .welcome, .picker
 83939dfbb95a  .welcome-mark
 c0c873e2c666  .profile-horse-wrap
-2ce4323ec038  .profile-horse
+1caefc055078  .profile-horse
 d4c6b8c186f5  .profile-horse-blob
 1f8a86fc0673  @keyframes horse-drift
 9c341bdd7351  .profile-horse-tip

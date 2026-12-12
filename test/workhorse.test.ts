@@ -2517,7 +2517,7 @@ test("chat markdown turns status dumps into facts and renders inline marks", () 
   resetMediaPaint(queue, () => {});
   assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /image-zoom/);
   assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /anchorFromClick/);
-  assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /zoomScrollDelta/);
+  assert.match(readFileSync(path.join(ROOT, "src", "ui", "ImageZoom.tsx"), "utf8"), /zoomOriginPercent/);
   assert.match(deskCss(), /\.image-zoom/);
   assert.match(readFileSync(path.join(ROOT, "src", "ui", "SessionPane.tsx"), "utf8"), /vendorSessionId/);
   const mainSrc = readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8");

@@ -503,8 +503,7 @@ acc75e6b44dd  .say-image-pending, .md-image-pending
 c8734bdb2c69  .image-zoom-open:hover, .image-zoom-open:focus, .image-zoom-open:focus-visible
 44a178f5fc99  .image-zoom
 bb2b4eb3f4b5  .image-zoom img
-aa75644121bb  .image-zoom.is-zoomed
-2cc9b72ba553  .image-zoom img.zoomed
+f0dda4a19aae  .image-zoom img.zoomed
 ec6d84ab858e  .image-zoom-close
 9837ec971342  .md-video
 fca46486e905  .md-audio

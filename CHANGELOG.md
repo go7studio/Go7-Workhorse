@@ -8,6 +8,15 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.28](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.27...v0.8.28) (2026-12-12)
+
+
+### Bug Fixes
+
+* paint the Workhorse desk in the royal blue of the mark ([a1bc5a7](https://github.com/go7studio/Go7-Workhorse/commit/a1bc5a7a501eaa48b1892cc3058ac731b4195c47))
+* royal desk colours and tool-line elapsed time ([9209e41](https://github.com/go7studio/Go7-Workhorse/commit/9209e41e2f555cc674b06ec5d5f51768ab3c2f81))
+* show how long a tool line has been running ([e93ac69](https://github.com/go7studio/Go7-Workhorse/commit/e93ac697034253a8d1b1b131bf280275432b96a6))
+
 ## [0.8.27](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.26...v0.8.27) (2026-12-12)
 
 

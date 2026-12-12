@@ -58,6 +58,25 @@ export function formatWorked(ms: number): string {
   return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
 }
 
+/** A tool row grows its own clock once it has been going this long, and keeps that time after it finishes. */
+export const TOOL_LINE_TIME_AFTER_MS = 10_000;
+
+export function toolLineTimeLabel(
+  message: Pick<ChatMessage, "kind" | "toolStatus" | "startedAt" | "createdAt" | "workedMs">,
+  now: number,
+): string | undefined {
+  if (message.kind !== "tool") return undefined;
+  if (toolIsFinished(message.toolStatus)) {
+    if (typeof message.workedMs !== "number" || message.workedMs < TOOL_LINE_TIME_AFTER_MS) return undefined;
+    return formatWorked(message.workedMs);
+  }
+  const start = message.startedAt ?? message.createdAt;
+  if (!Number.isFinite(start) || start <= 0) return undefined;
+  const elapsed = Math.max(0, now - start);
+  if (elapsed < TOOL_LINE_TIME_AFTER_MS) return undefined;
+  return formatWorked(elapsed);
+}
+
 export function resolveWorkedMs(startedAt: number, workedMs: number | undefined, activityAt: number[]): number | undefined {
   if (workedMs !== undefined && Number.isFinite(workedMs) && workedMs >= 0) return workedMs;
   const latest = activityAt.filter(Number.isFinite).reduce((value, at) => Math.max(value, at), startedAt);

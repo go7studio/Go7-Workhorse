@@ -517,6 +517,7 @@ export function normalizeMessage(raw: unknown): ChatMessage | null {
     toolStatus,
     ...(toolDetail ? { toolDetail } : {}),
     thought: typeof record.thought === "string" && record.thought ? record.thought : undefined,
+    startedAt: typeof record.startedAt === "number" && record.startedAt > 0 ? Math.round(record.startedAt) : undefined,
     workedMs: typeof record.workedMs === "number" && record.workedMs >= 0 ? Math.round(record.workedMs) : undefined,
     provider: isProviderId(record.provider) ? record.provider : undefined,
     model:

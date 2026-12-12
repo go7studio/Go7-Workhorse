@@ -1060,8 +1060,8 @@ html.pane-dragging * {
 
 [data-theme="workhorse"] .main {
   background:
-    radial-gradient(900px 380px at 78% -8%, rgba(252, 86, 30, 0.14), transparent 52%),
-    radial-gradient(800px 420px at 8% 110%, rgba(80, 48, 224, 0.16), transparent 55%),
+    radial-gradient(900px 380px at 78% -8%, var(--glow), transparent 52%),
+    radial-gradient(800px 420px at 8% 110%, rgba(112, 135, 245, 0.14), transparent 55%),
     var(--bg);
 }
 

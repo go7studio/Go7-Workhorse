@@ -1,27 +1,32 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
-import { zoomScrollDelta } from "../src/ui/ImageZoom";
+import { fileURLToPath } from "node:url";
+import { zoomOriginPercent } from "../src/ui/ImageZoom";
 
-test("zoom keeps the clicked pixel under the cursor after the picture recenters", () => {
-  // Fitted picture is 400px wide, centered, left edge at 300. The cursor is
-  // 20px into it. Growing the picture to 800px and recentering puts that
-  // same pixel at x=140. Scroll back by the difference.
-  const delta = zoomScrollDelta({
-    fitted: { left: 300, top: 200, width: 400, height: 300 },
-    zoomed: { left: 100, top: 80, width: 800, height: 600 },
-    cursorX: 320,
-    cursorY: 260,
-  });
-  assert.equal(delta.left, 140 - 320);
-  assert.equal(delta.top, 200 - 260);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+test("a click on the right edge is the right edge of the picture", () => {
+  const origin = zoomOriginPercent({ left: 400, top: 200, width: 1100, height: 600 }, 1500, 500);
+  assert.equal(origin.x, 100);
+  assert.equal(origin.y, 50);
 });
 
-test("a click in the corner stays the corner after the picture grows", () => {
-  const delta = zoomScrollDelta({
-    fitted: { left: 100, top: 50, width: 200, height: 100 },
-    zoomed: { left: 0, top: 0, width: 400, height: 200 },
-    cursorX: 100,
-    cursorY: 50,
-  });
-  assert.deepEqual(delta, { left: -100, top: -50 });
+test("a click in the corner stays that corner", () => {
+  const origin = zoomOriginPercent({ left: 100, top: 50, width: 200, height: 100 }, 100, 50);
+  assert.deepEqual(origin, { x: 0, y: 0 });
+});
+
+test("zooming does not change the picture layout size", () => {
+  const css = readFileSync(path.join(root, "src", "styles", "chat.2.css"), "utf8");
+  const block = css.slice(css.indexOf(".image-zoom img.zoomed"));
+  const body = block.slice(block.indexOf("{") + 1, block.indexOf("}"));
+  assert.match(body, /cursor:\s*zoom-out/);
+  assert.doesNotMatch(body, /width|max-width|max-height|display|margin|transform/);
+  assert.doesNotMatch(css, /\.image-zoom\.is-zoomed/);
+  const pane = readFileSync(path.join(root, "src", "ui", "PaneMedia.tsx"), "utf8");
+  assert.match(pane, /zoomOriginPercent/);
+  const player = readFileSync(path.join(root, "src", "ui", "MediaFocus.tsx"), "utf8");
+  assert.match(player, /event\.target === event\.currentTarget\) close\(\)/);
 });

@@ -1636,6 +1636,8 @@ html.pane-dragging .workshop-rail {
   object-fit: contain;
   background: transparent;
 }
+.pane-media-stage img.pane-media-player { cursor: zoom-in; }
+.pane-media-stage img.pane-media-player.is-zoomed { cursor: zoom-out; }
 .pane-media-top {
   position: absolute;
   top: 0;

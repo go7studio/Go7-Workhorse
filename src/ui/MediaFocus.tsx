@@ -918,7 +918,7 @@ export function MediaFocus({
       )}
       {open ? (() => {
         const modal = (
-          <div className="image-zoom media-focus" role="dialog" aria-modal="true" aria-label={image.name}>
+          <div className="image-zoom media-focus" role="dialog" aria-modal="true" aria-label={image.name} onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
             <button className="image-zoom-close" type="button" onClick={close} aria-label="Close">
             Close
           </button>

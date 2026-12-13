@@ -1,5 +1,6 @@
 import { deskCss } from "./desk-css";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -27,12 +28,14 @@ import { cursorAboutLoggedIn, detectCursorLogin, resolveCursorBinary, resolveCur
 import { cursorModelsCommand } from "../electron/vendor-models";
 import { CursorSessionHost, spawnCursorProcess } from "../electron/cursor-host";
 import {
+  CURSOR_SAFE_STORAGE_PREFIX,
   cursorStateDatabasePath,
   fetchCursorPlanUsage,
   parseCursorPlanUsage,
   readCursorAuthToken,
   readCursorStateAccessToken,
 } from "../electron/cursor-plan";
+import { MAC_KEY_ROUNDS } from "../electron/claude-desktop-auth";
 import { cursorExtensionResult, extractToolEvent } from "../electron/grok-agent";
 import { CURSOR_SESSION_RULES, WORKHORSE_SESSION_RULES } from "../src/lib/workhorse-rules";
 import { buildSessionPreface } from "../src/lib/context-preface";
@@ -712,6 +715,76 @@ test("readCursorAuthToken prefers env then injected Cursor state db", () => {
     readCursorAuthToken({ homedir: dir, env: {}, platform: "darwin", readFile: () => { throw new Error("no json"); } }),
     "jwt-from-state",
   );
+});
+
+function sealCursorWindowsToken(plain: string, key: Buffer): string {
+  const nonce = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, nonce);
+  const body = Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()]);
+  return CURSOR_SAFE_STORAGE_PREFIX + Buffer.concat([Buffer.from("v10"), nonce, body]).toString("base64");
+}
+
+test("readCursorAuthToken unwraps the Windows safeStorage envelope", () => {
+  const key = crypto.randomBytes(32);
+  const wrapped = Buffer.concat([Buffer.from("DPAPI"), Buffer.from("wrapped-key")]);
+  const token = readCursorAuthToken({
+    platform: "win32",
+    env: { APPDATA: "C:\\Users\\x\\AppData\\Roaming", CURSOR_HOME: "C:\\no-cursor-home" },
+    homedir: "C:\\Users\\x",
+    readStateToken: () => sealCursorWindowsToken("jwt-from-safe-storage", key),
+    readFile: (file) => {
+      assert.match(file.replace(/\\/g, "/"), /AppData\/Roaming\/Cursor\/Local State$/);
+      return JSON.stringify({ os_crypt: { encrypted_key: wrapped.toString("base64") } });
+    },
+    unprotect: (blob) => {
+      assert.equal(blob.toString(), "wrapped-key");
+      return key;
+    },
+  });
+  assert.equal(token, "jwt-from-safe-storage");
+});
+
+test("readCursorAuthToken unwraps the Mac safeStorage envelope", () => {
+  const password = "cursor-keychain-password";
+  const aesKey = crypto.pbkdf2Sync(password, "saltysalt", MAC_KEY_ROUNDS, 16, "sha1");
+  const cipher = crypto.createCipheriv("aes-128-cbc", aesKey, Buffer.alloc(16, " "));
+  const payload = Buffer.concat([Buffer.from("v10"), cipher.update("jwt-from-mac"), cipher.final()]).toString("base64");
+  const token = readCursorAuthToken({
+    platform: "darwin",
+    env: {},
+    homedir: "/tmp/wh-mac",
+    readStateToken: () => `${CURSOR_SAFE_STORAGE_PREFIX}${payload}`,
+    readSafeStoragePassword: () => password,
+    readFile: () => {
+      throw new Error("no json");
+    },
+  });
+  assert.equal(token, "jwt-from-mac");
+});
+
+test("a locked Cursor token is not sent as the login", () => {
+  const token = readCursorAuthToken({
+    platform: "win32",
+    env: { APPDATA: "C:\\nope", CURSOR_HOME: "C:\\no-cursor-home" },
+    homedir: "C:\\nope",
+    readStateToken: () => `${CURSOR_SAFE_STORAGE_PREFIX}not-a-real-blob`,
+    readFile: () => {
+      throw new Error("missing");
+    },
+    unprotect: () => {
+      throw new Error("dpapi denied");
+    },
+  });
+  assert.equal(token, undefined);
+});
+
+test("parseCursorPlanUsage keeps a zero API pool", () => {
+  const parsed = parseCursorPlanUsage({
+    billingCycleEnd: "1799781810000",
+    planUsage: { autoPercentUsed: 0.21933333333333332, apiPercentUsed: 0, totalPercentUsed: 0.21 },
+  });
+  assert.equal(Math.round(parsed?.products.find((item) => item.product === "cursor-models")?.usagePercent ?? -1), 0);
+  assert.equal(parsed?.products.find((item) => item.product === "other-models")?.usagePercent, 0);
 });
 
 test("a locked Cursor state db is copied into a private folder, and the folder goes after", () => {

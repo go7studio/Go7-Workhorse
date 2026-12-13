@@ -1,9 +1,13 @@
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { planObservedNow } from "../src/lib/usage";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { GrokPlanProduct, GrokPlanUsage } from "../src/lib/types";
+import { decryptElectronV10, MAC_KEY_ROUNDS } from "./claude-desktop-auth";
+import { deskHelperEnv } from "./desk-path";
 
 function numberVal(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -248,30 +252,132 @@ function readTokenFromSqlite(filePath: string): string | undefined {
   }
 }
 
-export function readCursorAuthToken(
-  input: {
-    env?: NodeJS.Dict<string>;
-    homedir?: string;
-    platform?: NodeJS.Platform;
-    readFile?: (filePath: string) => string;
-    readStateToken?: (filePath: string) => string | undefined;
-  } = {},
-): string | undefined {
+/** Cursor 3 writes the IDE login as this prefix plus an Electron safeStorage blob. */
+export const CURSOR_SAFE_STORAGE_PREFIX = "cursor-safe-storage:v1:";
+
+export type CursorTokenRead = {
+  env?: NodeJS.Dict<string>;
+  homedir?: string;
+  platform?: NodeJS.Platform;
+  readFile?: (filePath: string) => string;
+  readStateToken?: (filePath: string) => string | undefined;
+  unprotect?: (blob: Buffer) => Buffer;
+  readSafeStoragePassword?: () => string | null;
+};
+
+function dpapiUnprotect(blob: Buffer): Buffer {
+  const script = `
+Add-Type -AssemblyName System.Security
+$enc = [Convert]::FromBase64String('${blob.toString("base64")}')
+$dec = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $null, 'CurrentUser')
+[Convert]::ToBase64String($dec)
+`;
+  const out = execFileSync("powershell.exe", ["-NoProfile", "-Command", script], {
+    encoding: "utf8",
+    windowsHide: true,
+    env: deskHelperEnv(),
+  }).trim();
+  if (!out) throw new Error("DPAPI returned empty");
+  return Buffer.from(out, "base64");
+}
+
+export function cursorLocalStatePath(
+  input: { homedir?: string; env?: NodeJS.Dict<string>; platform?: NodeJS.Platform } = {},
+): string {
+  const env = input.env ?? process.env;
+  const homedir = input.homedir ?? os.homedir();
+  const platform = input.platform ?? process.platform;
+  if (platform === "darwin") {
+    return path.join(homedir, "Library", "Application Support", "Cursor", "Local State");
+  }
+  if (platform === "win32") {
+    const appdata = env.APPDATA?.trim() || path.join(homedir, "AppData", "Roaming");
+    return path.join(appdata, "Cursor", "Local State");
+  }
+  const config = env.XDG_CONFIG_HOME?.trim() || path.join(homedir, ".config");
+  return path.join(config, "Cursor", "Local State");
+}
+
+function macCursorSafeStoragePassword(): string | null {
+  for (const account of ["Cursor Key", "Cursor"]) {
+    try {
+      const out = execFileSync(
+        "security",
+        ["find-generic-password", "-s", "Cursor Safe Storage", "-a", account, "-w"],
+        {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          timeout: 1500,
+          killSignal: "SIGKILL",
+          env: deskHelperEnv(),
+        },
+      ).replace(/\r?\n$/, "");
+      if (out) return out;
+    } catch {
+      /* the other account name, or no keychain item */
+    }
+  }
+  return null;
+}
+
+/**
+ * A plaintext login passes through. An encrypted envelope is unwrapped with
+ * Cursor's own safeStorage key. A blob we cannot open stays unknown — never
+ * the ciphertext, which Cursor rejects as not logged in.
+ */
+export function unwrapCursorStoredToken(stored: string, input: CursorTokenRead = {}): string | undefined {
+  const trimmed = stored.trim();
+  if (!trimmed) return undefined;
+  if (!trimmed.startsWith(CURSOR_SAFE_STORAGE_PREFIX)) return trimmed;
+  const platform = input.platform ?? process.platform;
+  const payload = trimmed.slice(CURSOR_SAFE_STORAGE_PREFIX.length);
+  try {
+    if (platform === "win32") {
+      const readFile = input.readFile ?? ((filePath: string) => fs.readFileSync(filePath, "utf8"));
+      const state = JSON.parse(readFile(cursorLocalStatePath(input))) as { os_crypt?: { encrypted_key?: string } };
+      const blob = state.os_crypt?.encrypted_key;
+      if (!blob) return undefined;
+      let keyBuf = Buffer.from(blob, "base64");
+      if (keyBuf.subarray(0, 5).toString("utf8") === "DPAPI") keyBuf = keyBuf.subarray(5);
+      const aesKey = (input.unprotect ?? dpapiUnprotect)(keyBuf);
+      const plain = decryptElectronV10(payload, aesKey, "win32").trim();
+      return plain || undefined;
+    }
+    if (platform === "darwin") {
+      const password = (input.readSafeStoragePassword ?? macCursorSafeStoragePassword)();
+      if (!password) return undefined;
+      const aesKey = crypto.pbkdf2Sync(password, "saltysalt", MAC_KEY_ROUNDS, 16, "sha1");
+      const plain = decryptElectronV10(payload, aesKey, "darwin").trim();
+      return plain || undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function readCursorAuthToken(input: CursorTokenRead = {}): string | undefined {
   const env = input.env ?? process.env;
   const fromEnv = env.CURSOR_API_KEY?.trim() || env.CURSOR_AUTH_TOKEN?.trim();
   if (fromEnv) return fromEnv;
   const homedir = input.homedir ?? os.homedir();
+  const readFile = input.readFile ?? ((filePath: string) => fs.readFileSync(filePath, "utf8"));
   const statePath = cursorStateDatabasePath({ homedir, env, platform: input.platform });
   const fromState = (input.readStateToken ?? readCursorStateAccessToken)(statePath);
-  if (fromState) return fromState;
+  const opened = { ...input, homedir, env, readFile };
+  if (fromState) {
+    const plain = unwrapCursorStoredToken(fromState, opened);
+    if (plain) return plain;
+  }
   const cursorHome = (env.CURSOR_HOME?.trim() || path.join(homedir, ".cursor")).replace(/[\\/]+$/, "");
   const files = ["cli-config.json", "auth.json", path.join("sdk", "auth.json")];
-  const readFile = input.readFile ?? ((filePath: string) => fs.readFileSync(filePath, "utf8"));
   for (const name of files) {
     try {
       const parsed: unknown = JSON.parse(readFile(path.join(cursorHome, name)));
       const token = tokenFromUnknown(parsed);
-      if (token) return token;
+      if (!token) continue;
+      const plain = unwrapCursorStoredToken(token, opened);
+      if (plain) return plain;
     } catch {
       /* missing or invalid auth file */
     }

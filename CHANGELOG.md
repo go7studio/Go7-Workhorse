@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.29](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.28...v0.8.29) (2026-12-13)
+
+
+### Bug Fixes
+
+* read Cursor plan usage from the encrypted IDE login ([84c76b6](https://github.com/go7studio/Go7-Workhorse/commit/84c76b6b8251ff2e94c8172df15ec0a2f9744f74))
+* read Cursor plan usage from the encrypted IDE login ([94ece2e](https://github.com/go7studio/Go7-Workhorse/commit/94ece2ec899620efb1a7a6fd113bfbf056406997))
+
 ## [0.8.28](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.27...v0.8.28) (2026-12-12)
 
 

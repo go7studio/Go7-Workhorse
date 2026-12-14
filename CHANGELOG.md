@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.30](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.29...v0.8.30) (2026-12-14)
+
+
+### Features
+
+* draw a chat diagram in Visualize ([aaa498e](https://github.com/go7studio/Go7-Workhorse/commit/aaa498e20add5e008bcb6f379b38813553f5fb19))
+* draw a chat diagram in Visualize ([a9695bf](https://github.com/go7studio/Go7-Workhorse/commit/a9695bfa4413355baece626aad69c2807b68ba38))
+
 ## [0.8.29](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.28...v0.8.29) (2026-12-13)
 
 

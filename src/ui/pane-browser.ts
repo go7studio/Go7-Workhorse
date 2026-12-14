@@ -20,7 +20,7 @@ const listeners = new Set<() => void>();
 const closeListeners = new Set<(id: string) => void>();
 const addListeners = new Set<(kind: BrowserAdd) => void>();
 
-export type BrowserAdd = "review" | "terminal" | "preview" | "blender" | "workshop";
+export type BrowserAdd = "review" | "terminal" | "preview" | "blender" | "workshop" | "visualize";
 
 export function isBrowserStart(id: string): boolean {
   return id === "start" || id.startsWith("start:");

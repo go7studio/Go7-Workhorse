@@ -931,6 +931,31 @@ export function sidebarOrderAt(session: Pick<Session, "status" | "messages"> & {
   return typeof started === "number" && started > 0 ? started : talked;
 }
 
+/**
+ * The chat a project message should reach. Workers and archived chats are not
+ * that agent. The open chat in another project is not either.
+ */
+export function projectAgentId(
+  sessions: readonly {
+    id: string;
+    projectId?: string | null;
+    parentId?: string | null;
+    archivedAt?: number | null;
+    hidden?: boolean;
+    messages: Session["messages"];
+  }[],
+  projectId: string,
+): string | undefined {
+  const chats = sessions.filter(
+    (session) =>
+      session.projectId === projectId &&
+      !session.parentId &&
+      session.archivedAt == null &&
+      !session.hidden,
+  );
+  return lastProjectChat(chats)?.id;
+}
+
 /** Most recently active chat in a project list. Empty lists return undefined. */
 export function lastProjectChat<T extends { messages: Session["messages"] }>(chats: T[]): T | undefined {
   const first = chats[0];

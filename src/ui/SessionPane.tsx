@@ -55,6 +55,8 @@ const WorkshopPanel = lazy(() =>
   import("./WorkshopPanel").then((mod) => ({ default: mod.WorkshopPanel })),
 );
 import { browserHeaderClass, closeBrowser, closeBrowserPage, closeBrowserPages, openBrowserPage, pressHeaderBrowser, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
+import { visualChatExcerpt } from "../lib/visualize";
+import { VisualizePane } from "./VisualizePane";
 import { PaneMedia } from "./PaneMedia";
 import { clearPaneMedia } from "./pane-media";
 const ViewerPanel = lazy(() =>
@@ -180,7 +182,9 @@ const AssistantTurn = memo(function AssistantTurn({
 }) {
   const assistantText = block.assistant.text ?? "";
   const peeled = peelPlanningPreamble(assistantText, live);
-  const body = unsquashSentences(peeled.body);
+  const reply = unsquashSentences(peeled.body);
+  const diagram = block.assistant.diagram === true;
+  const body = diagram && (live || /^\s*(```|\{)/.test(reply)) ? "Building the diagram…" : reply;
   const nextPrompt = !live && onUsePrompt ? nextPromptForReply(body) : undefined;
   const who = brainCaption(
     messageBrain(block.assistant, { provider, model, ...(customBotId ? { customBotId } : {}) }),
@@ -879,6 +883,7 @@ export function SessionPane() {
     else if (kind === "terminal") openTerminalTab();
     else if (kind === "preview") openPreviewTab();
     else if (kind === "blender") openBlenderTab();
+    else if (kind === "visualize") openBrowserPage({ id: "visualize", title: "Visualize" });
     else selectBrowserPage("workshop");
   };
   const openFile = (file: ProjectEdit) => {
@@ -1242,6 +1247,51 @@ export function SessionPane() {
         : null}
       {browser.host && browser.activeId === "media" && browser.slot
         ? createPortal(<PaneMedia />, browser.slot)
+        : null}
+      {browser.host && browser.activeId === "visualize" && browser.slot
+        ? createPortal(
+            <VisualizePane
+              title={session.title}
+              chatText={visualChatExcerpt(session.messages)}
+              projects={desk.projects}
+              files={displayEdits.slice(0, 40).map((file) => ({ path: file.path, name: file.name }))}
+              roots={fileRoots}
+              stored={session.visualize}
+              status={session.status}
+              lastAssistant={(() => {
+                const message = [...session.messages].reverse().find((item) => item.role === "assistant" && item.text?.trim());
+                return message ? { id: message.id, text: message.text } : null;
+              })()}
+              onStored={(next) => desk.setSessionVisual(session.id, next)}
+              onDiagramSpoke={(messageId, text) => desk.noteDiagramReply(session.id, messageId, text)}
+              onOpenChat={(chatId) => {
+                desk.selectSession(chatId);
+              }}
+              onSendToChat={(chatId, text) => {
+                desk.selectSession(chatId);
+                desk.send(text, { sessionId: chatId });
+              }}
+              onSendToProject={(projectId, text) => {
+                const chatId = desk.openProjectAgent(projectId);
+                if (chatId) desk.send(text, { sessionId: chatId });
+              }}
+              onSend={(text, vendorText) => {
+                desk.send(text, { sessionId: session.id, vendorText });
+              }}
+              onOpenSource={(path) => {
+                const known = edits.find((item) => sameEditPath(item.path, path));
+                revealFile(known ?? {
+                  path,
+                  name: path.split(/[\\/]/).pop() || path,
+                  folder: "",
+                  edits: 0,
+                  at: Date.now(),
+                  provider: session.provider,
+                });
+              }}
+            />,
+            browser.slot,
+          )
         : null}
       {previewInBrowser && browser.activeId === "preview" && browser.slot
         ? createPortal(

@@ -262,6 +262,10 @@ export type SessionPaneDesk = {
   selectSession: Store["selectSession"];
   folderExists: Store["folderExists"];
   setChatPreset: Store["setChatPreset"];
+  setSessionVisual: Store["setSessionVisual"];
+  noteDiagramReply: Store["noteDiagramReply"];
+  openProjectAgent: Store["openProjectAgent"];
+  send: Store["send"];
   retainChatPreview: Store["retainChatPreview"];
   summarizeLineup: Store["summarizeLineup"];
   stopVendorTask: Store["stopVendorTask"];
@@ -277,6 +281,10 @@ export function selectSessionPaneDesk(store: Store): SessionPaneDesk {
     selectSession: store.selectSession,
     folderExists: store.folderExists,
     setChatPreset: store.setChatPreset,
+    setSessionVisual: store.setSessionVisual,
+    noteDiagramReply: store.noteDiagramReply,
+    openProjectAgent: store.openProjectAgent,
+    send: store.send,
     retainChatPreview: store.retainChatPreview,
     summarizeLineup: store.summarizeLineup,
     stopVendorTask: store.stopVendorTask,
@@ -299,6 +307,10 @@ export function sameSessionPaneDesk(left: SessionPaneDesk, right: SessionPaneDes
     left.selectSession === right.selectSession &&
     left.folderExists === right.folderExists &&
     left.setChatPreset === right.setChatPreset &&
+    left.setSessionVisual === right.setSessionVisual &&
+    left.noteDiagramReply === right.noteDiagramReply &&
+    left.openProjectAgent === right.openProjectAgent &&
+    left.send === right.send &&
     left.retainChatPreview === right.retainChatPreview &&
     left.summarizeLineup === right.summarizeLineup &&
     left.stopVendorTask === right.stopVendorTask &&

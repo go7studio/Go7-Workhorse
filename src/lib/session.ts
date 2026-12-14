@@ -19,6 +19,7 @@ import { normalizeRoutingDecision } from "./routing";
 import { normalizeCrewModes } from "./workhorse-rules";
 import { normalizeSpawnAllowlist } from "./spawn-allowlist";
 import { folderFromPath } from "./project";
+import { normalizeStoredVisual } from "./visualize";
 import { normalizeWorkshopPackIds } from "./workshop-pack";
 import { normalizeHeldAttachments, normalizeSessionTeam } from "./team";
 import type { ChatMessage, CustomBot, EffortLevel, LinkedFolder, MissionCaps, PermissionMode, ProviderId, SandboxProfile, Session } from "./types";
@@ -349,6 +350,10 @@ export function normalizeSession(raw: unknown, liveRunIds?: ReadonlySet<string>)
       : {}),
     ...(normalizePresets(record.presets) ? { presets: normalizePresets(record.presets) } : {}),
     ...(record.previewUsed === true ? { previewUsed: true as const } : {}),
+    ...(() => {
+      const visualize = normalizeStoredVisual(record.visualize);
+      return visualize ? { visualize } : {};
+    })(),
     folders: (() => {
       if (!Array.isArray(record.folders)) return undefined;
       const folders: LinkedFolder[] = [];

@@ -1,5 +1,6 @@
 import { folderName, uid } from "./id";
 import { normalizeTeamLink } from "./team";
+import { normalizeStoredVisual } from "./visualize";
 import type { LinkedFolder, LinkedReference, Project, ReferenceKind } from "./types";
 
 export type CreateWorkhorseProjectInput = {
@@ -245,6 +246,10 @@ export function normalizeProject(raw: unknown): Project | null {
     ...(() => {
       const team = normalizeTeamLink(record.team);
       return team ? { team } : {};
+    })(),
+    ...(() => {
+      const visualize = normalizeStoredVisual(record.visualize);
+      return visualize ? { visualize } : {};
     })(),
   };
 }

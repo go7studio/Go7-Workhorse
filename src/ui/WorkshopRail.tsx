@@ -182,6 +182,7 @@ const START_OPTIONS: { kind: BrowserAdd; label: string; detail: string }[] = [
   { kind: "preview", label: "3D", detail: "A model preview" },
   { kind: "blender", label: "Blender", detail: "On for the next turn" },
   { kind: "workshop", label: "Workshop", detail: "Live cards for packs that are on" },
+  { kind: "visualize", label: "Visualize", detail: "A diagram from this chat" },
 ];
 
 function BrowserStart() {

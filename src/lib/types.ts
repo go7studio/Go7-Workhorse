@@ -130,6 +130,8 @@ export type Project = {
   references: LinkedReference[];
   /** This desk's link to the project's team journal. Missing on a project that is not shared. */
   team?: import("./team").TeamLink;
+  /** Older saves kept one diagram here. A diagram now stays on the chat that made it. */
+  visualize?: import("./visualize").StoredVisual;
 };
 
 export type ChatMessageKind = "tool" | "compact" | "thought" | "peer" | "subagent";
@@ -165,6 +167,8 @@ export type ChatMessage = {
   createdAt: number;
   images?: ChatImage[];
   kind?: ChatMessageKind;
+  /** This reply is a Visualize diagram. The chat shows a short line, not the JSON. */
+  diagram?: boolean;
   fromTitle?: string;
   toolCallId?: string;
   toolStatus?: string;
@@ -699,6 +703,8 @@ export type Session = {
   presets?: Array<"blender">;
   /** Explicit preview use makes a chat durable even before its first message. */
   previewUsed?: true;
+  /** Latest Visualize diagram for this chat. Closing the tab does not drop it. */
+  visualize?: import("./visualize").StoredVisual;
   /** Extra folders linked on this chat, besides the project's. */
   folders?: LinkedFolder[];
   vendorSessionId?: string;

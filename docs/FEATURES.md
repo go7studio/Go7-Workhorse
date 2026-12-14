@@ -293,7 +293,7 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   is there, the chat names the missing folder.
 - **Browser** in the chat header opens the side pane on a new tab, or closes
   it. Closing clears the pane's tabs, including Workshop. Review, Terminal,
-  3D, Blender, and Workshop open as tabs there. A web tab takes an http or
+  3D, Blender, Workshop, and Visualize open as tabs there. A web tab takes an http or
   https address and shows that page. Anything else says "Open an http or
   https address."
 - **Terminal** a shell scoped to that chat, in the same directory.

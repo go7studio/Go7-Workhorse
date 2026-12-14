@@ -36,6 +36,7 @@ import {
   presetOn,
   withPreset,
 } from "./environment-presets";
+import { applyVisualReply, requestVisualMessage, requestVisualScope, requestVisualSelect, requestVisualView } from "./visualize";
 import { browserDebugSnap, closeBrowser, openNewBrowserTab, requestBrowserAdd, type BrowserAdd } from "../ui/pane-browser";
 import { closeRewindAsk, showRewindAsk } from "../ui/rewind-ask";
 import { openPaneMedia } from "../ui/pane-media";
@@ -70,6 +71,7 @@ import {
   snapComposerDraft,
   type ComposerDraftSnap,
   moveChat,
+  projectAgentId,
   resolveListedChat,
   openDraft,
   renameChat,
@@ -647,6 +649,8 @@ export type Store = AppState & {
   deleteProject: (id: string, chats: "keep" | "remove") => void;
   reorderProjects: (fromId: string, toId: string, place: "before" | "after") => void;
   startSession: (projectId?: string | null, provider?: ProviderId) => void;
+  /** Open the chat that belongs to this project, or start one. Not the chat already on screen. */
+  openProjectAgent: (projectId: string) => string | null;
   retainChatPreview: (sessionId: string) => void;
   summarizeLineup: (sessionId: string) => void;
   setSessionModel: (provider: ProviderId, model: string, customBotId?: string) => void;
@@ -688,7 +692,7 @@ export type Store = AppState & {
   forkFrom: (messageId: string, sessionId?: string) => void;
   send: (
     text: string,
-    options?: { replaceUserId?: string; images?: import("./types").ChatImage[]; steer?: boolean; permit?: boolean; sessionId?: string; queueId?: string },
+    options?: { replaceUserId?: string; images?: import("./types").ChatImage[]; steer?: boolean; permit?: boolean; sessionId?: string; queueId?: string; vendorText?: string },
   ) => boolean | void;
   dropQueued: (id: string) => void;
   steerQueued: (id: string) => void;
@@ -707,6 +711,8 @@ export type Store = AppState & {
   setComputer: (choice: ComputerChoice) => void;
   setComputerDefault: (computer: ComputerSeat) => void;
   setChatPreset: (id: "blender", on: boolean) => void;
+  setSessionVisual: (sessionId: string, visual: import("./visualize").StoredVisual | null) => void;
+  noteDiagramReply: (sessionId: string, messageId: string, text: string) => void;
   setSecurityPolicy: (patch: Partial<SessionSecurityPolicy>) => void;
   setMcpServers: (servers: McpServerConfig[]) => Promise<void>;
   probeMcpServer: (serverName: string) => Promise<import("./types").McpProbeResult>;
@@ -877,6 +883,8 @@ type SendOptions = {
   hideUser?: boolean;
   joinAttempt?: number;
   afterGoalHalt?: boolean;
+  /** Model payload when the bubble should show a shorter request. */
+  vendorText?: string;
 };
 
 type LearningTurnLink = {
@@ -2237,6 +2245,83 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const openProjectAgent = useCallback((projectId: string): string | null => {
+    const current = stateRef.current;
+    const project = current.projects.find((item) => item.id === projectId && item.archivedAt == null);
+    if (!project) return null;
+    const existing = projectAgentId(current.sessions, project.id);
+    if (existing) {
+      const next = {
+        ...current,
+        panel: null,
+        activeProjectId: project.id,
+        activeSessionId: existing,
+        sessions: dropDrafts(current.sessions, existing),
+        projects: current.projects.map((item) =>
+          item.id === project.id ? { ...item, openedAt: Date.now() } : item,
+        ),
+      };
+      stateRef.current = next;
+      setState(next);
+      return existing;
+    }
+    const remembered = firstAttachedChoice(current.settings, current.lastModel);
+    if (!remembered) {
+      setState({ ...current, panel: "settings", settingsSection: "llms" });
+      return null;
+    }
+    const picked = remembered.provider;
+    if (picked === "gemini") return null;
+    const model = remembered.model;
+    const customBotId = picked === "custom" ? remembered.customBotId : undefined;
+    const seat = inboundAccess({ desk: current.settings.access });
+    const choice = {
+      provider: picked,
+      model,
+      effort: withEffort(picked, model, remembered.effort ?? null),
+      sandbox: seat.sandbox,
+      mode: seat.mode,
+      customBotId,
+    };
+    const opened = openDraft(current.sessions, {
+      id: uid("sess"),
+      projectId: project.id,
+      provider: choice.provider,
+      model: choice.model,
+      customBotId,
+      effort: withEffort(choice.provider, choice.model, choice.effort),
+      title: "New chat",
+      mode: choice.mode,
+      sandbox: choice.sandbox,
+      environment: { kind: "local" },
+      securityPolicy: { network: "allowed", root: "allowed" },
+      status: "idle",
+      contextUsed: 0,
+      messages: [],
+      routingMode: "manual",
+      ...(computerForNewChat({
+        appDefault: current.settings.computerDefault,
+        modelAlways: computerModelIsAlways(current.settings.computerAlways, choice.provider, choice.model, customBotId),
+      }) === "on"
+        ? { computer: "on" as const }
+        : {}),
+    });
+    const next = {
+      ...current,
+      lastModel: choice,
+      sessions: opened.sessions,
+      activeProjectId: project.id,
+      activeSessionId: opened.session.id,
+      panel: null,
+      projects: current.projects.map((item) =>
+        item.id === project.id ? { ...item, openedAt: Date.now() } : item,
+      ),
+    };
+    stateRef.current = next;
+    setState(next);
+    return opened.session.id;
+  }, []);
+
   const retainChatPreview = useCallback((sessionId: string) => {
     setState((current) => {
       const sessions = retainPreviewChat(current.sessions, sessionId);
@@ -2663,6 +2748,42 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           : item,
       ),
     }));
+  }, []);
+
+  const noteDiagramReply = useCallback((sessionId: string, messageId: string, text: string) => {
+    const note = text.trim();
+    if (!note) return;
+    setState((current) => {
+      const next = {
+        ...current,
+        sessions: current.sessions.map((item) =>
+          item.id === sessionId
+            ? {
+                ...item,
+                messages: item.messages.map((message) =>
+                  message.id === messageId && message.diagram ? { ...message, text: note } : message,
+                ),
+              }
+            : item,
+        ),
+      };
+      stateRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const setSessionVisual = useCallback((sessionId: string, visual: import("./visualize").StoredVisual | null) => {
+    setState((current) => {
+      const session = current.sessions.find((item) => item.id === sessionId);
+      if (!session) return current;
+      const next = visual ?? undefined;
+      return {
+        ...current,
+        sessions: current.sessions.map((item) =>
+          item.id === sessionId ? { ...item, visualize: next } : item,
+        ),
+      };
+    });
   }, []);
 
   /**
@@ -3242,14 +3363,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       isWorkhorseGoalControl(originalText, liveSession.goal)
     ) ? parseGoalInput(originalText) : null;
     let vendorText = prep.vendorText;
+    const suppliedVendor = options?.vendorText?.trim() ?? "";
+    if (suppliedVendor) vendorText = suppliedVendor;
     // Vendor slash commands must remain the first bytes of the prompt. The
     // radar is for natural language; explicit commands already chose a route.
+    // A diagram request already names its own reply shape, so desk hints stay off it.
     if (!originalText.startsWith("/")) {
-      const policy = stateRef.current.settings.skills ?? DEFAULT_SETTINGS.skills;
-      const catalog = policy.suggestFromWording === false ? [] : skillsForAutoLoad(deskSkillsRef.current, policy);
-      vendorText = withSkillDiscoveryHint(vendorText, originalText, catalog);
+      if (!suppliedVendor) {
+        const policy = stateRef.current.settings.skills ?? DEFAULT_SETTINGS.skills;
+        const catalog = policy.suggestFromWording === false ? [] : skillsForAutoLoad(deskSkillsRef.current, policy);
+        vendorText = withSkillDiscoveryHint(vendorText, originalText, catalog);
+      }
     }
     if (
+      !suppliedVendor &&
       liveSession &&
       !liveSession.parentId &&
       orchestrationEnabled(liveSession.crewModes) &&
@@ -4179,6 +4306,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                         id: assistantId,
                         role: "assistant",
                         text: queued,
+                        ...(suppliedVendor.startsWith("Reply with one JSON object") ? { diagram: true } : {}),
                         createdAt: Date.now(),
                         correlationId: turnCorrelationId,
                         ...brainStamp(session),
@@ -6112,13 +6240,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 await replyAsk({ text: JSON.stringify({ ok: true, opened: "close", ...browserDebugSnap() }) });
                 return;
               }
-              const kinds: BrowserAdd[] = ["review", "terminal", "preview", "blender", "workshop"];
+              const kinds: BrowserAdd[] = ["review", "terminal", "preview", "blender", "workshop", "visualize"];
+              if (kind === "visualize" && typeof payload.description === "string" && payload.description.trim()) {
+                const session = latest.sessions.find((item) => item.id === latest.activeSessionId);
+                if (session) {
+                  setSessionVisual(session.id, applyVisualReply(session.visualize ?? null, payload.description));
+                }
+              }
               if (!kinds.includes(kind as BrowserAdd)) {
-                await replyAsk({ error: "name must be start, close, review, terminal, preview, blender, or workshop" });
+                await replyAsk({ error: "name must be start, close, review, terminal, preview, blender, workshop, or visualize" });
                 return;
               }
               requestBrowserAdd(kind as BrowserAdd);
-              await replyAsk({ text: JSON.stringify({ ok: true, opened: kind, ...browserDebugSnap() }) });
+              const trimmed = (payload.message || "").trim();
+              const scopePick = kind === "visualize" ? /^scope (chats|projects)$/.exec(trimmed) : null;
+              const viewPick = kind === "visualize" && !scopePick ? /^view ([A-Za-z0-9_-]+)$/.exec(trimmed) : null;
+              const messagePick = kind === "visualize" && !scopePick && !viewPick ? /^message ([\s\S]+)$/.exec(trimmed) : null;
+              const pick = kind === "visualize" && !scopePick && !viewPick && !messagePick ? /^select (node|edge) ([A-Za-z0-9_-]+)$/.exec(trimmed) : null;
+              if (scopePick) requestVisualScope(scopePick[1]);
+              if (viewPick) requestVisualView(viewPick[1]);
+              if (messagePick) requestVisualMessage(messagePick[1]);
+              if (pick) requestVisualSelect(pick[1] as "node" | "edge", pick[2]);
+              await replyAsk({ text: JSON.stringify({ ok: true, opened: kind, ...(scopePick ? { scope: scopePick[1] } : {}), ...(viewPick ? { view: viewPick[1] } : {}), ...(messagePick ? { message: messagePick[1] } : {}), ...(pick ? { selected: { kind: pick[1], id: pick[2] } } : {}), ...browserDebugSnap() }) });
               return;
             }
             if (action === "plan") {
@@ -12092,6 +12235,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       deleteProject,
       reorderProjects,
       startSession,
+      openProjectAgent,
       retainChatPreview,
       summarizeLineup,
       setSessionModel,
@@ -12142,6 +12286,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setComputer,
       setComputerDefault,
       setChatPreset,
+      setSessionVisual,
+      noteDiagramReply,
       setSecurityPolicy,
       setMcpServers,
       probeMcpServer,
@@ -12267,6 +12413,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       deleteProject,
       reorderProjects,
       startSession,
+      openProjectAgent,
       retainChatPreview,
       summarizeLineup,
       setSessionModel,
@@ -12317,6 +12464,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setComputer,
       setComputerDefault,
       setChatPreset,
+      setSessionVisual,
+      noteDiagramReply,
       setSecurityPolicy,
       setMcpServers,
       probeMcpServer,

@@ -8,6 +8,13 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.31](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.30...v0.8.31) (2026-12-18)
+
+
+### Bug Fixes
+
+* keep Grok subscription calls and meter on the same CLI ([c3faa65](https://github.com/go7studio/Go7-Workhorse/commit/c3faa65d71abee7e369420de83ab2d32834ae7e9))
+
 ## [0.8.30](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.29...v0.8.30) (2026-12-14)
 
 

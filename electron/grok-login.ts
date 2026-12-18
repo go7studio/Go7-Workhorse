@@ -71,19 +71,25 @@ function resolveBinary(input: {
   pathDirs: string[];
   extraDirs?: string[];
 }): string | null {
-  const join = pathMod(input.platform).join;
+  const paths = pathMod(input.platform);
+  const join = paths.join;
   const envBin = input.env.GROK_BIN?.trim();
-  if (envBin && input.existsSync(envBin)) return envBin;
+  // A pin must never silently select another installation or login.
+  if (envBin && paths.parse(envBin).dir) return input.existsSync(envBin) ? paths.resolve(envBin) : null;
   const exe = input.platform === "win32" ? "grok.exe" : "grok";
   const homeBin = join(input.homedir, ".grok", "bin", exe);
-  if (input.existsSync(homeBin)) return homeBin;
+  if (!envBin && input.existsSync(homeBin)) return homeBin;
+  const names = [envBin || exe];
+  if (envBin && input.platform === "win32" && !/\.exe$/i.test(envBin)) names.push(`${envBin}.exe`);
   // A desk launched from Finder or launchd inherits PATH=/usr/bin:/bin:/usr/sbin:/sbin,
   // so a grok installed under /opt/homebrew/bin is not on pathDirs and the
   // vendor reports itself as never installed.
   const deskDirs = input.extraDirs ?? extraDeskDirs(input.homedir, input.env, input.platform);
   for (const dir of [...input.pathDirs, ...deskDirs]) {
-    const candidate = join(dir, exe);
-    if (input.existsSync(candidate)) return candidate;
+    for (const name of names) {
+      const candidate = join(dir, name);
+      if (input.existsSync(candidate)) return candidate;
+    }
   }
   return null;
 }

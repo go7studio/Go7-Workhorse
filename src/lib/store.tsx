@@ -11509,14 +11509,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    * Unknown still means unknown. A vendor that has never answered holds
    * undefined already, so leaving the previous value alone keeps a first
    * failure reading unknown and keeps a later failure reading what it last
-   * knew. Only an answer replaces an answer.
+   * knew. Grok alone uses null for an explicit non-subscription pool, whose
+   * cached subscription reading must be cleared.
    */
   const refreshGrokPlan = useCallback(() => {
     if (!window.workhorse?.grokPlanUsage) return;
     void window.workhorse
       .grokPlanUsage()
       .then((plan) => {
-        setGrokPlan((previous) => planAfterRefresh(previous, plan));
+        // API-key auth selects another pool; an unavailable refresh does not.
+        setGrokPlan((previous) => plan === null ? undefined : planAfterRefresh(previous, plan));
         markVendorPlanKnown("grok");
       })
       .catch(() => {

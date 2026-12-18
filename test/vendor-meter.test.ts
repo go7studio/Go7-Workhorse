@@ -231,7 +231,7 @@ test("custom leftover meters are a closed official list and catalog hosts stay c
 });
 
 const GROK_HOME = path.join(path.sep, "Users", "nobody");
-const GROK_BINARY = path.join(GROK_HOME, ".grok", "bin", "grok");
+const GROK_BINARY = path.join(GROK_HOME, ".grok", "bin", process.platform === "win32" ? "grok.exe" : "grok");
 const NOW = Date.parse("2026-12-18T14:00:00.000Z");
 const BILLING = {
   config: {
@@ -253,7 +253,7 @@ function grokBillingInput(script: FakeAcpScript = () => false) {
   });
   const launches: Array<{ command: string; args: string[]; options: Record<string, unknown> }> = [];
   const input: Parameters<typeof fetchGrokPlanUsage>[0] = {
-    env: { PATH: "", GROK_API_KEY: "unused-paid-key", XAI_API_KEY: "unused-paid-key", WORKHORSE_BRIDGE_TOKEN: "private" },
+    env: { PATH: "", WORKHORSE_BRIDGE_TOKEN: "private" },
     homedir: GROK_HOME,
     pathDirs: [],
     extraDirs: [],
@@ -298,6 +298,20 @@ test("Grok plan respects the existing GROK_BIN override without requiring Cursor
   assert.equal((await fetchGrokPlanUsage(input))?.leftPercent, 87);
   assert.equal(launches[0]?.command, pinned);
   assert.equal((launches[0]?.options.env as NodeJS.ProcessEnv).GROK_HOME, input.env.GROK_HOME);
+});
+
+test("Grok API-key selection leaves subscription usage unknown without starting its cached login", async () => {
+  for (const name of ["GROK_API_KEY", "XAI_API_KEY"]) {
+    const { input, launches, vendor } = grokBillingInput();
+    input.env = { ...input.env, [name]: "fixture-key" };
+    assert.equal(await fetchGrokPlanUsage(input), null);
+    assert.equal(launches.length, 0);
+    assert.equal(vendor.seen.length, 0);
+  }
+  const store = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
+  assert.match(store, /\.grokPlanUsage\(\)\s*\.then\(\(plan\) => \{[\s\S]*?plan === null \? undefined : planAfterRefresh\(previous, plan\)/);
+  const main = readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8");
+  assert.match(main, /ipcMain\.handle\("grok:plan-usage", async \(\) => \{\s*try \{\s*return await fetchGrokPlanUsage\(\);\s*\} catch \{\s*return undefined;/);
 });
 
 test("Grok plan stays unknown without the CLI and never starts a child", async () => {

@@ -134,12 +134,13 @@ export function parseGrokPlanUsage(raw: unknown): GrokPlanUsage | undefined {
 }
 
 /** Billing is CLI metadata. No session is created and no model prompt is sent. */
-export async function fetchGrokPlanUsage(input: GrokPlanFetchInput = {}): Promise<GrokPlanUsage | undefined> {
+export async function fetchGrokPlanUsage(input: GrokPlanFetchInput = {}): Promise<GrokPlanUsage | null | undefined> {
+  const env = withoutWorkhorsePrivateEnv(input.env ?? process.env);
+  // Chat launch preserves API-key auth. Its pool cannot be described by the
+  // cached subscription login, so leave that subscription meter unknown.
+  if (env.GROK_API_KEY?.trim() || env.XAI_API_KEY?.trim()) return null;
   const binary = resolveGrokCliBinary(input);
   if (!binary) return undefined;
-  const env = withoutWorkhorsePrivateEnv(input.env ?? process.env);
-  delete env.GROK_API_KEY;
-  delete env.XAI_API_KEY;
   env.GROK_CURSOR_MCPS_ENABLED = "0";
   env.GROK_DISABLE_AUTOUPDATER = "1";
   let child: ChildProcessWithoutNullStreams;

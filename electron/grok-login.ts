@@ -88,16 +88,28 @@ function resolveBinary(input: {
   return null;
 }
 
+/** Resolve the same CLI for chats, login detection, and read-only plan queries. */
+export function resolveGrokCliBinary(input: GrokLoginDetectInput = {}): string | null {
+  const env = input.env ?? process.env;
+  const platform = input.platform ?? process.platform;
+  return resolveBinary({
+    env,
+    homedir: input.homedir ?? os.homedir(),
+    platform,
+    existsSync: input.existsSync ?? fs.existsSync,
+    pathDirs: input.pathDirs ?? (env.PATH ?? env.Path ?? "").split(pathMod(platform).delimiter).filter(Boolean),
+    extraDirs: input.extraDirs,
+  });
+}
+
 export function detectGrokLogin(input: GrokLoginDetectInput = {}): GrokLoginDetectResult {
   const env = input.env ?? process.env;
   const homedir = input.homedir ?? os.homedir();
   const platform = input.platform ?? process.platform;
   const join = pathMod(platform).join;
-  const delimiter = pathMod(platform).delimiter;
   const existsSync = input.existsSync ?? ((filePath: string) => fs.existsSync(filePath));
-  const pathDirs = input.pathDirs ?? (env.PATH ?? env.Path ?? "").split(delimiter).filter(Boolean);
   const grokHome = (env.GROK_HOME?.trim() || join(homedir, ".grok")).replace(/[\\/]+$/, "");
-  const binary = resolveBinary({ env, homedir, platform, existsSync, pathDirs, extraDirs: input.extraDirs });
+  const binary = resolveGrokCliBinary(input);
   const connected = Boolean(binary && hasLoginArtifact(grokHome, existsSync, env, join));
   const readFile = input.readFile ?? ((filePath: string) => fs.readFileSync(filePath, "utf8"));
   const accessDefaults = detectGrokAccessDefaults({ home: grokHome, join, readFile, env });

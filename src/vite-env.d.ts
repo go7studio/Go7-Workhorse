@@ -379,7 +379,8 @@ type WorkhorseBridge = {
   codexAnswerPermission: (requestId: string, answer: import("./lib/permissions").PermissionAnswer) => Promise<boolean>;
   codexCancel: (sessionId: string) => Promise<void>;
   onCodexEvent: (handler: (event: GrokBridgeEvent) => void) => () => void;
-  grokPlanUsage: () => Promise<import("./lib/types").GrokPlanUsage | undefined>;
+  /** Null explicitly selects a non-subscription pool; undefined is an unavailable refresh. */
+  grokPlanUsage: () => Promise<import("./lib/types").GrokPlanUsage | null | undefined>;
   codexPlanUsage: () => Promise<import("./lib/types").GrokPlanUsage | undefined>;
   claudePlanUsage: () => Promise<import("./lib/types").GrokPlanUsage | undefined>;
   customPlanUsage: (input: {

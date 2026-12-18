@@ -3159,9 +3159,9 @@ app.whenReady().then(async () => {
   ipcMain.removeHandler("grok:plan-usage");
   ipcMain.handle("grok:plan-usage", async () => {
     try {
-      return (await fetchGrokPlanUsage()) ?? null;
+      return await fetchGrokPlanUsage();
     } catch {
-      return null;
+      return undefined;
     }
   });
   ipcMain.removeHandler("codex:plan-usage");

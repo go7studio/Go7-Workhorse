@@ -1,68 +1,19 @@
-import { existsSync as fsExistsSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import os from "node:os";
-import path from "node:path";
-import { workhorseUserAgent } from "../src/lib/custom-http-identity";
+import { APP_VERSION } from "../src/lib/app-info";
+import { withoutWorkhorsePrivateEnv } from "./desk-path";
+import { createAcpStdout, pushAcpStdout } from "./grok-agent";
+import { resolveGrokCliBinary, type GrokLoginDetectInput } from "./grok-login";
+import { groupSpawnOptions, stopProcessGroup } from "./process-registry";
 import type { GrokPlanProduct, GrokPlanUsage } from "../src/lib/types";
 
 export type { GrokPlanProduct, GrokPlanUsage };
 
-/** Grok CLI session tokens must be tagged this way or the proxy returns 401. */
-export const GROK_CLI_TOKEN_AUTH = "xai-grok-cli";
-export const GROK_BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
-/** Match the Grok CLI: refresh about five minutes before expiry. */
-const EARLY_REFRESH_MS = 5 * 60 * 1000;
-
-export type GrokPlanFetchInput = {
-  env?: NodeJS.Dict<string>;
-  homedir?: string;
-  existsSync?: (filePath: string) => boolean;
-  readFile?: (filePath: string) => string;
-  writeFile?: (filePath: string, contents: string) => void;
-  fetchImpl?: typeof fetch;
+export type GrokPlanFetchInput = GrokLoginDetectInput & {
   now?: number;
-  refreshOauth?: (auth: GrokOidcRefreshRequest) => Promise<GrokOidcRefreshResult | undefined>;
+  timeoutMs?: number;
+  spawn?: typeof spawn;
 };
-
-export type GrokOidcRefreshRequest = {
-  refreshToken: string;
-  issuer: string;
-  clientId: string;
-  principalType: string;
-  principalId: string;
-};
-
-export type GrokOidcRefreshResult = {
-  accessToken: string;
-  refreshToken?: string;
-  expiresAt?: string;
-};
-
-type GrokAuthStore = {
-  filePath: string;
-  accountKey: string | null;
-  raw: Record<string, unknown>;
-  account: Record<string, unknown>;
-  token: string;
-  userId: string;
-  refreshToken: string;
-  issuer: string;
-  clientId: string;
-  principalType: string;
-  principalId: string;
-  expiresAt?: number;
-};
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
-
-function stringField(record: Record<string, unknown>, ...keys: string[]): string {
-  for (const key of keys) {
-    const value = record[key];
-    if (typeof value === "string" && value.trim()) return value.trim();
-  }
-  return "";
-}
 
 /** Absent is unknown. An explicit 0 is 0 — SuperGrok spent is 100 used / 0 left, not `…`. */
 export function readPercent(value: unknown): number | undefined {
@@ -182,230 +133,71 @@ export function parseGrokPlanUsage(raw: unknown): GrokPlanUsage | undefined {
   };
 }
 
-function expiresAtMs(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    return value > 1e12 ? value : value * 1000;
+/** Billing is CLI metadata. No session is created and no model prompt is sent. */
+export async function fetchGrokPlanUsage(input: GrokPlanFetchInput = {}): Promise<GrokPlanUsage | null | undefined> {
+  const env = withoutWorkhorsePrivateEnv(input.env ?? process.env);
+  // Chat launch preserves API-key auth. Its pool cannot be described by the
+  // cached subscription login, so leave that subscription meter unknown.
+  if (env.GROK_API_KEY?.trim() || env.XAI_API_KEY?.trim()) return null;
+  const binary = resolveGrokCliBinary(input);
+  if (!binary) return undefined;
+  env.GROK_CURSOR_MCPS_ENABLED = "0";
+  env.GROK_DISABLE_AUTOUPDATER = "1";
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    child = (input.spawn ?? spawn)(binary, ["agent", "--no-leader", "stdio"], {
+      cwd: input.homedir ?? os.homedir(),
+      env,
+      stdio: "pipe",
+      ...groupSpawnOptions(input.platform),
+    });
+  } catch {
+    return undefined;
   }
-  if (typeof value === "string" && value.trim()) {
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? parsed : undefined;
-  }
-  return undefined;
-}
-
-function accountToken(record: Record<string, unknown>): string {
-  return stringField(record, "key", "access_token", "accessToken", "token");
-}
-
-function pickAccount(raw: Record<string, unknown>): { key: string | null; account: Record<string, unknown> } {
-  if (accountToken(raw)) return { key: null, account: raw };
-  for (const [key, value] of Object.entries(raw)) {
-    const account = asRecord(value);
-    if (accountToken(account)) return { key, account };
-  }
-  return { key: null, account: {} };
-}
-
-function loadGrokAuth(input: GrokPlanFetchInput = {}): GrokAuthStore | undefined {
-  const env = input.env ?? process.env;
-  const homedir = input.homedir ?? os.homedir();
-  const grokHome = (env.GROK_HOME?.trim() || path.join(homedir, ".grok")).replace(/[\\/]+$/, "");
-  const filePath = path.join(grokHome, "auth.json");
-  const readFile = input.readFile ?? ((candidate) => readFileSync(candidate, "utf8"));
-  const existsSync =
-    input.existsSync ??
-    ((candidate) => {
-      if (input.readFile) {
-        try {
-          readFile(candidate);
-          return true;
-        } catch {
-          return false;
+  return new Promise((resolve) => {
+    const stdout = createAcpStdout();
+    let settled = false;
+    let expectedId = 1;
+    const timer = setTimeout(() => finish(), input.timeoutMs ?? 15_000);
+    function finish(raw?: unknown): void {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.stdin.end();
+      stopProcessGroup(child);
+      const plan = parseGrokPlanUsage(raw);
+      resolve(plan ? { ...plan, observedAt: new Date(input.now ?? Date.now()).toISOString() } : undefined);
+    }
+    function send(message: object): void {
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    }
+    child.once("error", () => finish());
+    child.once("exit", () => finish());
+    child.stdin.on("error", () => finish());
+    // Drain diagnostics without logging auth or account details.
+    child.stderr.resume();
+    child.stdout.on("data", (chunk: Buffer | string) => {
+      for (const message of pushAcpStdout(stdout, chunk)) {
+        if (settled) break;
+        if (message.method && message.id !== undefined) {
+          send({ id: message.id, error: { code: -32601, message: "Read-only billing query" } });
+        } else if (message.id === expectedId) {
+          if (message.error) finish();
+          else if (message.id === 1) {
+            expectedId = 2;
+            send({ id: 2, method: "_x.ai/billing", params: {} });
+          } else finish(message.result);
         }
       }
-      return fsExistsSync(candidate);
     });
-  if (!existsSync(filePath)) return undefined;
-  try {
-    const raw = asRecord(JSON.parse(readFile(filePath)));
-    const picked = pickAccount(raw);
-    const token = accountToken(picked.account);
-    if (!token) return undefined;
-    return {
-      filePath,
-      accountKey: picked.key,
-      raw,
-      account: picked.account,
-      token,
-      userId: stringField(picked.account, "user_id", "userId"),
-      refreshToken: stringField(picked.account, "refresh_token", "refreshToken"),
-      issuer: stringField(picked.account, "oidc_issuer", "oidcIssuer", "issuer"),
-      clientId: stringField(picked.account, "oidc_client_id", "oidcClientId", "client_id", "clientId"),
-      principalType: stringField(picked.account, "principal_type", "principalType"),
-      principalId: stringField(picked.account, "principal_id", "principalId"),
-      expiresAt: expiresAtMs(picked.account.expires_at ?? picked.account.expiresAt),
-    };
-  } catch {
-    return undefined;
-  }
-}
-
-function tokenStillValid(expiresAt: number | undefined, now: number): boolean {
-  if (expiresAt === undefined) return true;
-  return expiresAt > now + EARLY_REFRESH_MS;
-}
-
-export function sameHttpsOrigin(issuer: string, endpoint: string): boolean {
-  try {
-    const from = new URL(issuer);
-    const to = new URL(endpoint);
-    return from.protocol === "https:" && to.protocol === "https:" && from.origin === to.origin;
-  } catch {
-    return false;
-  }
-}
-
-export function grokBillingHeaders(token: string, userId = ""): Record<string, string> {
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${token}`,
-    Accept: "application/json",
-    "X-XAI-Token-Auth": GROK_CLI_TOKEN_AUTH,
-    "x-grok-client-mode": "headless",
-    "User-Agent": workhorseUserAgent(),
-  };
-  if (userId.trim()) headers["x-userid"] = userId.trim();
-  return headers;
-}
-
-function persistRefreshedAuth(
-  store: GrokAuthStore,
-  next: GrokOidcRefreshResult,
-  writeFile: (filePath: string, contents: string) => void,
-): GrokAuthStore {
-  const account = {
-    ...store.account,
-    key: next.accessToken,
-    ...(next.refreshToken ? { refresh_token: next.refreshToken } : {}),
-    ...(next.expiresAt ? { expires_at: next.expiresAt } : {}),
-  };
-  const raw = store.accountKey ? { ...store.raw, [store.accountKey]: account } : account;
-  try {
-    writeFile(store.filePath, `${JSON.stringify(raw, null, 2)}\n`);
-  } catch {
-    /* still use the new access token for this process */
-  }
-  return {
-    ...store,
-    raw,
-    account,
-    token: next.accessToken,
-    refreshToken: next.refreshToken || store.refreshToken,
-    expiresAt: expiresAtMs(next.expiresAt) ?? store.expiresAt,
-  };
-}
-
-async function refreshGrokOidc(
-  auth: GrokOidcRefreshRequest,
-  fetchImpl: typeof fetch,
-): Promise<GrokOidcRefreshResult | undefined> {
-  const issuer = auth.issuer.replace(/\/+$/, "");
-  if (!issuer.startsWith("https://") || !auth.refreshToken || !auth.clientId) return undefined;
-  try {
-    const discovered = await fetchImpl(`${issuer}/.well-known/openid-configuration`, {
-      headers: { Accept: "application/json" },
-    });
-    if (!discovered.ok) return undefined;
-    const doc = asRecord(await discovered.json().catch(() => undefined));
-    const tokenEndpoint = typeof doc.token_endpoint === "string" ? doc.token_endpoint.trim() : "";
-    if (!sameHttpsOrigin(issuer, tokenEndpoint)) return undefined;
-    const body = new URLSearchParams({
-      grant_type: "refresh_token",
-      refresh_token: auth.refreshToken,
-      client_id: auth.clientId,
-    });
-    if (auth.principalType) body.set("principal_type", auth.principalType);
-    if (auth.principalId) body.set("principal_id", auth.principalId);
-    const response = await fetchImpl(tokenEndpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Accept: "application/json",
+    send({
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: 1,
+        clientInfo: { name: "go7-workhorse", version: APP_VERSION },
+        clientCapabilities: {},
       },
-      body,
     });
-    if (!response.ok) return undefined;
-    const json = asRecord(await response.json().catch(() => undefined));
-    const accessToken = stringField(json, "access_token");
-    if (!accessToken) return undefined;
-    const nextRefresh = stringField(json, "refresh_token") || undefined;
-    const expiresIn = readPercent(json.expires_in);
-    const expiresAt =
-      expiresIn !== undefined && expiresIn > 0 ? new Date(Date.now() + expiresIn * 1000).toISOString() : undefined;
-    return { accessToken, refreshToken: nextRefresh, expiresAt };
-  } catch {
-    return undefined;
-  }
-}
-
-async function ensureGrokToken(
-  store: GrokAuthStore,
-  input: GrokPlanFetchInput,
-  force: boolean,
-): Promise<GrokAuthStore> {
-  const now = input.now ?? Date.now();
-  if (!force && tokenStillValid(store.expiresAt, now)) return store;
-  if (!store.refreshToken || !store.issuer || !store.clientId) return store;
-  const request: GrokOidcRefreshRequest = {
-    refreshToken: store.refreshToken,
-    issuer: store.issuer,
-    clientId: store.clientId,
-    principalType: store.principalType,
-    principalId: store.principalId,
-  };
-  const fetchImpl = input.fetchImpl ?? fetch;
-  const refreshed = input.refreshOauth ? await input.refreshOauth(request) : await refreshGrokOidc(request, fetchImpl);
-  if (!refreshed?.accessToken) return store;
-  const writeFile =
-    input.writeFile ?? ((filePath, contents) => writeFileSync(filePath, contents, "utf8"));
-  return persistRefreshedAuth(store, refreshed, writeFile);
-}
-
-async function readGrokBilling(
-  store: GrokAuthStore,
-  fetchImpl: typeof fetch,
-  now: number,
-): Promise<{ ok: boolean; plan?: GrokPlanUsage }> {
-  try {
-    const response = await fetchImpl(GROK_BILLING_URL, {
-      headers: grokBillingHeaders(store.token, store.userId),
-    });
-    const body = await response.json().catch(() => undefined);
-    const parsed = parseGrokPlanUsage(body);
-    if (parsed) {
-      return { ok: true, plan: { ...parsed, observedAt: new Date(now).toISOString() } };
-    }
-    return { ok: response.ok };
-  } catch {
-    return { ok: false };
-  }
-}
-
-export async function fetchGrokPlanUsage(input: GrokPlanFetchInput = {}): Promise<GrokPlanUsage | undefined> {
-  try {
-    let store = loadGrokAuth(input);
-    if (!store) return undefined;
-    const fetchImpl = input.fetchImpl ?? fetch;
-    const now = input.now ?? Date.now();
-    store = await ensureGrokToken(store, input, false);
-    let result = await readGrokBilling(store, fetchImpl, now);
-    if (!result.plan && !result.ok) {
-      const retried = await ensureGrokToken(store, input, true);
-      if (retried.token !== store.token) {
-        result = await readGrokBilling(retried, fetchImpl, now);
-      }
-    }
-    return result.plan;
-  } catch {
-    return undefined;
-  }
+  });
 }

@@ -16,7 +16,7 @@ import {
   resolveCodexCliBinary,
 } from "../electron/codex-login";
 import { CURSOR_CLI_NOT_ON_PATH, detectCursorLogin, resolveCursorBinary } from "../electron/cursor-login";
-import { GROK_CLI_NOT_ON_PATH, detectGrokLogin } from "../electron/grok-login";
+import { GROK_CLI_NOT_ON_PATH, detectGrokLogin, resolveGrokCliBinary } from "../electron/grok-login";
 import { normalizeSettings, vendorLaunchGate } from "../src/lib/settings";
 import {
   chooseRoutingDecision,
@@ -96,6 +96,23 @@ test("a bare PATH with nothing installed still resolves to nothing", () => {
   assert.equal(posix(grok.binary), null);
   assert.equal(grok.launchable, false);
   assert.equal(grok.launchBlocker, GROK_CLI_NOT_ON_PATH);
+});
+
+test("Grok explicit pins resolve exactly, including bare commands and Windows paths", () => {
+  const base = { homedir: HOME, platform: "darwin" as const, pathDirs: ["/custom/bin"], extraDirs: [BREW_BIN] };
+  const existsSync = onlyOnDisk(`${HOME}/.grok/bin/grok`, `${BREW_BIN}/grok`, "/custom/bin/legacy-grok");
+  for (const pin of ["/missing/grok", "missing-grok"]) {
+    assert.equal(resolveGrokCliBinary({ ...base, env: { GROK_BIN: pin }, existsSync }), null);
+  }
+  assert.equal(resolveGrokCliBinary({ ...base, env: { GROK_BIN: "legacy-grok" }, existsSync }), "/custom/bin/legacy-grok");
+  assert.equal(resolveGrokCliBinary({ ...base, env: { GROK_BIN: "/custom/bin/legacy-grok" }, existsSync }), "/custom/bin/legacy-grok");
+  assert.equal(resolveGrokCliBinary({ ...base, env: { GROK_BIN: "./legacy-grok" }, existsSync: onlyOnDisk("./legacy-grok") }), path.posix.resolve("./legacy-grok"));
+  const windows = { homedir: "C:\\Users\\someone", platform: "win32" as const, env: { Path: "C:\\tools;C:\\other", GROK_BIN: "legacy-grok" }, extraDirs: [], existsSync: onlyOnDisk("C:\\tools\\legacy-grok.exe") };
+  assert.equal(resolveGrokCliBinary(windows), "C:\\tools\\legacy-grok.exe");
+  assert.equal(resolveGrokCliBinary({ ...windows, env: { GROK_BIN: "C:\\tools\\legacy-grok.exe" } }), "C:\\tools\\legacy-grok.exe");
+  assert.equal(resolveGrokCliBinary({ ...windows, env: { ...windows.env, GROK_BIN: "C:\\missing\\grok.exe" } }), null);
+  const login = detectGrokLogin({ ...base, env: { GROK_API_KEY: "fixture-key" }, existsSync, readFile: () => "" });
+  assert.equal(login.connected, true, "stock API-key login remains supported");
 });
 
 test("Codex with an ACP server, a login and no CLI is connected and not launchable", () => {

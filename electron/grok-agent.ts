@@ -3,9 +3,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { groupSpawnOptions, sessionIdFromSpec, stopProcessGroup, trackProcessGroup } from "./process-registry";
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { withDeskToolEnv, withoutWorkhorsePrivateEnv } from "./desk-path";
+import { GROK_CLI_NOT_ON_PATH, resolveGrokCliBinary } from "./grok-login";
 import { grokSpawnArgs, largestAdvertisedWindow, matchContextWindowValue, parseWindowLabel, type GrokLaunchSpec } from "./grok-launch";
 import { titleFromRecord } from "./grok-title";
 import type { PermissionAnswer } from "../src/lib/permissions";
@@ -494,21 +493,16 @@ type Pending = {
 /** How much of a vendor's stderr the agent keeps to explain an exit. */
 export const STDERR_TAIL_CHARS = 4_000;
 
-function resolveGrokBinary(): string {
-  if (process.env.GROK_BIN && process.env.GROK_BIN.trim()) return process.env.GROK_BIN.trim();
-  const homeBin = path.join(os.homedir(), ".grok", "bin", process.platform === "win32" ? "grok.exe" : "grok");
-  if (fs.existsSync(homeBin)) return homeBin;
-  return "grok";
-}
-
 export function spawnGrokProcess(spec: GrokLaunchSpec): ChildProcessWithoutNullStreams {
   const { args, cwd } = grokSpawnArgs(spec);
+  const binary = resolveGrokCliBinary();
+  if (!binary) throw new Error(GROK_CLI_NOT_ON_PATH);
   const env = withDeskToolEnv(withoutWorkhorsePrivateEnv(process.env));
   // Cursor's own client expands ${env:NAME}. Grok's import does not, and the
   // leftover path is opened under the chat folder. The desk already passed
   // the rebuilt command, so this process must not launch the raw file too.
   if (spec.suppressCursorMcpImport) env.GROK_CURSOR_MCPS_ENABLED = "0";
-  return spawn(resolveGrokBinary(), args, {
+  return spawn(binary, args, {
     cwd: spawnCwd(cwd),
     env,
     stdio: ["pipe", "pipe", "pipe"],

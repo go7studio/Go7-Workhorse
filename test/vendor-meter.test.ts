@@ -230,7 +230,7 @@ test("custom leftover meters are a closed official list and catalog hosts stay c
   assert.equal(ids.includes("hermes"), false);
 });
 
-const GROK_HOME = path.join(path.sep, "Users", "nobody");
+const GROK_HOME = path.join(process.platform === "win32" ? "C:\\" : path.sep, "Users", "nobody");
 const GROK_BINARY = path.join(GROK_HOME, ".grok", "bin", process.platform === "win32" ? "grok.exe" : "grok");
 const NOW = Date.parse("2026-12-18T14:00:00.000Z");
 const BILLING = {

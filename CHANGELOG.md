@@ -8,6 +8,14 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.32](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.31...v0.8.32) (2026-12-20)
+
+
+### Bug Fixes
+
+* stop macOS Safe Storage keychain prompts and support MiniMax M4 and DeepSeek V4.1 Flash ([1b10144](https://github.com/go7studio/Go7-Workhorse/commit/1b10144cefd70d35d5e0e5c5dda6782b4fa36d7b))
+* stop macOS Safe Storage keychain prompts and support MiniMax M4 and DeepSeek V4.1 Flash ([5a75c8e](https://github.com/go7studio/Go7-Workhorse/commit/5a75c8ee6da23c5e88aecac5e720569c14e53b9f))
+
 ## [0.8.31](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.30...v0.8.31) (2026-12-18)
 
 

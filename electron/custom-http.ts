@@ -278,7 +278,7 @@ function minimaxBudget(effort?: EffortLevel | string | null): number | undefined
 
 export function customThinking(model: string, effort?: EffortLevel | string | null): Record<string, unknown> | undefined {
   const slug = model.trim().toLowerCase();
-  if (!slug.includes("minimax")) return undefined;
+  if (!slug.includes("minimax") && slug !== "deepseek-flash") return undefined;
   // M4 thinking is always on. The dial changes the budget. Off is not a mode.
   if (effort === "off" && !slug.includes("minimax-m4")) return { type: "disabled" };
   const budget = minimaxBudget(effort);
@@ -664,7 +664,7 @@ export function buildOpenAiBody(input: {
     }
   }
   const deepSeekOfficial = /(?:^|\.)api\.deepseek\.com(?=\/|$)/i.test(input.baseUrl ?? "");
-  const deepSeek = deepSeekOfficial || /^deepseek-v4-(?:pro|flash)$/i.test(input.model);
+  const deepSeek = deepSeekOfficial || /^deepseek-(?:v4-(?:pro|flash)|flash)$/i.test(input.model);
   const localDeepSeekV4 = !deepSeekOfficial && /^deepseek-v4-(?:pro|flash)-/i.test(input.model);
   if (deepSeek || localDeepSeekV4) {
     if (input.effort === "off") {
@@ -673,6 +673,20 @@ export function buildOpenAiBody(input: {
       body.thinking = { type: "enabled" };
       body.reasoning_effort = ["high", "xhigh", "max", "ultra", "adaptive"].includes(String(input.effort)) ? "max" : "high";
     }
+  }
+  if (/^minimax-m4(?:-highspeed)?$/i.test(input.model) && input.effort && input.effort !== "off") {
+    const effortMap: Record<string, string> = {
+      minimal: "low",
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "xhigh",
+      max: "max",
+      ultra: "max",
+      adaptive: "high",
+    };
+    const mapped = effortMap[String(input.effort)];
+    if (mapped) body.reasoning_effort = mapped;
   }
   if (localDeepSeekV4) {
     const direct = input.effort === "off";

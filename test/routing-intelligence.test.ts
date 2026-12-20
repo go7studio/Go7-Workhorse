@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   chooseRoutingDecision,
+  deepseekTextOnly,
   inferRoutingTier,
   inferTaskDomain,
   rankRoutingCandidates,
@@ -10,7 +11,7 @@ import {
   type RoutingCandidate,
 } from "../src/lib/routing";
 import { normalizeModelId } from "../src/lib/models";
-import { constrainRouteCandidatesForSpawn } from "../src/lib/subagents";
+import { constrainRouteCandidatesForSpawn, userLockedSpawnModel } from "../src/lib/subagents";
 import { normalizeSettings } from "../src/lib/settings";
 import type { RoutingSettings } from "../src/lib/types";
 
@@ -477,4 +478,15 @@ test("Fable leftover is the extra pool, not the shared Claude week", () => {
   });
   assert.equal(rows.find((row) => row.model === "claude-fable-5")?.capacity?.usedPercent, 40);
   assert.equal(rows.find((row) => row.model === "claude-opus-5-5")?.capacity?.usedPercent, 13);
+});
+
+test("MiniMax DeepSeek-Flash stays multimodal and matches explicit spawn model names", () => {
+  assert.equal(deepseekTextOnly("DeepSeek-Flash"), false);
+  assert.equal(deepseekTextOnly("deepseek-v4-flash-0731"), true);
+  assert.equal(routingProfileForModel("custom", "DeepSeek-Flash").inputs.images, true);
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ask MiniMax M4 to check this" }]), "MiniMax-M4");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "run MiniMax-M4" }]), "MiniMax-M4");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "call DeepSeek Flash v4.1" }]), "DeepSeek-Flash");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "run DeepSeek-Flash" }]), "DeepSeek-Flash");
+  assert.notEqual(userLockedSpawnModel([{ role: "user", text: "run deepseek-v4-flash-0731" }]), "DeepSeek-Flash");
 });

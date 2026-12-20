@@ -499,6 +499,8 @@ function clamp(value: number, low: number, high: number): number {
 export function deepseekTextOnly(slug: string): boolean {
   const name = slug.trim().toLowerCase();
   if (!name.includes("deepseek")) return false;
+  // MiniMax's hosted `DeepSeek-Flash` is DeepSeek V4.1 Flash 1214 (multimodal).
+  if (name === "deepseek-flash") return false;
   if (name.includes("vision") || name.includes("v4.1") || name.includes("4.1")) return false;
   if (/(?:^|[^a-z0-9])vl(?:\d|$|[^a-z0-9])/.test(name)) return false;
   return true;

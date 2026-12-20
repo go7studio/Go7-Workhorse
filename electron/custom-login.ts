@@ -29,6 +29,7 @@ const MINIMAX_DEFAULTS: ModelInfo[] = [
   { id: "MiniMax-M3", name: "MiniMax M3", effort: true, contextWindow: 1_000_000 },
   { id: "MiniMax-M2.5", name: "MiniMax M2.5", effort: true, contextWindow: 204_800 },
   { id: "MiniMax-M4", name: "MiniMax M4", effort: true, contextWindow: 1_000_000 },
+  { id: "DeepSeek-Flash", name: "DeepSeek V4.1 Flash", effort: true, contextWindow: 1_000_000 },
 ];
 
 /** Existing connections stay on M3. M4 is offered beside it, not forced onto old chats. */

@@ -16,7 +16,7 @@ import {
 } from "../src/lib/custom-bots";
 import { customModelsUrl, parseCustomModels } from "../electron/custom-models";
 import { byModel, customBotUsageEvents } from "../src/lib/usage";
-import { routingCandidatesForDesk } from "../src/lib/routing";
+import { deepseekTextOnly, routingCandidatesForDesk } from "../src/lib/routing";
 import { knownContextWindow } from "../src/lib/provider-catalog";
 import { effortsFor } from "../src/lib/models";
 import { lookupPublishedDomainRating } from "../src/lib/domain-benchmark-catalog";
@@ -39,7 +39,7 @@ const SYNTHETIC: CustomBot = {
   createdAt: 1,
 };
 
-test("a MiniMax slot that serves M3 also offers M4 and keeps M3 first", () => {
+test("a MiniMax slot that serves M3 also offers M4 and DeepSeek V4.1 Flash and keeps M3 first", () => {
   const slot: CustomBot = {
     ...SYNTHETIC,
     id: "bot_ytqdek3rufjx",
@@ -48,9 +48,18 @@ test("a MiniMax slot that serves M3 also offers M4 and keeps M3 first", () => {
     model: "MiniMax-M3",
     models: ["MiniMax-M3"],
   };
-  assert.deepEqual(customBotModels(slot), ["MiniMax-M3", "MiniMax-M4"]);
+  assert.deepEqual(customBotModels(slot), ["MiniMax-M3", "MiniMax-M4", "DeepSeek-Flash"]);
+  const m4Slot: CustomBot = { ...slot, model: "MiniMax-M4", models: ["MiniMax-M4"] };
+  assert.deepEqual(customBotModels(m4Slot), ["MiniMax-M4", "DeepSeek-Flash"]);
+  const usSlot: CustomBot = { ...slot, baseUrl: "https://api-us.minimax.io/v1" };
+  assert.deepEqual(customBotModels(usSlot), ["MiniMax-M3", "MiniMax-M4", "DeepSeek-Flash"]);
   assert.equal(knownContextWindow("MiniMax-M4"), 1_000_000);
+  assert.equal(knownContextWindow("DeepSeek-Flash"), 1_000_000);
   assert.equal(effortsFor("custom", "MiniMax-M4").some((item) => item.id === "off"), false);
+  const flashEfforts = effortsFor("custom", "DeepSeek-Flash").map((item) => item.id);
+  assert.equal(flashEfforts.includes("off"), true);
+  assert.equal(flashEfforts.includes("high"), true);
+  assert.equal(deepseekTextOnly("DeepSeek-Flash"), false);
   assert.equal(lookupPublishedDomainRating("minimax-m4", "coding"), null);
   const older: CustomBot = { ...slot, model: "MiniMax-M2.5", models: undefined };
   assert.deepEqual(customBotModels(older), ["MiniMax-M2.5"]);

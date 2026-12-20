@@ -89,6 +89,18 @@ test("DeepSeek thinking tool loops replay reasoning and meter cache provenance",
   const off = buildOpenAiBody({ model: "deepseek-v4-flash", baseUrl: "https://api.deepseek.com", effort: "off", messages: [] }) as Record<string, any>;
   assert.deepEqual(off.thinking, { type: "disabled" });
   assert.equal(off.reasoning_effort, undefined);
+  const mmFlashOn = buildOpenAiBody({ model: "DeepSeek-Flash", baseUrl: "https://api.minimax.io/v1", effort: "high", messages: [] }) as Record<string, any>;
+  assert.deepEqual(mmFlashOn.thinking, { type: "enabled" });
+  assert.equal(mmFlashOn.reasoning_effort, "max");
+  const mmFlashOff = buildOpenAiBody({ model: "DeepSeek-Flash", baseUrl: "https://api.minimax.io/v1", effort: "off", messages: [] }) as Record<string, any>;
+  assert.deepEqual(mmFlashOff.thinking, { type: "disabled" });
+  assert.equal(mmFlashOff.reasoning_effort, undefined);
+  const mm4High = buildOpenAiBody({ model: "MiniMax-M4", baseUrl: "https://api.minimax.io/v1", effort: "high", messages: [] }) as Record<string, any>;
+  assert.equal(mm4High.reasoning_effort, "high");
+  const mm4Min = buildOpenAiBody({ model: "MiniMax-M4", baseUrl: "https://api.minimax.io/v1", effort: "minimal", messages: [] }) as Record<string, any>;
+  assert.equal(mm4Min.reasoning_effort, "low");
+  const mm4Off = buildOpenAiBody({ model: "MiniMax-M4", baseUrl: "https://api.minimax.io/v1", effort: "off", messages: [] }) as Record<string, any>;
+  assert.equal(mm4Off.reasoning_effort, undefined);
   assert.deepEqual(parseCustomUsage({ usage: {
     prompt_tokens: 1000,
     completion_tokens: 50,
@@ -1301,6 +1313,13 @@ test("MiniMax Anthropic request and stream usage parse", async () => {
     budget_tokens: 1024,
   });
   assert.deepEqual(buildAnthropicBody({ model: "MiniMax-M4", effort: "high", messages: [] }).thinking, {
+    type: "enabled",
+    budget_tokens: 8192,
+  });
+  assert.deepEqual(buildAnthropicBody({ model: "DeepSeek-Flash", effort: "off", messages: [] }).thinking, {
+    type: "disabled",
+  });
+  assert.deepEqual(buildAnthropicBody({ model: "DeepSeek-Flash", effort: "high", messages: [] }).thinking, {
     type: "enabled",
     budget_tokens: 8192,
   });

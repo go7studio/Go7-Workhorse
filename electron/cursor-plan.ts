@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { GrokPlanProduct, GrokPlanUsage } from "../src/lib/types";
+import { isWorkhorseKeychainBlocked } from "../src/lib/user-data";
 import { decryptElectronV10, MAC_KEY_ROUNDS } from "./claude-desktop-auth";
 import { deskHelperEnv } from "./desk-path";
 
@@ -263,6 +264,7 @@ export type CursorTokenRead = {
   readStateToken?: (filePath: string) => string | undefined;
   unprotect?: (blob: Buffer) => Buffer;
   readSafeStoragePassword?: () => string | null;
+  readCliKeychainToken?: () => string | null;
 };
 
 function dpapiUnprotect(blob: Buffer): Buffer {
@@ -298,32 +300,43 @@ export function cursorLocalStatePath(
   return path.join(config, "Cursor", "Local State");
 }
 
-function macCursorSafeStoragePassword(): string | null {
-  for (const account of ["Cursor Key", "Cursor"]) {
-    try {
-      const out = execFileSync(
-        "security",
-        ["find-generic-password", "-s", "Cursor Safe Storage", "-a", account, "-w"],
-        {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-          timeout: 1500,
-          killSignal: "SIGKILL",
-          env: deskHelperEnv(),
-        },
-      ).replace(/\r?\n$/, "");
-      if (out) return out;
-    } catch {
-      /* the other account name, or no keychain item */
-    }
+let cursorCliKeychainTimedOut = false;
+
+/**
+ * Read the OAuth token that Cursor's CLI (`cursor-agent`) wrote via
+ * `/usr/bin/security`. Unlike the IDE's safeStorage item, this item does not
+ * trigger a macOS Keychain ACL prompt. A timeout latches off future probes so a
+ * locked keychain cannot stack dialogs across polls.
+ */
+function readMacCursorCliAccessToken(env: NodeJS.Dict<string> = process.env): string | null {
+  if (process.platform !== "darwin" || cursorCliKeychainTimedOut || isWorkhorseKeychainBlocked(env as NodeJS.ProcessEnv)) {
+    return null;
   }
-  return null;
+  try {
+    const out = execFileSync(
+      "security",
+      ["find-generic-password", "-s", "cursor-access-token", "-a", "cursor-user", "-w"],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 1500,
+        killSignal: "SIGKILL",
+        env: deskHelperEnv(),
+      },
+    ).trim();
+    return out || null;
+  } catch (err) {
+    const cause = err as { killed?: boolean; code?: string };
+    if (cause?.killed || cause?.code === "ETIMEDOUT") cursorCliKeychainTimedOut = true;
+    return null;
+  }
 }
 
 /**
  * A plaintext login passes through. An encrypted envelope is unwrapped with
- * Cursor's own safeStorage key. A blob we cannot open stays unknown — never
- * the ciphertext, which Cursor rejects as not logged in.
+ * Cursor's own safeStorage key on Windows (or when a macOS password reader is
+ * explicitly injected). On macOS we never call `security` for the IDE's
+ * safeStorage item because Cursor.app owns that ACL.
  */
 export function unwrapCursorStoredToken(stored: string, input: CursorTokenRead = {}): string | undefined {
   const trimmed = stored.trim();
@@ -344,7 +357,7 @@ export function unwrapCursorStoredToken(stored: string, input: CursorTokenRead =
       return plain || undefined;
     }
     if (platform === "darwin") {
-      const password = (input.readSafeStoragePassword ?? macCursorSafeStoragePassword)();
+      const password = input.readSafeStoragePassword?.() ?? null;
       if (!password) return undefined;
       const aesKey = crypto.pbkdf2Sync(password, "saltysalt", MAC_KEY_ROUNDS, 16, "sha1");
       const plain = decryptElectronV10(payload, aesKey, "darwin").trim();
@@ -368,6 +381,21 @@ export function readCursorAuthToken(input: CursorTokenRead = {}): string | undef
   if (fromState) {
     const plain = unwrapCursorStoredToken(fromState, opened);
     if (plain) return plain;
+  }
+  const platform = input.platform ?? process.platform;
+  if (platform === "darwin") {
+    const hasFixtureOverrides =
+      input.readStateToken !== undefined ||
+      input.readFile !== undefined ||
+      input.homedir !== undefined ||
+      input.platform !== undefined;
+    const fromCliKeychain = input.readCliKeychainToken
+      ? input.readCliKeychainToken()
+      : hasFixtureOverrides
+        ? null
+        : readMacCursorCliAccessToken(env);
+    const trimmed = fromCliKeychain?.trim();
+    if (trimmed) return trimmed;
   }
   const cursorHome = (env.CURSOR_HOME?.trim() || path.join(homedir, ".cursor")).replace(/[\\/]+$/, "");
   const files = ["cli-config.json", "auth.json", path.join("sdk", "auth.json")];

@@ -34,6 +34,7 @@ import {
   parseCursorPlanUsage,
   readCursorAuthToken,
   readCursorStateAccessToken,
+  unwrapCursorStoredToken,
 } from "../electron/cursor-plan";
 import { MAC_KEY_ROUNDS } from "../electron/claude-desktop-auth";
 import { cursorExtensionResult, extractToolEvent } from "../electron/grok-agent";
@@ -760,6 +761,24 @@ test("readCursorAuthToken unwraps the Mac safeStorage envelope", () => {
     },
   });
   assert.equal(token, "jwt-from-mac");
+});
+
+test("macOS Cursor safeStorage never invokes security and falls back to CLI keychain token", () => {
+  const encrypted = `${CURSOR_SAFE_STORAGE_PREFIX}opaque-blob`;
+  assert.equal(unwrapCursorStoredToken(encrypted, { platform: "darwin" }), undefined);
+  const token = readCursorAuthToken({
+    platform: "darwin",
+    env: {},
+    homedir: "/tmp/wh-mac",
+    readStateToken: () => encrypted,
+    readCliKeychainToken: () => "jwt-from-cursor-cli",
+    readFile: () => {
+      throw new Error("no json");
+    },
+  });
+  assert.equal(token, "jwt-from-cursor-cli");
+  const source = readFileSync(path.join(ROOT, "electron", "cursor-plan.ts"), "utf8");
+  assert.equal(source.includes("Cursor Safe Storage"), false);
 });
 
 test("a locked Cursor token is not sent as the login", () => {

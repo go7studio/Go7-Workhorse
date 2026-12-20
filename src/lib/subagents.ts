@@ -1042,8 +1042,11 @@ export function userLockedSpawnModel(
   if (useModel && !/^(the|a|an|this|that|high|low|medium|auto)$/i.test(useModel)) return useModel.trim();
   if (/\bgpt-5\.6-(sol|terra|luna)\b/i.test(lower)) return lower.match(/\bgpt-5\.6-(sol|terra|luna)\b/i)![0];
   if (/\bgrok-4\.[567]\b/i.test(lower)) return lower.match(/\bgrok-4\.[567]\b/i)![0];
-  if (/\bminimax-m4\b/i.test(lower)) return "MiniMax-M4";
-  if (/\bminimax-m3\b/i.test(lower)) return "MiniMax-M3";
+  if (/\bminimax[\s-]+m4\b/i.test(lower)) return "MiniMax-M4";
+  if (/\bminimax[\s-]+m3\b/i.test(lower)) return "MiniMax-M3";
+  if (/\bdeepseek-flash\b/i.test(lower) || /\bdeepseek[\s-]+(?:v?4\.1[\s-]+flash|flash[\s-]+v?4\.1)\b/i.test(lower)) {
+    return "DeepSeek-Flash";
+  }
   if (/\bcomposer[\d.-]*/i.test(lower)) return text.match(/\bcomposer[\d.-]*/i)![0];
   return undefined;
 }

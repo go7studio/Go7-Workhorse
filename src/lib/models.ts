@@ -169,6 +169,13 @@ export const MODEL_CATALOG: Record<ProviderId, ModelInfo[]> = {
       reasoningLevels: MINIMAX_M4_EFFORTS,
     },
     {
+      id: "DeepSeek-Flash",
+      name: "DeepSeek V4.1 Flash",
+      effort: true,
+      contextWindow: 1_000_000,
+      reasoningLevels: MINIMAX_EFFORTS,
+    },
+    {
       id: "MiniMax-M2.7",
       name: "MiniMax M2.7",
       effort: true,
@@ -458,6 +465,7 @@ export function thinkingLevelsForModel(modelId?: string): ReasoningLevel[] | und
   const slug = modelId.trim().toLowerCase();
   if (/qwen(?:[^a-z0-9]+)?3[._]8(?!\d)/.test(slug)) return QWEN38_EFFORTS;
   if (slug.includes("minimax-m4")) return MINIMAX_M4_EFFORTS;
+  if (slug === "deepseek-flash") return MINIMAX_EFFORTS;
   if (!slug.includes("minimax")) return undefined;
   return MINIMAX_EFFORTS;
 }

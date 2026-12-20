@@ -333,16 +333,22 @@ export function customBotModels(bot: (Pick<CustomBot, "model" | "models"> & { ba
   if ((bot.baseUrl && isGrokBotUrl(bot.baseUrl)) || isGrokBotModel(first)) return first ? [first] : ["grok-bot"];
   const rest = (bot.models ?? []).map((item) => item.trim()).filter(Boolean);
   const listed = [...new Set([first, ...rest].filter(Boolean))];
-  // A MiniMax slot that already serves M3 also offers M4. The saved model stays
-  // first, so chats already on M3 are not moved, and an M2.5-only slot is left alone.
-  const onMiniMax = /api\.minimax\.io/i.test(bot.baseUrl ?? "");
-  const servesM3 = listed.some((id) => id.toLowerCase() === "minimax-m3");
-  if (onMiniMax && servesM3 && !listed.some((id) => id.toLowerCase() === "minimax-m4")) listed.push("MiniMax-M4");
+  // A MiniMax slot that already serves M3 or M4 also offers M4 and DeepSeek V4.1 Flash.
+  // The saved model stays first, so chats already on M3 are not moved, and an M2.5-only slot is left alone.
+  const onMiniMax = /api(?:-us)?\.minimax\.io/i.test(bot.baseUrl ?? "");
+  const servesModern = listed.some((id) => /^minimax-m[34]$/i.test(id));
+  if (onMiniMax && servesModern) {
+    if (!listed.some((id) => id.toLowerCase() === "minimax-m4")) listed.push("MiniMax-M4");
+    if (!listed.some((id) => id.toLowerCase() === "deepseek-flash")) listed.push("DeepSeek-Flash");
+  }
   return listed;
 }
 
 /** True when this bot serves the model — the guard before pinning a chat to it. */
-export function customBotServes(bot: Pick<CustomBot, "model" | "models">, model: string): boolean {
+export function customBotServes(
+  bot: (Pick<CustomBot, "model" | "models"> & { baseUrl?: string }) | undefined,
+  model: string,
+): boolean {
   return customBotModels(bot).includes(model.trim());
 }
 

@@ -97,15 +97,25 @@ function accessTokenFromOauth(raw: unknown, now = Date.now()): string {
   return token;
 }
 
+let claudeKeychainTimedOut = false;
+
 function defaultMacClaudeKeychainAsync(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
-  if (process.platform !== "darwin" || isWorkhorseKeychainBlocked(env)) return Promise.resolve(null);
+  if (process.platform !== "darwin" || claudeKeychainTimedOut || isWorkhorseKeychainBlocked(env)) {
+    return Promise.resolve(null);
+  }
   return new Promise((resolve) => {
     execFile(
       "security",
       ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
       { encoding: "utf8", timeout: 3000, env: keychainToolEnv() },
       (error, stdout) => {
-        resolve(error ? null : typeof stdout === "string" ? stdout : null);
+        if (error) {
+          const cause = error as { killed?: boolean; code?: string };
+          if (cause.killed || cause.code === "ETIMEDOUT") claudeKeychainTimedOut = true;
+          resolve(null);
+          return;
+        }
+        resolve(typeof stdout === "string" ? stdout : null);
       },
     );
   });

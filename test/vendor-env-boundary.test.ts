@@ -644,6 +644,14 @@ test("a denied or throwing macOS keychain reader quietly leaves no fallback", ()
   }
 });
 
+test("macOS Claude Desktop auth never invokes security for Claude Safe Storage", () => {
+  const { input } = desktopFixture("darwin");
+  delete input.readSafeStoragePassword;
+  assert.equal(readClaudeDesktopOauth(input), null);
+  const source = readFileSync(path.join(ROOT, "electron", "claude-desktop-auth.ts"), "utf8");
+  assert.equal(source.includes("Claude Safe Storage"), false);
+});
+
 function fakeClaudeAcp(options: { fail?: "start" | "prompt"; activity?: boolean; onPrompt?: () => void }) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();

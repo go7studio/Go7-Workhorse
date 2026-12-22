@@ -712,7 +712,7 @@ test("eval contract and packaged smoke script exist for both OS gates", () => {
   const contract = JSON.parse(fs.readFileSync(path.join(ROOT, "eval", "learning-memory-contract.json"), "utf8"));
   const suite = JSON.parse(fs.readFileSync(path.join(ROOT, "eval", "suite.json"), "utf8"));
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
+  const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci.yml"), "utf8").replace(/\r\n/g, "\n");
   assert.ok(suite.areaOrder.includes("learning-memory"));
   for (const id of contract.requiredRubric) {
     assert.ok(suite.areas.flatMap((area: { rubric: Array<{ id: string }> }) => area.rubric).some((item: { id: string }) => item.id === id), id);
@@ -726,7 +726,7 @@ test("eval contract and packaged smoke script exist for both OS gates", () => {
   assert.match(ci, /name: packaged-smoke \(\$\{\{ matrix\.label \}\}, \$\{\{ matrix\.pack \}\}, \$\{\{ matrix\.platform \}\}\)/);
   assert.match(ci, /- label: macos-15\n\s+os: macos-15-intel\n\s+pack: pack:mac\n/);
   assert.equal((ci.match(/^\s+os: macos-15-intel$/gm) ?? []).length, 2);
-  const release = fs.readFileSync(path.join(ROOT, ".github", "workflows", "release.yml"), "utf8");
+  const release = fs.readFileSync(path.join(ROOT, ".github", "workflows", "release.yml"), "utf8").replace(/\r\n/g, "\n");
   assert.match(release, /^\s+- os: macos-15-intel\n\s+script: package:mac$/m);
   assert.match(ci, /pack:win/);
   assert.match(ci, /pack:mac/);

@@ -45,10 +45,17 @@ function countFiles(dir) {
   return count;
 }
 
+// Test the packed binary that this runner can actually execute. Both Mac
+// architectures are packaged, but Intel runners cannot launch arm64 apps.
+export function nativeMacArtifactDir(release, arch, exists = fs.existsSync) {
+  const dirs = arch === "arm64" ? ["mac-arm64"] : arch === "x64" ? ["mac", "mac-x64"] : [];
+  return dirs.map((name) => path.join(release, name)).find(exists) ?? null;
+}
+
 function locatePackedApp() {
   const release = path.join(root, "release");
   if (platform === "mac") {
-    const macDir = ["mac-arm64", "mac", "mac-x64"].map((name) => path.join(release, name)).find((dir) => fs.existsSync(dir));
+    const macDir = nativeMacArtifactDir(release, process.arch);
     if (!macDir) return null;
     const app = fs.readdirSync(macDir).find((name) => name.endsWith(".app"));
     if (!app) return null;
@@ -70,54 +77,62 @@ function locatePackedApp() {
   return null;
 }
 
-const packed = locatePackedApp();
-if (!packed) fail(`No packaged ${platform} artifact under release/. Run pack:win or pack:mac first.`);
-const files = countFiles(packed.artifactDir);
-if (files < 20) fail(`Packaged artifact looks hollow (${files} entries) at ${packed.artifactDir}`);
-if (!fs.existsSync(packed.binary)) fail(`Missing packaged binary ${packed.binary}`);
-// The skills that ship with the desk are copied from Resources on first run.
-// Nothing failed when they were missing: the desk just seeded none.
-const resources = platform === "mac" ? path.join(packed.appPath, "Contents", "Resources") : path.join(packed.artifactDir, "resources");
-for (const name of ["desk", "setup"]) {
-  const skill = path.join(resources, "skills", name, "SKILL.md");
-  if (!fs.existsSync(skill)) fail(`Missing shipped skill ${skill}`);
+function runSmoke() {
+  const packed = locatePackedApp();
+  if (!packed) fail(`No packaged ${platform} artifact under release/. Run pack:win or pack:mac first.`);
+  const files = countFiles(packed.artifactDir);
+  if (files < 20) fail(`Packaged artifact looks hollow (${files} entries) at ${packed.artifactDir}`);
+  if (!fs.existsSync(packed.binary)) fail(`Missing packaged binary ${packed.binary}`);
+  // The skills that ship with the desk are copied from Resources on first run.
+  // Nothing failed when they were missing: the desk just seeded none.
+  const resources = platform === "mac" ? path.join(packed.appPath, "Contents", "Resources") : path.join(packed.artifactDir, "resources");
+  for (const name of ["desk", "setup"]) {
+    const skill = path.join(resources, "skills", name, "SKILL.md");
+    if (!fs.existsSync(skill)) fail(`Missing shipped skill ${skill}`);
+  }
+
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), "workhorse-learning-smoke-"));
+  const smokeEnv = { ...process.env };
+  delete smokeEnv.WORKHORSE_VOLATILE_CREDENTIALS;
+  const result = spawnSync(packed.binary, ["--workhorse-learning-smoke", `--workhorse-user-data=${userData}`], {
+    encoding: "utf8",
+    timeout: 60_000,
+    env: smokeEnv,
+  });
+  const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+  const jsonLine = output
+    .split(/\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .reverse()
+    .find((line) => line.startsWith("{") && line.includes("probe"));
+  if (!jsonLine) fail(`Packaged smoke produced no JSON report.\n${output}\nexit=${result.status}`);
+  const report = JSON.parse(jsonLine);
+  const required = ["ok", "inserted", "survivedRestart", "compiled", "retrieved", "exported", "purged"];
+  for (const key of required) {
+    if (!report[key]) fail(`Packaged smoke failed ${key}: ${jsonLine}`);
+  }
+  if (report.createdWorkhorseChat !== false || report.leftoverVendorThread !== false) {
+    fail("Packaged smoke created chat pollution");
+  }
+  console.log(
+    JSON.stringify(
+      {
+        ok: true,
+        platform,
+        artifactDir: packed.artifactDir,
+        files,
+        binary: packed.binary,
+        report,
+      },
+      null,
+      2,
+    ),
+  );
 }
 
-const userData = fs.mkdtempSync(path.join(os.tmpdir(), "workhorse-learning-smoke-"));
-const smokeEnv = { ...process.env };
-delete smokeEnv.WORKHORSE_VOLATILE_CREDENTIALS;
-const result = spawnSync(packed.binary, ["--workhorse-learning-smoke", `--workhorse-user-data=${userData}`], {
-  encoding: "utf8",
-  timeout: 60_000,
-  env: smokeEnv,
-});
-const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-const jsonLine = output
-  .split(/\n/)
-  .map((line) => line.trim())
-  .filter(Boolean)
-  .reverse()
-  .find((line) => line.startsWith("{") && line.includes("probe"));
-if (!jsonLine) fail(`Packaged smoke produced no JSON report.\n${output}\nexit=${result.status}`);
-const report = JSON.parse(jsonLine);
-const required = ["ok", "inserted", "survivedRestart", "compiled", "retrieved", "exported", "purged"];
-for (const key of required) {
-  if (!report[key]) fail(`Packaged smoke failed ${key}: ${jsonLine}`);
-}
-if (report.createdWorkhorseChat !== false || report.leftoverVendorThread !== false) {
-  fail("Packaged smoke created chat pollution");
-}
-console.log(
-  JSON.stringify(
-    {
-      ok: true,
-      platform,
-      artifactDir: packed.artifactDir,
-      files,
-      binary: packed.binary,
-      report,
-    },
-    null,
-    2,
-  ),
-);
+if (
+  process.argv[1] &&
+  fs.existsSync(process.argv[1]) &&
+  fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))
+) runSmoke();

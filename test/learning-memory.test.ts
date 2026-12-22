@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { nativeMacArtifactDir } from "../scripts/learning-packaged-smoke.mjs";
 import { learningDatabasePath, learningInboundPath, usesHomePath } from "../src/lib/learning-paths";
 import {
   appendInboundJsonl,
@@ -124,6 +125,21 @@ test("packaged learning smoke follows the branded app binary", () => {
   const packagedSmoke = release.indexOf("- name: Packaged learning smoke");
   assert.ok(buildInstaller >= 0);
   assert.ok(packagedSmoke > buildInstaller);
+});
+
+test("packaged smoke selects only the runnable Mac architecture", () => {
+  const release = path.join(ROOT, "release");
+  const arm = path.join(release, "mac-arm64");
+  const intel = path.join(release, "mac");
+  const alternateIntel = path.join(release, "mac-x64");
+  const all = new Set([arm, intel, alternateIntel]);
+  const exists = (candidate: fs.PathLike) => all.has(String(candidate));
+  assert.equal(nativeMacArtifactDir(release, "arm64", exists), arm);
+  assert.equal(nativeMacArtifactDir(release, "x64", exists), intel);
+  assert.equal(nativeMacArtifactDir(release, "x64", (candidate) => candidate === alternateIntel), alternateIntel);
+  assert.equal(nativeMacArtifactDir(release, "x64", (candidate) => candidate === arm), null);
+  assert.equal(nativeMacArtifactDir(release, "arm64", (candidate) => candidate === intel), null);
+  assert.equal(nativeMacArtifactDir(release, "unknown", exists), null);
 });
 
 test("redaction strips keys, tokens, env, and keychain text", () => {
@@ -704,10 +720,14 @@ test("eval contract and packaged smoke script exist for both OS gates", () => {
   assert.ok(pkg.scripts[contract.packagedSmokeCommand]);
   assert.ok(pkg.scripts[contract.sqliteProbeCommand]);
   assert.match(ci, /windows-latest/);
-  // Both Mac jobs run on macos-15 (the check job keeps its branch-protection
-  // context `check (macos-latest)` while running on macos-15).
+  // Keep both Mac check names stable while using the standard Intel pool.
   assert.match(ci, /name: check \(\$\{\{ matrix\.label \}\}\)/);
-  assert.ok((ci.match(/os: macos-15/g) ?? []).length >= 2);
+  assert.match(ci, /- label: macos-latest\n\s+os: macos-15-intel\n/);
+  assert.match(ci, /name: packaged-smoke \(\$\{\{ matrix\.label \}\}, \$\{\{ matrix\.pack \}\}, \$\{\{ matrix\.platform \}\}\)/);
+  assert.match(ci, /- label: macos-15\n\s+os: macos-15-intel\n\s+pack: pack:mac\n/);
+  assert.equal((ci.match(/^\s+os: macos-15-intel$/gm) ?? []).length, 2);
+  const release = fs.readFileSync(path.join(ROOT, ".github", "workflows", "release.yml"), "utf8");
+  assert.match(release, /^\s+- os: macos-15-intel\n\s+script: package:mac$/m);
   assert.match(ci, /pack:win/);
   assert.match(ci, /pack:mac/);
   assert.match(fs.readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8"), /workhorse-learning-smoke/);

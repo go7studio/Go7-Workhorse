@@ -8,6 +8,13 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.33](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.32...v0.8.33) (2026-12-22)
+
+
+### Bug Fixes
+
+* keep Grok subscription quota unknown when billing omits usage ([3c68147](https://github.com/go7studio/Go7-Workhorse/commit/3c681473dd8c456ff6f50eaa8d8afe69ac77492f))
+
 ## [0.8.32](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.31...v0.8.32) (2026-12-20)
 
 

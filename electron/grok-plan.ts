@@ -35,7 +35,7 @@ function numberVal(value: unknown): number {
 }
 
 function productLabel(product: string): string {
-  if (product === "GrokBuild") return "Build";
+  if (product === "GrokBuild" || product === "PRODUCT_GROK_BUILD") return "Build";
   if (product === "GrokChat") return "Chat";
   if (product === "GrokImagine") return "Imagine";
   if (product === "GrokVoice") return "Voice";
@@ -43,22 +43,18 @@ function productLabel(product: string): string {
   return product.replace(/^Grok/, "") || product;
 }
 
-function weeklyPeriod(config: Record<string, unknown>, periodRaw: Record<string, unknown>): boolean {
-  const type = String(periodRaw.type ?? config.billingCycle ?? "");
-  return /week/i.test(type);
-}
-
 function usedFromRemaining(remaining: number | undefined): number | undefined {
   if (remaining === undefined) return undefined;
   return Math.min(100, Math.max(0, 100 - remaining));
 }
 
-function usedFromOnDemand(config: Record<string, unknown>): number | undefined {
-  const used = readPercent(config.onDemandUsed);
-  const cap = readPercent(config.onDemandCap);
-  // Cap 0 is "no on-demand pool" on unified SuperGrok, not a spent week.
-  if (used === undefined || cap === undefined || cap <= 0) return undefined;
-  return Math.min(100, Math.max(0, (used / cap) * 100));
+function usedFromLegacyIncludedCredits(config: Record<string, unknown>): number | undefined {
+  const used = readPercent(config.used);
+  const limit = readPercent(config.monthlyLimit);
+  // The CLI billing schema documents these as the older included-credit
+  // counters. The separate on-demand cap and usage do not meter this pool.
+  if (used === undefined || used < 0 || limit === undefined || limit <= 0) return undefined;
+  return Math.min(100, (used / limit) * 100);
 }
 
 function productUsed(row: Record<string, unknown>): number | undefined {
@@ -69,9 +65,19 @@ function productUsed(row: Record<string, unknown>): number | undefined {
   );
 }
 
-export function parseGrokPlanUsage(raw: unknown): GrokPlanUsage | undefined {
+function billingConfig(raw: unknown): Record<string, unknown> {
   const root = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const config = root.config && typeof root.config === "object" ? (root.config as Record<string, unknown>) : root;
+  return root.config && typeof root.config === "object" ? (root.config as Record<string, unknown>) : root;
+}
+
+function billingReset(config: Record<string, unknown>): string | undefined {
+  const period = config.currentPeriod as { end?: unknown } | undefined;
+  if (typeof period?.end === "string") return period.end;
+  return typeof config.billingPeriodEnd === "string" ? config.billingPeriodEnd : undefined;
+}
+
+export function parseGrokPlanUsage(raw: unknown): GrokPlanUsage | undefined {
+  const config = billingConfig(raw);
   const periodRaw =
     config.currentPeriod && typeof config.currentPeriod === "object"
       ? (config.currentPeriod as Record<string, unknown>)
@@ -85,11 +91,12 @@ export function parseGrokPlanUsage(raw: unknown): GrokPlanUsage | undefined {
       const product = typeof row.product === "string" ? row.product : "";
       if (!product) continue;
       const usagePercent = productUsed(row);
-      if (product === "GrokBuild" && usagePercent !== undefined) buildUsed = usagePercent;
+      if (usagePercent === undefined) continue;
+      if (product === "GrokBuild" || product === "PRODUCT_GROK_BUILD") buildUsed = usagePercent;
       products.push({
         product,
         label: productLabel(product),
-        usagePercent: usagePercent ?? 0,
+        usagePercent,
       });
     }
   }
@@ -104,24 +111,17 @@ export function parseGrokPlanUsage(raw: unknown): GrokPlanUsage | undefined {
       config.remaining_percent ??
       config.credit_remaining_percent,
   );
-  // Spent leftover is remaining: 0 (or used: 100 / GrokBuild 100 / on-demand
-  // exhausted). An omitted percent is 0 used only when the weekly window itself
-  // is present (fresh reset). A 0 on-demand cap is not spent.
+  // The CLI exposes creditUsagePercent as optional. A current period, even
+  // directly after reset, neither supplies a percentage nor implies zero use.
   const usedPercent =
     credited ??
     usedFromRemaining(remaining) ??
     buildUsed ??
-    usedFromOnDemand(config) ??
-    (weeklyPeriod(config, periodRaw) ? 0 : undefined);
+    usedFromLegacyIncludedCredits(config);
   if (usedPercent === undefined || !Number.isFinite(usedPercent) || usedPercent < 0) return undefined;
   const type = String(periodRaw.type ?? config.billingCycle ?? "");
   const period = /week/i.test(type) ? "weekly" : /month/i.test(type) ? "monthly" : "unknown";
-  const resetsAt =
-    typeof periodRaw.end === "string"
-      ? periodRaw.end
-      : typeof config.billingPeriodEnd === "string"
-        ? config.billingPeriodEnd
-        : undefined;
+  const resetsAt = billingReset(config);
   const clamped = Math.min(100, Math.max(0, usedPercent));
   return {
     usedPercent: clamped,
@@ -166,7 +166,12 @@ export async function fetchGrokPlanUsage(input: GrokPlanFetchInput = {}): Promis
       child.stdin.end();
       stopProcessGroup(child);
       const plan = parseGrokPlanUsage(raw);
-      resolve(plan ? { ...plan, observedAt: new Date(input.now ?? Date.now()).toISOString() } : undefined);
+      // A successful billing reply with a period but no usage is authoritative
+      // about the missing meter. Clear a cached number, including a prior week.
+      // Transport failures have no period and keep the last observation.
+      const reset = billingReset(billingConfig(raw));
+      resolve(plan ? { ...plan, observedAt: new Date(input.now ?? Date.now()).toISOString() }
+        : reset && Number.isFinite(Date.parse(reset)) ? null : undefined);
     }
     function send(message: object): void {
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);

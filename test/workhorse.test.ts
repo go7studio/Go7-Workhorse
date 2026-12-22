@@ -3764,6 +3764,7 @@ test("parseGrokPlanUsage reads weekly SuperGrok pool remaining", () => {
   assert.equal(plan?.leftPercent, 83);
   assert.equal(plan?.period, "weekly");
   assert.equal(plan?.products[0]?.label, "Build");
+  assert.equal(plan?.products.length, 1, "a missing product percentage stays unknown");
   assert.match(readFileSync(path.join(ROOT, "src", "ui", "UsagePane.tsx"), "utf8"), /leftPercent/);
 
   const spent = parseGrokPlanUsage({
@@ -3813,11 +3814,16 @@ test("parseGrokPlanUsage reads weekly SuperGrok pool remaining", () => {
   );
   const spentVal = parseGrokPlanUsage({ config: { creditRemainingPercent: { val: 0 } } });
   assert.equal(spentVal?.leftPercent, 0);
-  const spentOnDemand = parseGrokPlanUsage({
-    config: { onDemandUsed: { val: 10 }, onDemandCap: { val: 10 } },
+  const spentLegacyIncluded = parseGrokPlanUsage({
+    config: { used: { val: 10 }, monthlyLimit: { val: 10 } },
   });
-  assert.equal(spentOnDemand?.usedPercent, 100);
-  assert.equal(spentOnDemand?.leftPercent, 0);
+  assert.equal(spentLegacyIncluded?.usedPercent, 100);
+  assert.equal(spentLegacyIncluded?.leftPercent, 0);
+  assert.equal(
+    parseGrokPlanUsage({ config: { onDemandUsed: { val: 10 }, onDemandCap: { val: 10 } } }),
+    undefined,
+    "the on-demand balance does not describe the included pool",
+  );
   assert.equal(
     parseGrokPlanUsage({ config: { onDemandUsed: { val: 0 }, onDemandCap: { val: 0 } } }),
     undefined,
@@ -3825,6 +3831,10 @@ test("parseGrokPlanUsage reads weekly SuperGrok pool remaining", () => {
   );
   assert.equal(parseGrokPlanUsage({}), undefined, "missing leftover stays unknown");
   assert.equal(parseGrokPlanUsage({ config: {} }), undefined);
+  const currentPeriod = { type: "USAGE_PERIOD_TYPE_WEEKLY", start: "2026-12-22T13:53:32Z", end: "2026-12-29T13:53:32Z" };
+  assert.equal(parseGrokPlanUsage({ config: { currentPeriod, onDemandCap: { val: 0 }, onDemandUsed: { val: 0 }, prepaidBalance: { val: 0 } } }), undefined);
+  assert.equal(parseGrokPlanUsage({ config: { currentPeriod, creditUsagePercent: 0 } })?.leftPercent, 100);
+  assert.equal(parseGrokPlanUsage({ config: { currentPeriod, productUsage: [{ product: "PRODUCT_GROK_BUILD", usagePercent: 15 }] } })?.leftPercent, 85);
 });
 
 test("parseCodexPlanUsage reads weekly leftover the same way as SuperGrok", () => {

@@ -334,6 +334,19 @@ test("Grok plan RPC errors and missing billing remain unknown with no retry", as
   }
 });
 
+test("Grok plan drops a cached reading when the current period has no usage amount", async () => {
+  const { input, vendor } = grokBillingInput((message, current) => {
+    if (message.method !== "_x.ai/billing") return false;
+    current.send({ id: message.id, result: { config: {
+      currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", start: "2026-12-22T13:53:32Z", end: "2026-12-29T13:53:32Z" },
+      onDemandCap: { val: 0 }, onDemandUsed: { val: 0 }, prepaidBalance: { val: 0 },
+    } } });
+    return true;
+  });
+  assert.equal(await fetchGrokPlanUsage(input), null);
+  assert.equal(vendor.seen.filter((message) => message.method === "_x.ai/billing").length, 1);
+});
+
 test("Grok plan times out and closes a nonanswering CLI", async () => {
   const { input, vendor } = grokBillingInput((message) => message.method === "_x.ai/billing");
   input.timeoutMs = 10;

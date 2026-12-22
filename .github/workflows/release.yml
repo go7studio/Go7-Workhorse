@@ -89,7 +89,9 @@ jobs:
           # signing keychain at set-key-partition-list ("SecKeychainUnlock:
           # passphrase incorrect"). The 0.6.55 cut signed on the 20260728
           # image with the same electron-builder. Revisit when either moves.
-          - os: macos-15
+          # The standard Intel runner avoids the arm64 pool's recurring queue
+          # timeouts. The Mac build still produces and signs both architectures.
+          - os: macos-15-intel
             script: package:mac
             # Both Apple silicon and Intel. The glob has to keep the arch
             # suffix in view or it collects one dmg and Intel Macs get nothing.

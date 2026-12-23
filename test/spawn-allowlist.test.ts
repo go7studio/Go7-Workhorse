@@ -8,10 +8,13 @@ import { normalizeSession } from "../src/lib/session";
 import {
   filterCandidatesBySpawnAllowlist,
   filterCatalogBySpawnAllowlist,
+  intersectSpawnAllowlists,
   isGrokBotCustom,
   normalizeSpawnAllowlist,
   orchestrateChipLabel,
+  resolveRequestedSpawnAllowlist,
   rootSessionOf,
+  selectOnlySpawnAllowlistTarget,
   spawnAllowlistBlockedError,
   spawnAllowlistForCaller,
   spawnAllowlistIdForCatalogRow,
@@ -19,8 +22,10 @@ import {
   spawnAllowlistNames,
   spawnIdentityAllowed,
   spawnPickerRows,
+  spawnSpecAllowed,
   spawnSpecDisplayName,
   toggleSpawnAllowlistId,
+  toggleSpawnAllowlistTarget,
 } from "../src/lib/spawn-allowlist";
 import { DEFAULT_SETTINGS } from "../src/lib/settings";
 import { withCrewModeHint } from "../src/lib/workhorse-rules";
@@ -205,4 +210,116 @@ test("the composer gear and spawn gate are wired, and new chats do not copy the 
 test("Session persists spawnAllowlist on the type", () => {
   const sample: Pick<Session, "spawnAllowlist"> = { spawnAllowlist: ["grok"] };
   assert.deepEqual(sample.spawnAllowlist, ["grok"]);
+});
+
+test("model-scoped custom bot allowlist targets DeepSeek-Flash without leaking MiniMax siblings", () => {
+  const miniMaxSettings = {
+    ...DEFAULT_SETTINGS,
+    llms: {
+      ...DEFAULT_SETTINGS.llms,
+      grok: { connected: true },
+      claude: { connected: true },
+    },
+    customBots: [
+      bot("mm", "MiniMax M3", {
+        baseUrl: "https://api.minimax.io/v1",
+        model: "MiniMax-M3",
+      }),
+    ],
+  };
+
+  assert.deepEqual(normalizeSpawnAllowlist(["bot:mm:DeepSeek-Flash"]), ["bot:mm:DeepSeek-Flash"]);
+  const persisted = normalizeSession({
+    id: "sess_ds",
+    projectId: null,
+    provider: "custom",
+    model: "DeepSeek-Flash",
+    customBotId: "mm",
+    title: "Rim Patrol",
+    mode: "ask",
+    sandbox: "off",
+    status: "idle",
+    messages: [],
+    contextUsed: 0,
+    spawnAllowlist: ["bot:mm:DeepSeek-Flash"],
+  });
+  assert.deepEqual(persisted?.spawnAllowlist, ["bot:mm:DeepSeek-Flash"]);
+
+  const candidates: Array<Pick<RoutingCandidate, "provider" | "model" | "customBotId">> = [
+    { provider: "claude", model: "opus" },
+    { provider: "custom", model: "MiniMax-M3", customBotId: "mm" },
+    { provider: "custom", model: "MiniMax-M4", customBotId: "mm" },
+    { provider: "custom", model: "DeepSeek-Flash", customBotId: "mm" },
+  ];
+  assert.deepEqual(
+    filterCandidatesBySpawnAllowlist(candidates, ["bot:mm:DeepSeek-Flash"]).map((c) => c.model),
+    ["DeepSeek-Flash"],
+  );
+  assert.equal(spawnSpecAllowed(["bot:mm:DeepSeek-Flash"], { provider: "custom", customBotId: "mm", model: "DeepSeek-Flash" }), true);
+  assert.equal(spawnSpecAllowed(["bot:mm:DeepSeek-Flash"], { provider: "custom", customBotId: "mm", model: "MiniMax-M3" }), false);
+  assert.equal(spawnSpecAllowed(["bot:mm:DeepSeek-Flash"], { provider: "custom", customBotId: "mm", model: "MiniMax-M4" }), false);
+
+  const catalog: Array<Pick<DeskCallRow, "id" | "provider" | "kind" | "name">> = [
+    { id: "claude", provider: "claude", kind: "vendor", name: "Claude" },
+    { id: "bot:mm", provider: "custom", kind: "custom", name: "MiniMax M3" },
+  ];
+  assert.deepEqual(
+    filterCatalogBySpawnAllowlist(catalog, ["bot:mm:DeepSeek-Flash"]).map((r) => r.id),
+    ["bot:mm"],
+  );
+
+  assert.deepEqual(
+    intersectSpawnAllowlists(["bot:mm"], ["bot:mm:DeepSeek-Flash"]),
+    { allowlist: ["bot:mm:DeepSeek-Flash"] },
+  );
+  assert.deepEqual(
+    intersectSpawnAllowlists(["bot:mm:MiniMax-M3"], ["bot:mm:DeepSeek-Flash"]),
+    { allowlist: [], empty: true },
+  );
+  assert.deepEqual(
+    spawnAllowlistForCaller(
+      [
+        { id: "root", parentId: undefined, spawnAllowlist: ["bot:mm"] },
+        { id: "child", parentId: "root", spawnAllowlist: ["bot:mm:DeepSeek-Flash"] },
+      ],
+      "child",
+    ),
+    ["bot:mm:DeepSeek-Flash"],
+  );
+
+  assert.deepEqual(
+    resolveRequestedSpawnAllowlist({ allowedBots: ["DeepSeek V4.1 Flash"] }, miniMaxSettings),
+    { allowlist: ["bot:mm:DeepSeek-Flash"] },
+  );
+  assert.deepEqual(
+    resolveRequestedSpawnAllowlist({ allowedBots: ["DeepSeek-Flash"] }, miniMaxSettings),
+    { allowlist: ["bot:mm:DeepSeek-Flash"] },
+  );
+  assert.deepEqual(
+    spawnAllowlistNames(["bot:mm:DeepSeek-Flash"], miniMaxSettings),
+    ["DeepSeek V4.1 Flash"],
+  );
+  assert.equal(
+    spawnSpecDisplayName({ provider: "custom", customBotId: "mm", model: "DeepSeek-Flash" }, miniMaxSettings),
+    "DeepSeek V4.1 Flash",
+  );
+
+  const rows = spawnPickerRows(miniMaxSettings);
+  assert.deepEqual(rows.map((r) => r.id), ["grok", "claude", "bot:mm"]);
+  assert.deepEqual(
+    rows.find((r) => r.id === "bot:mm")?.models?.map((m) => m.id),
+    ["bot:mm:MiniMax-M3", "bot:mm:MiniMax-M4", "bot:mm:DeepSeek-Flash"],
+  );
+  assert.deepEqual(
+    selectOnlySpawnAllowlistTarget("bot:mm:DeepSeek-Flash", rows),
+    ["bot:mm:DeepSeek-Flash"],
+  );
+  assert.deepEqual(
+    toggleSpawnAllowlistTarget(undefined, "bot:mm:MiniMax-M3", rows),
+    ["grok", "claude", "bot:mm:MiniMax-M4", "bot:mm:DeepSeek-Flash"],
+  );
+  assert.equal(
+    toggleSpawnAllowlistTarget(["grok", "claude", "bot:mm:MiniMax-M4", "bot:mm:DeepSeek-Flash"], "bot:mm:MiniMax-M3", rows),
+    undefined,
+  );
 });

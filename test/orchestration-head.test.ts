@@ -190,7 +190,7 @@ test("after reaches the desk from both spawn doors and holds the row as queued",
   assert.match(store, /deferTo: waitingOn\.map\(\(item\) => item\.id\)/, "a queue accepts a path held only by the worker it waits on");
   assert.match(store, /predecessorStillWaiting\(seen, seen\)/);
   assert.match(store, /predecessorStillWaiting\(item\.run, afterSeen\.get\(item\.id\)\)/);
-  assert.match(store, /cursorGrokLock\?\.provider \?\? routeDecision\?\.provider \?\? payload\.provider/);
+  assert.match(store, /cursorGrokLock\?\.provider \?\?\s*lockedCandidate\?\.provider \?\?\s*routeDecision\?\.provider/);
 });
 
 test("Cursor Grok with a space locks Cursor, and grok-4.7 alone may still compete", () => {

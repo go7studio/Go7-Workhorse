@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { sidebarKeepsChat } from "../src/lib/chats";
 import { nestProjectChats } from "../src/lib/lineup";
-import { formatChatSidebar } from "../src/lib/session";
+import { brainCaption, customBotDisplayLabel, formatChatSidebar } from "../src/lib/session";
 import { crewDotKind, workerSidebarLabel } from "../src/ui/ChatRow";
 import { DEFAULT_SETTINGS, normalizeRouting } from "../src/lib/settings";
 import { shouldAutoRouteSpawn } from "../src/lib/subagents";
@@ -268,4 +268,64 @@ test("the desk routes a spawn unless the orchestrator names a bot, and picks eff
   assert.match(store, /effort: spawnEffortFor\(\{/);
   assert.match(store, /requested: requestedEffort/);
   assert.match(store, /reused: reusedWorker\?\.effort/);
+});
+
+test("custom multi-model bots display the running model instead of a stale slot name", () => {
+  const miniMaxSlot = {
+    id: "bot_mm",
+    name: "MiniMax M3",
+    color: "#ff9f0a",
+    baseUrl: "https://api.minimax.io/v1",
+    model: "MiniMax-M3",
+    apiKey: "k",
+    api: "openai-completions" as const,
+    contextWindow: 1_000_000,
+    createdAt: 1,
+  };
+  const plainMiniMax = { ...miniMaxSlot, id: "bot_plain", name: "MiniMax" };
+
+  assert.equal(customBotDisplayLabel(miniMaxSlot, "DeepSeek-Flash"), "DeepSeek V4.1 Flash");
+  assert.equal(customBotDisplayLabel(miniMaxSlot, "MiniMax-M4"), "MiniMax M4");
+  assert.equal(customBotDisplayLabel(miniMaxSlot, "MiniMax-M3"), "MiniMax M3");
+  assert.equal(customBotDisplayLabel(plainMiniMax, "MiniMax-M3"), "MiniMax");
+
+  assert.equal(
+    brainCaption({ provider: "custom", model: "DeepSeek-Flash", customBotId: "bot_mm" }, [miniMaxSlot]).name,
+    "DeepSeek V4.1 Flash",
+  );
+  assert.equal(
+    brainCaption({ provider: "custom", model: "MiniMax-M3", customBotId: "bot_plain" }, [plainMiniMax]).name,
+    "MiniMax",
+  );
+  assert.equal(
+    formatChatSidebar({
+      provider: "custom",
+      model: "DeepSeek-Flash",
+      effort: "medium",
+      mode: "always-approve",
+      botName: customBotDisplayLabel(miniMaxSlot, "DeepSeek-Flash"),
+    }),
+    "DeepSeek V4.1 Flash · Medium",
+  );
+  assert.equal(
+    workerSidebarLabel(
+      {
+        id: "w1",
+        projectId: null,
+        provider: "custom",
+        model: "DeepSeek-Flash",
+        customBotId: "bot_mm",
+        effort: "medium",
+        title: "Wren",
+        mode: "always-approve",
+        sandbox: "off",
+        status: "idle",
+        messages: [],
+        contextUsed: 0,
+      },
+      customBotDisplayLabel(miniMaxSlot, "DeepSeek-Flash"),
+    ),
+    "DeepSeek V4.1 Flash · Medium · Always",
+  );
+  assert.match(read("src/ui/ChatRow.tsx"), /customBotDisplayLabel\(bot, session\.model\)/);
 });

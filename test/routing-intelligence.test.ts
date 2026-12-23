@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  candidatesNamedBy,
   chooseRoutingDecision,
   deepseekTextOnly,
   inferRoutingTier,
@@ -483,10 +484,87 @@ test("Fable leftover is the extra pool, not the shared Claude week", () => {
 test("MiniMax DeepSeek-Flash stays multimodal and matches explicit spawn model names", () => {
   assert.equal(deepseekTextOnly("DeepSeek-Flash"), false);
   assert.equal(deepseekTextOnly("deepseek-v4-flash-0731"), true);
-  assert.equal(routingProfileForModel("custom", "DeepSeek-Flash").inputs.images, true);
+  const flashProfile = routingProfileForModel("custom", "DeepSeek-Flash");
+  assert.equal(flashProfile.inputs.images, true);
+  assert.equal(flashProfile.speed >= 5, true);
+  assert.equal(flashProfile.cost <= 1, true);
   assert.equal(userLockedSpawnModel([{ role: "user", text: "ask MiniMax M4 to check this" }]), "MiniMax-M4");
   assert.equal(userLockedSpawnModel([{ role: "user", text: "run MiniMax-M4" }]), "MiniMax-M4");
   assert.equal(userLockedSpawnModel([{ role: "user", text: "call DeepSeek Flash v4.1" }]), "DeepSeek-Flash");
   assert.equal(userLockedSpawnModel([{ role: "user", text: "run DeepSeek-Flash" }]), "DeepSeek-Flash");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use deepseek flash v4.1" }]), "DeepSeek-Flash");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "use only deepseek flash v4.1" }]), "DeepSeek-Flash");
+  assert.equal(
+    userLockedSpawnModel([{ role: "user", text: "wait you started calling via DGX SPARK but I only want you on Minimax Deepseek V4.1 Flahs" }]),
+    "DeepSeek-Flash",
+  );
+  assert.equal(
+    userLockedSpawnModel([
+      { role: "user", text: "ONLY use deepseek flash v4.1" },
+      { role: "assistant", text: "Pinned to DeepSeek V4.1 Flash." },
+      { role: "user", text: "continue and check rimpatrol" },
+    ]),
+    "DeepSeek-Flash",
+  );
+  assert.equal(
+    userLockedSpawnModel([
+      { role: "user", text: "ONLY use deepseek flash v4.1" },
+      { role: "assistant", text: "Pinned." },
+      { role: "user", text: "use auto again" },
+    ]),
+    undefined,
+  );
+  assert.equal(
+    userLockedSpawnModel([
+      { role: "user", text: "ONLY use deepseek flash v4.1" },
+      { role: "assistant", text: "Pinned." },
+      { role: "user", text: "now use MiniMax M4" },
+    ]),
+    "MiniMax-M4",
+  );
   assert.notEqual(userLockedSpawnModel([{ role: "user", text: "run deepseek-v4-flash-0731" }]), "DeepSeek-Flash");
+  assert.notEqual(userLockedSpawnModel([{ role: "user", text: "use deepseek-v4-flash-0731" }]), "DeepSeek-Flash");
+
+  const candidates: RoutingCandidate[] = [
+    {
+      provider: "custom",
+      model: "MiniMax-M3",
+      customBotId: "bot_mm",
+      label: "MiniMax M3 · MiniMax-M3",
+      connected: true,
+      profile: routingProfileForModel("custom", "MiniMax-M3"),
+    },
+    {
+      provider: "custom",
+      model: "MiniMax-M4",
+      customBotId: "bot_mm",
+      label: "MiniMax M3 · MiniMax-M4",
+      connected: true,
+      profile: routingProfileForModel("custom", "MiniMax-M4"),
+    },
+    {
+      provider: "custom",
+      model: "DeepSeek-Flash",
+      customBotId: "bot_mm",
+      label: "MiniMax M3 · DeepSeek-Flash",
+      connected: true,
+      profile: routingProfileForModel("custom", "DeepSeek-Flash"),
+    },
+    {
+      provider: "custom",
+      model: "deepseek-v4-flash-0731",
+      customBotId: "bot_spark",
+      label: "DGX Spark · deepseek-v4-flash-0731",
+      connected: true,
+      profile: routingProfileForModel("custom", "deepseek-v4-flash-0731"),
+    },
+  ];
+  assert.deepEqual(
+    candidatesNamedBy(candidates, { model: "DeepSeek-Flash" }).map((row) => `${row.customBotId}:${row.model}`),
+    ["bot_mm:DeepSeek-Flash"],
+  );
+  assert.deepEqual(
+    candidatesNamedBy(candidates, { model: "DeepSeek V4.1 Flash" }).map((row) => `${row.customBotId}:${row.model}`),
+    ["bot_mm:DeepSeek-Flash"],
+  );
 });

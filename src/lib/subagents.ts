@@ -4,7 +4,7 @@ import { crewTurnInFlight } from "./crew-live";
 import { isGrokBotModel, isGrokBotName, isGrokBotUrl } from "./custom-http-identity";
 import { uid } from "./id";
 import { cursorUsageLane } from "./cursor-lane";
-import { defaultModel, findChoice, findChoiceOnProvider, modelsFor, normalizeModelId, parseEffort, withEffort } from "./models";
+import { defaultModel, findChoice, findChoiceOnProvider, modelName, modelsFor, normalizeModelId, parseEffort, withEffort } from "./models";
 import type { RoutingCandidate } from "./routing";
 import { routingModelFamily, spawnModelFamilyKey } from "./routing";
 import { findSession, type SessionSnapshot } from "./session-bridge";
@@ -1024,30 +1024,109 @@ export function lockedCursorGrokSpawn(model: unknown): { provider: "cursor"; mod
   return { provider: "cursor", model: "grok-4.7-high" };
 }
 
+const GENERIC_USE_MODEL_WORDS = new Set([
+  "auto",
+  "all",
+  "any",
+  "only",
+  "just",
+  "strictly",
+  "exclusively",
+  "always",
+  "the",
+  "this",
+  "that",
+  "your",
+  "them",
+  "those",
+  "these",
+  "a",
+  "an",
+  "workhorse",
+  "orchestrate",
+  "mission",
+  "debug",
+  "fast",
+  "quick",
+  "deep",
+  "balanced",
+  "high",
+  "medium",
+  "low",
+  "off",
+  "minimax",
+  "deepseek",
+  "local",
+  "custom",
+  "model",
+  "models",
+  "bot",
+  "bots",
+]);
+
+const SPAWN_MODEL_LOCK_CUE =
+  /\b(?:only|strictly|exclusively|always|pin(?:ned)?|lock(?:ed)?|stick\s+to|stay\s+on|don'?t\s+switch|do\s+not\s+switch|never\s+use|stop\s+using)\b/i;
+
+const SPAWN_MODEL_UNLOCK_CUE =
+  /\b(?:use\s+auto|auto[\s-]*route|all\s+bots|any\s+bot|unlock\s+(?:the\s+)?model|stop\s+locking|back\s+to\s+auto|no\s+longer\s+lock)\b/i;
+
+function extractExplicitSpawnModel(text: string): string | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  // Exact dated local DeepSeek checkpoint (e.g. deepseek-v4-flash-0731) must
+  // match before the MiniMax "DeepSeek-Flash" patterns so it never conflates.
+  const localDeepseek = lower.match(/\b(deepseek[\s_-]*v4[\s_-]*flash[\s_-]*\d{4,})\b/i);
+  if (localDeepseek) {
+    return localDeepseek[1]!.replace(/[\s_]+/g, "-");
+  }
+  // "Cursor Grok" and "cursor grok 4.7" name Cursor's model. grok-4.7
+  // with a hyphen and no Cursor word does not, and may still compete.
+  if (/\bcursor[\s-]+grok\b/i.test(trimmed)) return "cursor-grok-4.7";
+  if (/\bgpt-5\.6-(sol|terra|luna)\b/i.test(lower)) return lower.match(/\bgpt-5\.6-(sol|terra|luna)\b/i)![0];
+  if (/\bgrok-4\.[567]\b/i.test(lower)) return lower.match(/\bgrok-4\.[567]\b/i)![0];
+  if (/\bminimax[\s-]+m4\b/i.test(lower)) return "MiniMax-M4";
+  if (/\bminimax[\s-]+m3\b/i.test(lower)) return "MiniMax-M3";
+  if (
+    /\bdeepseek-flash\b/i.test(lower) ||
+    /\bdeepseek[\s-]+(?:flas?h|flahs)(?![\s_-]*\d{4,})(?:\s+v?4(?:\.1)?)?\b/i.test(lower) ||
+    /\bdeepseek[\s-]+v?4\.1(?:[\s-]+(?:flas?h|flahs)(?:\s+1214)?)?\b/i.test(lower) ||
+    /\bminimax[\s-]+deepseek(?:\s+v?4(?:\.1)?)?(?:\s+(?:flas?h|flahs))?\b/i.test(lower)
+  ) {
+    return "DeepSeek-Flash";
+  }
+  if (/\bcomposer[\d.-]*/i.test(lower)) return trimmed.match(/\bcomposer[\d.-]*/i)![0];
+  const useModel =
+    trimmed.match(/\buse\s+(?:(?:only|just|strictly|exclusively)\s+)?([a-z0-9][a-z0-9._:/-]{2,})\b/i)?.[1] ??
+    trimmed.match(/\bwith\s+([a-z0-9][a-z0-9._:/-]{2,})\b/i)?.[1];
+  if (useModel && !GENERIC_USE_MODEL_WORDS.has(useModel.trim().toLowerCase())) {
+    return useModel.trim();
+  }
+  return undefined;
+}
+
 /** Model name the user explicitly assigned in their ask (not the orchestrator's spawn field). */
 export function userLockedSpawnModel(
   messages: Array<{ role?: string; text?: string; hideUser?: boolean }> | undefined,
 ): string | undefined {
   if (!messages?.length) return undefined;
-  const lastUser = [...messages].reverse().find((item) => item.role === "user" && !item.hideUser && item.text?.trim());
-  const text = lastUser?.text?.trim() ?? "";
-  if (!text) return undefined;
-  // "Cursor Grok" and "cursor grok 4.7" name Cursor's model. grok-4.7
-  // with a hyphen and no Cursor word does not, and may still compete.
-  if (/\bcursor[\s-]+grok\b/i.test(text)) return "cursor-grok-4.7";
-  const lower = text.toLowerCase();
-  const useModel =
-    text.match(/\buse\s+([a-z0-9][a-z0-9._:/-]{2,})\b/i)?.[1] ??
-    text.match(/\bwith\s+([a-z0-9][a-z0-9._:/-]{2,})\b/i)?.[1];
-  if (useModel && !/^(the|a|an|this|that|high|low|medium|auto)$/i.test(useModel)) return useModel.trim();
-  if (/\bgpt-5\.6-(sol|terra|luna)\b/i.test(lower)) return lower.match(/\bgpt-5\.6-(sol|terra|luna)\b/i)![0];
-  if (/\bgrok-4\.[567]\b/i.test(lower)) return lower.match(/\bgrok-4\.[567]\b/i)![0];
-  if (/\bminimax[\s-]+m4\b/i.test(lower)) return "MiniMax-M4";
-  if (/\bminimax[\s-]+m3\b/i.test(lower)) return "MiniMax-M3";
-  if (/\bdeepseek-flash\b/i.test(lower) || /\bdeepseek[\s-]+(?:v?4\.1[\s-]+flash|flash[\s-]+v?4\.1)\b/i.test(lower)) {
-    return "DeepSeek-Flash";
+  const recentUsers = [...messages]
+    .reverse()
+    .filter((item) => item.role === "user" && !item.hideUser && item.text?.trim())
+    .slice(0, 12);
+  for (let index = 0; index < recentUsers.length; index += 1) {
+    const text = recentUsers[index]!.text!.trim();
+    if (SPAWN_MODEL_UNLOCK_CUE.test(text)) return undefined;
+    const explicit = extractExplicitSpawnModel(text);
+    if (index === 0) {
+      if (explicit) return explicit;
+      continue;
+    }
+    if (explicit) {
+      if (SPAWN_MODEL_LOCK_CUE.test(text)) return explicit;
+      return undefined;
+    }
   }
-  if (/\bcomposer[\d.-]*/i.test(lower)) return text.match(/\bcomposer[\d.-]*/i)![0];
   return undefined;
 }
 
@@ -2257,8 +2336,11 @@ function customBotHintModels(bot: CustomBotHint): string[] {
 function approvedModelOnBot(bot: CustomBotHint, rawModel: string): string | undefined {
   const target = rawModel.trim().toLowerCase();
   if (!target) return bot.model;
+  const models = customBotHintModels(bot);
+  const byModel = models.find((item) => item.toLowerCase() === target || modelName("custom", item).toLowerCase() === target);
+  if (byModel) return byModel;
   if (target === bot.id.trim().toLowerCase() || target === bot.name.trim().toLowerCase()) return bot.model;
-  return customBotHintModels(bot).find((item) => item.toLowerCase() === target);
+  return undefined;
 }
 
 /** True when a custom bot is hosted on local/LAN/Tailscale hardware (never Grok Bot). */
@@ -2401,9 +2483,12 @@ function exactCustomBot(bots: CustomBotHint[] | undefined, query: string): Custo
   const lower = query.trim().toLowerCase();
   if (!lower) return undefined;
   return bots?.find((bot) =>
+    customBotHintModels(bot).some(
+      (model) => model.toLowerCase() === lower || modelName("custom", model).toLowerCase() === lower,
+    ),
+  ) ?? bots?.find((bot) =>
     bot.id.toLowerCase() === lower ||
-    bot.name.toLowerCase() === lower ||
-    customBotHintModels(bot).some((model) => model.toLowerCase() === lower),
+    bot.name.toLowerCase() === lower,
   );
 }
 

@@ -211,9 +211,8 @@ import {
   resolveRequestedSpawnAllowlist,
   spawnAllowlistBlockedError,
   spawnAllowlistForCaller,
-  spawnAllowlistIdForSpec,
   spawnAllowlistNames,
-  spawnIdentityAllowed,
+  spawnSpecAllowed,
   spawnSpecDisplayName,
 } from "./spawn-allowlist";
 import {
@@ -456,6 +455,7 @@ import {
   applyVendorTurnIdle,
   brainStamp,
   closeTurnLedgerOnly,
+  customBotDisplayLabel,
   formatChatSidebar,
   normalizeMissionCaps,
   normalizeSession,
@@ -856,7 +856,7 @@ function isLocalCustomTarget(
       const names = [bot.id, `bot:${bot.id}`, bot.name, bot.model, ...(bot.models ?? [])]
         .map((item) => item?.trim().toLowerCase())
         .filter((item): item is string => Boolean(item));
-      return names.includes(query);
+      return names.includes(query) || query.startsWith(`bot:${bot.id.toLowerCase()}:`);
     });
   if (Array.isArray(hint.allowedBots) && hint.allowedBots.length > 0) {
     const allowed = hint.allowedBots
@@ -4421,7 +4421,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               effort: session.effort,
               fastMode: session.fastMode,
               mode: session.mode,
-              botName: activeCustomBot?.name,
+              botName: activeCustomBot ? customBotDisplayLabel(activeCustomBot, session.model) : undefined,
             }),
             model: activeModel,
             preview: chatPreview(working),
@@ -6109,15 +6109,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               callerSession: Session | undefined,
             ) => {
               const allowlist = callerId ? spawnAllowlistForCaller(latestState.sessions, callerId) : undefined;
+              const lockedModel = callerSession ? userLockedSpawnModel(callerSession.messages) : null;
               return {
                 allowlist,
-                narrow: (rows: RoutingCandidate[]) =>
-                  filterLocalHostModelConflicts(
+                narrow: (rows: RoutingCandidate[]) => {
+                  const filtered = filterLocalHostModelConflicts(
                     allowlist ? filterCandidatesBySpawnAllowlist(rows, allowlist) : rows,
                     latestState.settings.customBots,
                     latestState.sessions,
                     callerSession,
-                  ),
+                  );
+                  if (lockedModel) {
+                    const lockedRows = candidatesNamedBy(filtered, { model: lockedModel });
+                    if (lockedRows.length > 0) return lockedRows;
+                  }
+                  return filtered;
+                },
               };
             };
             if (action === "list") {
@@ -7785,7 +7792,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               ? { ...latest.settings, routing: routeSettings }
               : latest.settings;
             const runDraws = orchestrationBench ? measureRunDraws(latest.usage, latest.sessions) : undefined;
-            const routeCandidates = routeSpawn
+            const baseRouteCandidates = routeSpawn
               ? filterLocalHostModelConflicts(
                   filterCandidatesBySpawnAllowlist(
                     constrainRouteCandidatesForSpawn(
@@ -7794,8 +7801,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                         runDraws,
                       ),
                       {
-                        provider: payload.provider,
-                        ...(rankCoordinatorPick ? {} : { model: payload.model }),
+                        provider: userLockedModel && !cursorGrokLock ? undefined : payload.provider,
+                        ...(userLockedModel && !cursorGrokLock
+                          ? { model: userLockedModel }
+                          : rankCoordinatorPick
+                            ? {}
+                            : { model: payload.model }),
                       },
                     ),
                     spawnAllowlist,
@@ -7805,6 +7816,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   caller,
                 )
               : [];
+            const lockedRouteCandidates =
+              userLockedModel && !cursorGrokLock
+                ? candidatesNamedBy(baseRouteCandidates, { model: userLockedModel })
+                : [];
+            const routeCandidates =
+              lockedRouteCandidates.length > 0 ? lockedRouteCandidates : baseRouteCandidates;
             // A coordinator that read the desk (workhorse_find_bots) and named a
             // row keeps it when that row clears the domain bar; otherwise the
             // desk ranks as if nothing was named.
@@ -7940,8 +7957,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             }
             const activeSessions = latest.sessions.filter((item) => !isHiddenSession(item) && !item.archivedAt);
             const evaluateSpawnCandidate = (routeDecision: ReturnType<typeof chooseRoutingDecision>) => {
-              const spawnProvider = cursorGrokLock?.provider ?? routeDecision?.provider ?? payload.provider;
-              const spawnModel = cursorGrokLock?.model ?? routeDecision?.model ?? payload.model;
+              const lockedCandidate =
+                userLockedModel && !cursorGrokLock
+                  ? (routeDecision &&
+                      lockedRouteCandidates.some(
+                        (row) =>
+                          row.provider === routeDecision.provider &&
+                          row.model === routeDecision.model &&
+                          row.customBotId === routeDecision.customBotId,
+                      )
+                      ? routeDecision
+                      : lockedRouteCandidates[0])
+                  : undefined;
+              const spawnProvider =
+                cursorGrokLock?.provider ??
+                lockedCandidate?.provider ??
+                routeDecision?.provider ??
+                (userLockedModel && !cursorGrokLock ? undefined : payload.provider);
+              const spawnModel =
+                cursorGrokLock?.model ??
+                lockedCandidate?.model ??
+                userLockedModel ??
+                routeDecision?.model ??
+                payload.model;
+              const spawnCustomBotId = cursorGrokLock
+                ? undefined
+                : (lockedCandidate?.customBotId ?? routeDecision?.customBotId);
               const selectedTier = routeDecision?.taskTier ?? routeTier ?? deskDepth;
               const resolvedSpec = resolveSpawnSpec(
                 {
@@ -7950,7 +7991,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   description: payload.description,
                   provider: spawnProvider,
                   model: spawnModel,
-                  customBotId: routeDecision?.customBotId,
+                  customBotId: spawnCustomBotId,
                   chat: payload.chat,
                   effort: requestedEffort ?? routeDecision?.effort ?? undefined,
                 },
@@ -8003,12 +8044,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 }),
               };
               const routedWorkerIsRouted = routingDecisionMatchesSpawn(routeDecision, spec);
-              const spawnModelLabel =
-                spec.provider === "custom"
-                  ? [latest.settings.customBots.find((bot) => bot.id === spec.customBotId)?.name, modelName("custom", spec.model)]
-                      .filter(Boolean)
-                      .join(" · ")
-                  : modelName(spec.provider, spec.model);
+              const spawnModelLabel = (() => {
+                if (spec.provider !== "custom") return modelName(spec.provider, spec.model);
+                const bot = latest.settings.customBots.find((item) => item.id === spec.customBotId);
+                const displayName = modelName("custom", spec.model);
+                const botName = bot?.name?.trim() ?? "";
+                if (
+                  bot &&
+                  spec.model.toLowerCase() !== bot.model.toLowerCase() &&
+                  botName.toLowerCase() === modelName("custom", bot.model).toLowerCase()
+                ) {
+                  return displayName;
+                }
+                if (botName && botName.toLowerCase() !== displayName.toLowerCase()) {
+                  return `${botName} · ${displayName}`;
+                }
+                return displayName;
+              })();
               if (resolvedSpec.provider === "gemini") {
                 return {
                   decision: routeDecision,
@@ -8037,7 +8089,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   },
                 };
               }
-              if (!spawnIdentityAllowed(spawnAllowlist, spawnAllowlistIdForSpec(spec))) {
+              if (!spawnSpecAllowed(spawnAllowlist, spec)) {
                 return {
                   decision: routeDecision,
                   reusedWorker,

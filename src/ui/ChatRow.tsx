@@ -4,7 +4,7 @@ import { chatHasRunningBackgroundBrowser } from "../lib/background-browser";
 import { noteSidebarLive, sidebarTalkedAt } from "../lib/chats";
 import type { MissionRowLook } from "../lib/lineup";
 import { clampMenuPosition } from "../lib/edit-menu";
-import { formatChatSidebar } from "../lib/session";
+import { customBotDisplayLabel, formatChatSidebar } from "../lib/session";
 import { shortModeLabel } from "../lib/commands";
 import { effortLabel, modelName } from "../lib/models";
 import { deskInk, vendorAttachedForSession } from "../lib/settings";
@@ -104,6 +104,7 @@ export function ChatRow({
     : undefined;
   const stockLink = session.provider !== "custom" ? desk.settings.llms[session.provider] : undefined;
   const ink = deskInk(session, desk.settings) ?? (desk.parent ? deskInk(desk.parent, desk.settings) : undefined);
+  const displayBotName = bot ? customBotDisplayLabel(bot, session.model) : stockLink?.name;
   const rowLabel = vendorAttachedForSession(session, desk.settings)
     ? formatChatSidebar({
         provider: session.provider,
@@ -111,11 +112,11 @@ export function ChatRow({
         effort: session.effort,
         fastMode: session.fastMode,
         mode: session.mode,
-        botName: bot?.name ?? stockLink?.name,
+        botName: displayBotName,
         routingMode: session.routingMode,
       })
     : "Attach LLM";
-  const workerLabel = workerSidebarLabel(session, bot?.name ?? stockLink?.name);
+  const workerLabel = workerSidebarLabel(session, displayBotName);
   const dotKind = crewDotKind(session, Boolean(mission?.running));
   const waveWord = mission?.word && mission.word !== "Working…" ? mission.word : undefined;
   const link = desk.link;

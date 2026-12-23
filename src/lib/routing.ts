@@ -28,7 +28,7 @@ import { cursorFamilyId, isCursorAutoModel } from "./cursor-catalog";
 import { agyWatchKey } from "./agy-usage";
 import { cursorWatchLane } from "./cursor-lane";
 import { outcomeVerification } from "./learning-policy";
-import { modelsFor, normalizeModelId, withEffort, contextWindowFor } from "./models";
+import { modelsFor, modelName, normalizeModelId, withEffort, contextWindowFor } from "./models";
 import type { WatchPlans, WatchVendorStatus } from "./watch";
 import { compareVersions, deskModelKey, nameGeneration } from "./bot-scores";
 import {
@@ -676,6 +676,11 @@ export function routingProfileForModel(
     base = profile(8, 4, 3, { strengths: CODE });
   } else if (/gpt-5\.[1-3]/.test(slug)) {
     base = profile(7, 4, 3);
+  } else if (slug === "deepseek-flash" || slug === "deepseek-v4.1-flash") {
+    // MiniMax's hosted DeepSeek V4.1 Flash 1214 (multimodal, fast, low cost).
+    // Give it an explicit profile so it isn't buried below MiniMax-M3/M4 on
+    // the generic unrated fallback (6, 3, 3).
+    base = profile(6, 5, 1, { strengths: CODE });
   } else if (deepseekTextOnly(slug)) {
     // V4 Flash 0731, V4 Pro, and the undated V4 slugs are text in, text out.
     // V4.1 Flash and V4 Flash Vision Exp accept images and stay on the
@@ -1590,6 +1595,7 @@ export function candidatesNamedBy(
     if (input.provider && row.provider !== input.provider) return false;
     const id = normalizeModelId(row.provider, row.model).toLowerCase();
     if (id === raw || row.model.toLowerCase() === raw || row.label.toLowerCase() === raw) return true;
+    if (modelName(row.provider, row.model).toLowerCase() === raw) return true;
     if (normalizeModelId(row.provider, raw).toLowerCase() === id) return true;
     return family !== null && routingModelFamily(row) === family;
   });

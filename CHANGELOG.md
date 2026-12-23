@@ -8,6 +8,13 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.35](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.34...v0.8.35) (2026-12-23)
+
+
+### Bug Fixes
+
+* separate MCP handshake and tools/call timeouts and forward abort signal ([#505](https://github.com/go7studio/Go7-Workhorse/issues/505)) ([8baab75](https://github.com/go7studio/Go7-Workhorse/commit/8baab750fb5230e77d7d1930a95f2de375a162b1))
+
 ## [0.8.34](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.33...v0.8.34) (2026-12-23)
 
 

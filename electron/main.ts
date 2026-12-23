@@ -2994,9 +2994,12 @@ app.whenReady().then(async () => {
     const model = (typeof raw.model === "string" ? raw.model.trim() : "") || config.model;
     const botId = typeof raw.customBotId === "string" ? raw.customBotId.trim() : "";
     const bot = botId ? liveSettings.customBots.find((item) => item.id === botId) : undefined;
-    if (!bot || !model) return config;
-    const row = bot.endpoints?.[model];
-    if (!row?.baseUrl?.trim()) return config;
+    if (!bot) return config;
+    const row = model ? bot.endpoints?.[model] : undefined;
+    if (!row?.baseUrl?.trim()) {
+      if (!config.apiKey?.trim()) config.apiKey = botApiKey(bot);
+      return config;
+    }
     const endpoint = customEndpoint(bot, model);
     config.baseUrl = endpoint.baseUrl;
     config.apiKey = endpointApiKey(row, bot, endpoint.baseUrl, config.apiKey);

@@ -479,4 +479,6 @@ test("store custom spawn and prompt guards accept vaulted custom bots via custom
   assert.match(store, /if \(!customBotAttached\(custom\)\)/);
   assert.match(store, /if \(!customBotAttached\(config\) \|\| !spec\.model\?\.trim\(\)\)/);
   assert.doesNotMatch(store, /!config\.baseUrl\?\.trim\(\) \|\| !config\.apiKey\?\.trim\(\) \|\| !spec\.model\?\.trim\(\)/);
+  const main = readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8");
+  assert.match(main, /if \(!row\?\.baseUrl\?\.trim\(\)\) \{\s*if \(!config\.apiKey\?\.trim\(\)\) config\.apiKey = botApiKey\(bot\);\s*return config;/);
 });

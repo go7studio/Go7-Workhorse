@@ -1071,7 +1071,20 @@ const SPAWN_MODEL_LOCK_CUE =
 const SPAWN_MODEL_UNLOCK_CUE =
   /\b(?:use\s+auto|auto[\s-]*route|all\s+bots|any\s+bot|unlock\s+(?:the\s+)?model|stop\s+locking|back\s+to\s+auto|no\s+longer\s+lock)\b/i;
 
-function extractExplicitSpawnModel(text: string): string | undefined {
+const NEGATED_MODEL_CLAUSE =
+  /\b(?:do\s+not|don'?t|never|stop|avoid|exclude|forbid|no\s+longer)\s+(?:use|using|spawn|spawning|call|calling|run|running|pick|picking|route\s+to|switch\s+to|assign\s+to)\b(?:[^.!?\n;—–]|\.(?=\d))*/gi;
+
+const NEGATED_MODEL_MENTION =
+  /\b(?:instead\s+of|rather\s+than|not\s+on|not\s+via|not)\s+(?:the\s+)?(?:minimax[\s-]*(?:m[234](?:\.7)?)?|deepseek[\s-]*(?:v?4(?:\.1)?[\s-]*)?(?:flas?h|flahs)(?:[\s_-]*\d{4,})?|claude[\s-]*(?:opus|sonnet|fable|haiku)[\s-]*[\d.-]+|opus[\s-]*[\d.-]+|sonnet[\s-]*[\d.-]+|fable[\s-]*[\d.-]+|haiku[\s-]*[\d.-]+|gpt[\s-]*[\d.]+(?:[\s-]*(?:sol|terra|luna|astra|mini))?|grok[\s-]*[\d.]+|cursor[\s-]*grok(?:\s*[\d.]+)?|composer[\s-]*[\d.]+|qwen[\s-]*[\w.-]+|dgx[\s-]*spark)/gi;
+
+const POSITIVE_DIRECTIVE_CLAUSE =
+  /\b(?:only|strictly|exclusively|always|pin(?:ned)?\s+to|lock(?:ed)?\s+to|want\s+you\s+on|stick\s+to|stay\s+on)\b(?:[^.!?\n;—–]|\.(?=\d))*/gi;
+
+function stripNegatedModelClauses(text: string): string {
+  return text.replace(NEGATED_MODEL_CLAUSE, " ").replace(NEGATED_MODEL_MENTION, " ");
+}
+
+function matchExplicitSpawnModel(text: string): string | undefined {
   const trimmed = text.trim();
   if (!trimmed) return undefined;
   const lower = trimmed.toLowerCase();
@@ -1084,6 +1097,19 @@ function extractExplicitSpawnModel(text: string): string | undefined {
   // "Cursor Grok" and "cursor grok 4.7" name Cursor's model. grok-4.7
   // with a hyphen and no Cursor word does not, and may still compete.
   if (/\bcursor[\s-]+grok\b/i.test(trimmed)) return "cursor-grok-4.7";
+  // Hosted DeepSeek V4.1 Flash (check before MiniMax-M3/M4 so a phrase like
+  // "MiniMax DeepSeek V4.1 Flash" or "MiniMax M3 · DeepSeek-Flash" resolves here).
+  if (
+    /\bdeepseek-flash\b/i.test(lower) ||
+    /\bdeepseek[\s-]+(?:flas?h|flahs)(?![\s_-]*\d{4,})(?:\s+v?4(?:\.1)?)?\b/i.test(lower) ||
+    /\bdeepseek[\s-]+v?4\.1(?:[\s-]+(?:flas?h|flahs)(?:\s+1214)?)?\b/i.test(lower) ||
+    /\bminimax[\s-]+deepseek(?:\s+v?4(?:\.1)?)?(?:\s+(?:flas?h|flahs))?\b/i.test(lower)
+  ) {
+    return "DeepSeek-Flash";
+  }
+  // MiniMax M4 / M3
+  if (/\bminimax[\s-]+m4\b/i.test(lower)) return "MiniMax-M4";
+  if (/\bminimax[\s-]+m3\b/i.test(lower)) return "MiniMax-M3";
   // Claude sub-models
   if (/\b(?:claude[\s-]+)?opus[\s-]+5[.-]5\b/i.test(lower)) return "claude-opus-5-5";
   if (/\b(?:claude[\s-]+)?opus[\s-]+5\b/i.test(lower)) return "claude-opus-5";
@@ -1105,17 +1131,6 @@ function extractExplicitSpawnModel(text: string): string | undefined {
   // Grok (without "cursor")
   const grokVer = lower.match(/\bgrok[\s-]+4\.([567])\b/i);
   if (grokVer) return `grok-4.${grokVer[1]}`;
-  // MiniMax & hosted DeepSeek V4.1 Flash
-  if (/\bminimax[\s-]+m4\b/i.test(lower)) return "MiniMax-M4";
-  if (/\bminimax[\s-]+m3\b/i.test(lower)) return "MiniMax-M3";
-  if (
-    /\bdeepseek-flash\b/i.test(lower) ||
-    /\bdeepseek[\s-]+(?:flas?h|flahs)(?![\s_-]*\d{4,})(?:\s+v?4(?:\.1)?)?\b/i.test(lower) ||
-    /\bdeepseek[\s-]+v?4\.1(?:[\s-]+(?:flas?h|flahs)(?:\s+1214)?)?\b/i.test(lower) ||
-    /\bminimax[\s-]+deepseek(?:\s+v?4(?:\.1)?)?(?:\s+(?:flas?h|flahs))?\b/i.test(lower)
-  ) {
-    return "DeepSeek-Flash";
-  }
   // Local DGX Spark Qwen 4
   if (/\bqwen[\s-]*4[\s-]+35b[\s-]+a3b\b/i.test(lower)) return "qwen4-35b-a3b";
   // Cursor Composer
@@ -1128,6 +1143,17 @@ function extractExplicitSpawnModel(text: string): string | undefined {
     return useModel.trim();
   }
   return undefined;
+}
+
+function extractExplicitSpawnModel(text: string): string | undefined {
+  const cleaned = stripNegatedModelClauses(text).trim();
+  if (!cleaned) return undefined;
+  const directives = cleaned.match(POSITIVE_DIRECTIVE_CLAUSE) ?? [];
+  for (const clause of directives) {
+    const hit = matchExplicitSpawnModel(clause);
+    if (hit) return hit;
+  }
+  return matchExplicitSpawnModel(cleaned);
 }
 
 /** Model name the user explicitly assigned in their ask (not the orchestrator's spawn field). */

@@ -660,6 +660,31 @@ test("userLockedSpawnModel matches sub-models across Claude, Codex, Grok, Cursor
   assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use DeepSeek Flash v4.1" }]), "DeepSeek-Flash");
   assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use qwen4-35b-a3b" }]), "qwen4-35b-a3b");
   assert.equal(userLockedSpawnModel([{ role: "user", text: "use Cursor Grok 4.7" }]), "cursor-grok-4.7");
+  assert.equal(
+    userLockedSpawnModel([
+      {
+        role: "user",
+        text: "ONLY use DeepSeek V4.1 Flash (DeepSeek-Flash). Do NOT spawn MiniMax-M3, MiniMax-M4, or DGX Spark.",
+      },
+    ]),
+    "DeepSeek-Flash",
+  );
+  assert.equal(
+    userLockedSpawnModel([{ role: "user", text: "Stop using MiniMax M3. ONLY use DeepSeek Flash v4.1." }]),
+    "DeepSeek-Flash",
+  );
+  assert.equal(
+    userLockedSpawnModel([{ role: "user", text: "It keeps resolving to MiniMax M3 — ONLY use deepseek flash v4.1" }]),
+    "DeepSeek-Flash",
+  );
+  assert.equal(
+    userLockedSpawnModel([{ role: "user", text: "Use DeepSeek V4.1 Flash instead of MiniMax M3" }]),
+    "DeepSeek-Flash",
+  );
+  assert.equal(
+    userLockedSpawnModel([{ role: "user", text: "Do NOT spawn MiniMax-M3 or MiniMax-M4" }]),
+    undefined,
+  );
 });
 
 test("resolveSpawnSpec resolves MiniMax dynamic offerings (M4 and DeepSeek-Flash) when models is omitted on disk", () => {

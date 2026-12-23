@@ -340,7 +340,26 @@
 .spawn-row-wrap > .plus-row {
   flex: 1 1 auto;
   min-width: 0;
-  padding-right: 48px;
+  padding-right: 68px;
+}
+
+.spawn-expand-btn {
+  position: absolute;
+  right: 44px;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.spawn-expand-btn:hover {
+  color: var(--text);
+  background: var(--surface-hover, rgba(255, 255, 255, 0.08));
 }
 
 .spawn-model-row {

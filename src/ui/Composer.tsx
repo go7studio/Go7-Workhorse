@@ -214,6 +214,7 @@ function SpawnAllowlistMenu({
   setSpawnAllowlist: (ids: string[] | undefined) => void;
 }) {
   const plans = useStoreSelector(selectSpawnPlans, sameSpawnPlans);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   return (
     <div className="composer-plus-menu composer-spawn-menu" role="menu">
       <button
@@ -236,6 +237,14 @@ function SpawnAllowlistMenu({
         spawnRows.map((row) => {
           const wholeChecked = !spawnFiltered || Boolean(spawnAllowlist?.includes(row.id));
           const childModels = row.models ?? [];
+          const hasScopedSelection =
+            spawnFiltered &&
+            !wholeChecked &&
+            Boolean(
+              spawnAllowlist?.some((entry) =>
+                childModels.some((m) => entry.toLowerCase() === m.id.toLowerCase()),
+              ),
+            );
           const checkedModelCount = childModels.filter(
             (m) =>
               !spawnFiltered ||
@@ -246,6 +255,7 @@ function SpawnAllowlistMenu({
           ).length;
           const isMixed = !wholeChecked && childModels.length > 0 && checkedModelCount > 0;
           const ariaChecked: boolean | "mixed" = wholeChecked ? true : isMixed ? "mixed" : false;
+          const isOpen = childModels.length > 0 && (expanded[row.id] ?? hasScopedSelection);
           const leftover = vendorLeftoverBadge(row.id, plans, settings);
           return (
             <div key={row.id} className="spawn-group">
@@ -267,6 +277,19 @@ function SpawnAllowlistMenu({
                   </span>
                   {leftover ? <span className="spawn-leftover">{leftover}</span> : null}
                 </button>
+                {childModels.length > 0 ? (
+                  <button
+                    type="button"
+                    className="spawn-expand-btn"
+                    aria-label={isOpen ? `Hide ${row.name} models` : `Show ${row.name} models`}
+                    aria-expanded={isOpen}
+                    onClick={() =>
+                      setExpanded((prev) => ({ ...prev, [row.id]: !isOpen }))
+                    }
+                  >
+                    {isOpen ? "▾" : "▸"}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="spawn-only-btn"
@@ -278,7 +301,7 @@ function SpawnAllowlistMenu({
                   Only
                 </button>
               </div>
-              {childModels.map((modelRow) => {
+              {isOpen ? childModels.map((modelRow) => {
                 const modelChecked =
                   !spawnFiltered ||
                   Boolean(spawnAllowlist?.includes(row.id)) ||
@@ -317,7 +340,7 @@ function SpawnAllowlistMenu({
                     </button>
                   </div>
                 );
-              })}
+              }) : null}
             </div>
           );
         })

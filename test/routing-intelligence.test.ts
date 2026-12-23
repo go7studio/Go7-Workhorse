@@ -650,3 +650,14 @@ test("canonicalCustomModelQuery and multi-model labels keep MiniMax and DGX Spar
     ["MiniMax", "MiniMax · MiniMax M4", "MiniMax · DeepSeek V4.1 Flash"],
   );
 });
+
+test("userLockedSpawnModel matches sub-models across Claude, Codex, Grok, Cursor, MiniMax, and DGX Spark", () => {
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use Claude Opus 5.5" }]), "claude-opus-5-5");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use GPT-6 Astra" }]), "gpt-6-astra");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use GPT-5.6 Sol" }]), "gpt-5.6-sol");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use Grok 4.7" }]), "grok-4.7");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use Composer 2.5" }]), "composer-2.5");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use DeepSeek Flash v4.1" }]), "DeepSeek-Flash");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use qwen4-35b-a3b" }]), "qwen4-35b-a3b");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "use Cursor Grok 4.7" }]), "cursor-grok-4.7");
+});

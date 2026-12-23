@@ -1083,8 +1083,28 @@ function extractExplicitSpawnModel(text: string): string | undefined {
   // "Cursor Grok" and "cursor grok 4.7" name Cursor's model. grok-4.7
   // with a hyphen and no Cursor word does not, and may still compete.
   if (/\bcursor[\s-]+grok\b/i.test(trimmed)) return "cursor-grok-4.7";
-  if (/\bgpt-5\.6-(sol|terra|luna)\b/i.test(lower)) return lower.match(/\bgpt-5\.6-(sol|terra|luna)\b/i)![0];
-  if (/\bgrok-4\.[567]\b/i.test(lower)) return lower.match(/\bgrok-4\.[567]\b/i)![0];
+  // Claude sub-models
+  if (/\b(?:claude[\s-]+)?opus[\s-]+5[.-]5\b/i.test(lower)) return "claude-opus-5-5";
+  if (/\b(?:claude[\s-]+)?opus[\s-]+5\b/i.test(lower)) return "claude-opus-5";
+  if (/\b(?:claude[\s-]+)?opus[\s-]+4[.-]8\b/i.test(lower)) return "claude-opus-4-8";
+  if (/\b(?:claude[\s-]+)?fable[\s-]+5[.-]1\b/i.test(lower)) return "claude-fable-5-1";
+  if (/\b(?:claude[\s-]+)?fable[\s-]+5\b/i.test(lower)) return "claude-fable-5";
+  if (/\b(?:claude[\s-]+)?sonnet[\s-]+5[.-]5\b/i.test(lower)) return "claude-sonnet-5-5";
+  if (/\b(?:claude[\s-]+)?sonnet[\s-]+5\b/i.test(lower)) return "claude-sonnet-5";
+  if (/\b(?:claude[\s-]+)?sonnet[\s-]+4[.-]6\b/i.test(lower)) return "claude-sonnet-4-6";
+  if (/\b(?:claude[\s-]+)?haiku[\s-]+5[.-]5\b/i.test(lower)) return "claude-haiku-5-5";
+  if (/\b(?:claude[\s-]+)?haiku[\s-]+4[.-]5\b/i.test(lower)) return "claude-haiku-4-5";
+  // Codex sub-models
+  if (/\bgpt[\s-]*6[\s-]+astra\b/i.test(lower)) return "gpt-6-astra";
+  const gpt56 = lower.match(/\bgpt[\s-]*5\.6[\s-]+(sol|terra|luna)\b/i);
+  if (gpt56) return `gpt-5.6-${gpt56[1]!.toLowerCase()}`;
+  if (/\bgpt[\s-]*5\.4[\s-]+mini\b/i.test(lower)) return "gpt-5.4-mini";
+  const gpt5 = lower.match(/\bgpt[\s-]*5\.([45])\b/i);
+  if (gpt5) return `gpt-5.${gpt5[1]}`;
+  // Grok (without "cursor")
+  const grokVer = lower.match(/\bgrok[\s-]+4\.([567])\b/i);
+  if (grokVer) return `grok-4.${grokVer[1]}`;
+  // MiniMax & hosted DeepSeek V4.1 Flash
   if (/\bminimax[\s-]+m4\b/i.test(lower)) return "MiniMax-M4";
   if (/\bminimax[\s-]+m3\b/i.test(lower)) return "MiniMax-M3";
   if (
@@ -1095,6 +1115,10 @@ function extractExplicitSpawnModel(text: string): string | undefined {
   ) {
     return "DeepSeek-Flash";
   }
+  // Local DGX Spark Qwen 4
+  if (/\bqwen[\s-]*4[\s-]+35b[\s-]+a3b\b/i.test(lower)) return "qwen4-35b-a3b";
+  // Cursor Composer
+  if (/\bcomposer[\s-]+2\.5\b/i.test(lower)) return "composer-2.5";
   if (/\bcomposer[\d.-]*/i.test(lower)) return trimmed.match(/\bcomposer[\d.-]*/i)![0];
   const useModel =
     trimmed.match(/\buse\s+(?:(?:only|just|strictly|exclusively)\s+)?([a-z0-9][a-z0-9._:/-]{2,})\b/i)?.[1] ??

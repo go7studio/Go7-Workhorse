@@ -1,6 +1,7 @@
+import { isCursorAutoModel } from "./cursor-catalog";
 import { customBotAttached, customBotEnabled, customBotModels } from "./custom-bots";
 import { isGrokBotModel, isGrokBotName, isGrokBotUrl } from "./custom-http-identity";
-import { canonicalCustomModelQuery, modelName } from "./models";
+import { canonicalCustomModelQuery, modelName, modelsFor, normalizeModelId } from "./models";
 import { providerById } from "./providers";
 import { customBotDisplayLabel } from "./session";
 import type { CustomBot, ProviderId, Session, Settings } from "./types";
@@ -10,7 +11,12 @@ import type { DeskCallRow } from "./watch";
 
 export const STOCK_SPAWN_IDS = ["grok", "claude", "codex", "cursor", "gemini"] as const;
 
-export type SpawnAllowlistId = (typeof STOCK_SPAWN_IDS)[number] | `bot:${string}`;
+type StockModelProvider = "grok" | "claude" | "codex" | "cursor";
+
+const STOCK_MODEL_PROVIDERS = new Set<string>(["grok", "claude", "codex", "cursor"]);
+const LEGACY_CURSOR_LANES = new Set<string>(["cursor-models", "other-models"]);
+
+export type SpawnAllowlistId = (typeof STOCK_SPAWN_IDS)[number] | `${StockModelProvider}:${string}` | `bot:${string}`;
 
 export type SpawnPickerModelRow = {
   id: string;
@@ -43,6 +49,40 @@ export function parseCustomSpawnId(value: string): { botId: string; model?: stri
   return botId && model ? { botId, model } : null;
 }
 
+export function parseStockSpawnId(value: string): { provider: StockModelProvider; model?: string } | null {
+  if (STOCK_MODEL_PROVIDERS.has(value)) {
+    return { provider: value as StockModelProvider };
+  }
+  const sep = value.indexOf(":");
+  if (sep === -1) return null;
+  const provider = value.slice(0, sep).trim();
+  const model = value.slice(sep + 1).trim();
+  if (!STOCK_MODEL_PROVIDERS.has(provider) || !model) return null;
+  if (provider === "cursor" && LEGACY_CURSOR_LANES.has(model.toLowerCase())) return null;
+  return { provider: provider as StockModelProvider, model };
+}
+
+type ParsedSpawnTarget = {
+  owner: string;
+  provider?: StockModelProvider;
+  model?: string;
+};
+
+function parseSpawnTarget(value: string): ParsedSpawnTarget | null {
+  const custom = parseCustomSpawnId(value);
+  if (custom) return { owner: `bot:${custom.botId}`, model: custom.model };
+  const stock = parseStockSpawnId(value);
+  if (stock) return { owner: stock.provider, provider: stock.provider, model: stock.model };
+  return null;
+}
+
+function sameScopedModel(target: ParsedSpawnTarget, a: string, b: string): boolean {
+  if (target.provider) {
+    return normalizeModelId(target.provider, a).toLowerCase() === normalizeModelId(target.provider, b).toLowerCase();
+  }
+  return a.toLowerCase() === b.toLowerCase();
+}
+
 function isCustomSpawnId(value: string): value is `bot:${string}` {
   return parseCustomSpawnId(value) !== null;
 }
@@ -55,8 +95,19 @@ export function normalizeSpawnAllowlist(raw: unknown): string[] | undefined {
     if (typeof item !== "string") continue;
     const trimmed = item.trim();
     if (!trimmed) continue;
-    const id = trimmed.startsWith("cursor:") ? "cursor" : trimmed.startsWith("gemini:") ? "gemini" : trimmed;
-    if (!isStockSpawnId(id) && !isCustomSpawnId(id)) continue;
+    const lower = trimmed.toLowerCase();
+    let id = trimmed;
+    if (lower === "cursor:cursor-models" || lower === "cursor:other-models") {
+      id = "cursor";
+    } else if (lower.startsWith("gemini:")) {
+      id = "gemini";
+    } else {
+      const stock = parseStockSpawnId(trimmed);
+      if (stock) {
+        id = stock.model ? `${stock.provider}:${stock.model}` : stock.provider;
+      }
+    }
+    if (!isStockSpawnId(id) && !parseStockSpawnId(id) && !isCustomSpawnId(id)) continue;
     if (!ids.includes(id)) ids.push(id);
   }
   return ids.length > 0 ? ids : undefined;
@@ -97,19 +148,18 @@ export function spawnIdentityAllowed(allowlist: string[] | undefined, id: string
   if (!ids) return true;
   if (!id) return false;
   if (ids.includes(id)) return true;
-  const parsed = parseCustomSpawnId(id);
+  const parsed = parseSpawnTarget(id);
   if (!parsed) return false;
   if (parsed.model) {
-    const wantModel = parsed.model.toLowerCase();
     return ids.some((entry) => {
-      const candidate = parseCustomSpawnId(entry);
-      if (!candidate || candidate.botId !== parsed.botId) return false;
-      return !candidate.model || candidate.model.toLowerCase() === wantModel;
+      const candidate = parseSpawnTarget(entry);
+      if (!candidate || candidate.owner !== parsed.owner) return false;
+      return !candidate.model || sameScopedModel(parsed, candidate.model, parsed.model!);
     });
   }
   return ids.some((entry) => {
-    const candidate = parseCustomSpawnId(entry);
-    return candidate !== null && candidate.botId === parsed.botId;
+    const candidate = parseSpawnTarget(entry);
+    return candidate !== null && candidate.owner === parsed.owner;
   });
 }
 
@@ -121,6 +171,10 @@ export function spawnSpecAllowed(
   if (!ids) return true;
   if (spec.customBotId?.trim() && spec.model?.trim()) {
     return spawnIdentityAllowed(ids, `bot:${spec.customBotId.trim()}:${spec.model.trim()}`);
+  }
+  const provider = typeof spec.provider === "string" ? spec.provider.trim() : "";
+  if (STOCK_MODEL_PROVIDERS.has(provider) && spec.model?.trim()) {
+    return spawnIdentityAllowed(ids, `${provider}:${spec.model.trim()}`);
   }
   return spawnIdentityAllowed(ids, spawnAllowlistIdForSpec(spec));
 }
@@ -140,17 +194,16 @@ export function filterCatalogBySpawnAllowlist<
   for (const row of rows) {
     const rowId = spawnAllowlistIdForCatalogRow(row);
     if (!spawnIdentityAllowed(ids, rowId)) continue;
-    const parsedRow = rowId ? parseCustomSpawnId(rowId) : null;
+    const parsedRow = rowId ? parseSpawnTarget(rowId) : null;
     if (parsedRow && !parsedRow.model && row.models?.length) {
-      const botEntries = ids
-        .map((entry) => parseCustomSpawnId(entry))
-        .filter((entry): entry is { botId: string; model?: string } => entry !== null && entry.botId === parsedRow.botId);
-      const hasWholeBot = botEntries.some((entry) => !entry.model);
-      if (!hasWholeBot && botEntries.length > 0) {
-        const allowedModels = new Set(
-          botEntries.map((entry) => entry.model!.toLowerCase()),
+      const ownerEntries = ids
+        .map((entry) => parseSpawnTarget(entry))
+        .filter((entry): entry is ParsedSpawnTarget => entry !== null && entry.owner === parsedRow.owner);
+      const hasWholeOwner = ownerEntries.some((entry) => !entry.model);
+      if (!hasWholeOwner && ownerEntries.length > 0) {
+        const pruned = row.models.filter((item) =>
+          ownerEntries.some((entry) => entry.model && sameScopedModel(parsedRow, entry.model, item.id)),
         );
-        const pruned = row.models.filter((item) => allowedModels.has(item.id.toLowerCase()));
         if (pruned.length === 0) continue;
         out.push({
           ...row,
@@ -190,7 +243,20 @@ export function spawnPickerRows(settings: {
     if (id === "gemini") continue;
     const link = settings.llms[id];
     if (!link?.connected || link.enabled === false) continue;
-    rows.push({ id, name: providerById(id).name });
+    const models = modelsFor(id).filter((item) => !(id === "cursor" && isCursorAutoModel(item.id)));
+    rows.push({
+      id,
+      name: providerById(id).name,
+      ...(models.length > 1
+        ? {
+            models: models.map((item) => ({
+              id: `${id}:${item.id}`,
+              model: item.id,
+              name: item.name,
+            })),
+          }
+        : {}),
+    });
   }
   for (const bot of settings.customBots) {
     if (!customBotEnabled(bot) || !customBotAttached(bot) || isGrokBotCustom(bot)) continue;
@@ -249,41 +315,49 @@ export function toggleSpawnAllowlistTarget(
   rows: SpawnPickerRow[],
 ): string[] | undefined {
   const active = normalizeSpawnAllowlist(current);
-  const parsed = parseCustomSpawnId(targetId);
+  const parsed = parseSpawnTarget(targetId);
   const baseIds = active ? [...active] : rows.map((row) => row.id);
 
   if (parsed?.model) {
-    const parentRow = rows.find((row) => row.id === `bot:${parsed.botId}`);
+    const parentRow = rows.find((row) => row.id === parsed.owner);
     if (!parentRow?.models?.length) {
-      return toggleSpawnAllowlistId(current, `bot:${parsed.botId}`, rows.map((row) => row.id));
+      return toggleSpawnAllowlistId(current, parsed.owner, rows.map((row) => row.id));
     }
-    const wantModel = parsed.model.toLowerCase();
-    const matchedModel = parentRow.models.find((m) => m.model.toLowerCase() === wantModel);
+    const matchedModel = parentRow.models.find((m) => sameScopedModel(parsed, m.model, parsed.model!));
     if (!matchedModel) return normalizeSpawnAllowlist(current);
-    const hasWholeBot = baseIds.includes(parentRow.id);
-    if (hasWholeBot) {
+    const hasWholeOwner = baseIds.includes(parentRow.id);
+    if (hasWholeOwner) {
       const next = baseIds.filter((entry) => {
         if (entry === parentRow.id) return false;
-        const c = parseCustomSpawnId(entry);
-        return !(c && c.botId === parsed.botId);
+        const c = parseSpawnTarget(entry);
+        return !(c && c.owner === parsed.owner);
       });
       for (const m of parentRow.models) {
         if (m.id !== matchedModel.id) next.push(m.id);
       }
       return finalizeSpawnAllowlist(next, rows);
     }
-    const alreadyOn = baseIds.some((entry) => entry.toLowerCase() === matchedModel.id.toLowerCase());
+    const alreadyOn = baseIds.some((entry) => {
+      const c = parseSpawnTarget(entry);
+      return Boolean(c && c.owner === parsed.owner && c.model && sameScopedModel(parsed, c.model, matchedModel.model));
+    });
     let next = alreadyOn
-      ? baseIds.filter((entry) => entry.toLowerCase() !== matchedModel.id.toLowerCase())
+      ? baseIds.filter((entry) => {
+          const c = parseSpawnTarget(entry);
+          return !(c && c.owner === parsed.owner && c.model && sameScopedModel(parsed, c.model, matchedModel.model));
+        })
       : [...baseIds, matchedModel.id];
-    const selectedModelsForBot = parentRow.models.filter((m) =>
-      next.some((entry) => entry.toLowerCase() === m.id.toLowerCase()),
+    const selectedModels = parentRow.models.filter((m) =>
+      next.some((entry) => {
+        const c = parseSpawnTarget(entry);
+        return Boolean(c && c.owner === parsed.owner && c.model && sameScopedModel(parsed, c.model, m.model));
+      }),
     );
-    if (selectedModelsForBot.length === parentRow.models.length) {
+    if (selectedModels.length === parentRow.models.length) {
       next = [
         ...next.filter((entry) => {
-          const c = parseCustomSpawnId(entry);
-          return !(c && c.botId === parsed.botId);
+          const c = parseSpawnTarget(entry);
+          return !(c && c.owner === parsed.owner);
         }),
         parentRow.id,
       ];
@@ -293,15 +367,14 @@ export function toggleSpawnAllowlistTarget(
 
   const row = rows.find((item) => item.id === targetId);
   if (!row) return normalizeSpawnAllowlist(current);
-  const botParsed = parseCustomSpawnId(targetId);
-  if (botParsed && !botParsed.model) {
-    const hasWholeBot = baseIds.includes(row.id);
-    const withoutBot = baseIds.filter((entry) => {
+  if (parsed && !parsed.model) {
+    const hasWholeOwner = baseIds.includes(row.id);
+    const withoutOwner = baseIds.filter((entry) => {
       if (entry === row.id) return false;
-      const c = parseCustomSpawnId(entry);
-      return !(c && c.botId === botParsed.botId);
+      const c = parseSpawnTarget(entry);
+      return !(c && c.owner === parsed.owner);
     });
-    const next = hasWholeBot ? withoutBot : [...withoutBot, row.id];
+    const next = hasWholeOwner ? withoutOwner : [...withoutOwner, row.id];
     return finalizeSpawnAllowlist(next, rows);
   }
   return toggleSpawnAllowlistId(current, targetId, rows.map((item) => item.id));
@@ -311,10 +384,10 @@ export function selectOnlySpawnAllowlistTarget(
   targetId: string,
   rows: SpawnPickerRow[],
 ): string[] | undefined {
-  const parsed = parseCustomSpawnId(targetId);
+  const parsed = parseSpawnTarget(targetId);
   if (parsed?.model) {
-    const parentRow = rows.find((row) => row.id === `bot:${parsed.botId}`);
-    const matched = parentRow?.models?.find((m) => m.model.toLowerCase() === parsed.model!.toLowerCase());
+    const parentRow = rows.find((row) => row.id === parsed.owner);
+    const matched = parentRow?.models?.find((m) => sameScopedModel(parsed, m.model, parsed.model!));
     if (!matched) return undefined;
     return finalizeSpawnAllowlist([matched.id], rows);
   }
@@ -339,12 +412,12 @@ export function rootSessionOf<T extends { id: string; parentId?: string }>(
 
 function intersectPair(left: string, right: string): string | null {
   if (left === right) return left;
-  const a = parseCustomSpawnId(left);
-  const b = parseCustomSpawnId(right);
-  if (!a || !b || a.botId !== b.botId) return null;
+  const a = parseSpawnTarget(left);
+  const b = parseSpawnTarget(right);
+  if (!a || !b || a.owner !== b.owner) return null;
   if (!a.model && b.model) return right;
   if (a.model && !b.model) return left;
-  if (a.model && b.model && a.model.toLowerCase() === b.model.toLowerCase()) return left;
+  if (a.model && b.model && sameScopedModel(a, a.model, b.model)) return left;
   return null;
 }
 
@@ -422,6 +495,25 @@ export function resolveRequestedSpawnAllowlist(
         } else if (isStockSpawnId(normalized) && normalized !== "gemini") {
           const link = settings.llms[normalized];
           if (link?.connected && link.enabled !== false) matchedId = normalized;
+        } else {
+          const stock = parseStockSpawnId(normalized);
+          if (stock?.model) {
+            const link = settings.llms[stock.provider];
+            if (link?.connected && link.enabled !== false) {
+              const models = modelsFor(stock.provider).filter(
+                (item) => !(stock.provider === "cursor" && isCursorAutoModel(item.id)),
+              );
+              const want = stock.model.toLowerCase();
+              const normWant = normalizeModelId(stock.provider, stock.model).toLowerCase();
+              const hit = models.find(
+                (item) =>
+                  item.id.toLowerCase() === want ||
+                  item.id.toLowerCase() === normWant ||
+                  item.name.toLowerCase() === want,
+              );
+              if (hit) matchedId = models.length > 1 ? `${stock.provider}:${hit.id}` : stock.provider;
+            }
+          }
         }
       }
       if (!matchedId) {
@@ -454,6 +546,28 @@ export function resolveRequestedSpawnAllowlist(
               matchedId = models.length > 1 ? `bot:${candidate.id}:${matchedModel}` : `bot:${candidate.id}`;
               break;
             }
+          }
+        }
+      }
+      if (!matchedId) {
+        for (const id of ["grok", "claude", "codex", "cursor"] as const) {
+          const link = settings.llms[id];
+          if (!link?.connected || link.enabled === false) continue;
+          const models = modelsFor(id).filter((item) => !(id === "cursor" && isCursorAutoModel(item.id)));
+          const normLower = normalizeModelId(id, entry).toLowerCase();
+          const hit = models.find((item) => {
+            const idLower = item.id.toLowerCase();
+            const nameLower = item.name.toLowerCase();
+            if (idLower === lower || idLower === normLower || nameLower === lower) return true;
+            // Short Codex alias (e.g. "Sol", "Terra", "Luna")
+            if (id === "codex" && /^(sol|terra|luna)$/.test(lower) && idLower === `gpt-5.6-${lower}`) return true;
+            // "Claude Opus 5.5", "Claude Sonnet 5", etc.
+            if (id === "claude" && lower.startsWith("claude ") && nameLower === lower.slice(7).trim()) return true;
+            return false;
+          });
+          if (hit) {
+            matchedId = models.length > 1 ? `${id}:${hit.id}` : id;
+            break;
           }
         }
       }
@@ -514,9 +628,9 @@ export function spawnAllowlistNames(
   const rows = spawnPickerRows(settings);
   const names: string[] = [];
   for (const id of ids) {
-    const parsed = parseCustomSpawnId(id);
+    const parsed = parseSpawnTarget(id);
     if (parsed?.model) {
-      const label = modelName("custom", parsed.model);
+      const label = modelName(parsed.provider ?? "custom", parsed.model);
       if (!names.includes(label)) names.push(label);
       continue;
     }
@@ -539,6 +653,7 @@ export function spawnSpecDisplayName(
   if (title) return title;
   const provider = typeof spec.provider === "string" ? spec.provider : "";
   if (provider === "grok" || provider === "claude" || provider === "codex" || provider === "cursor" || provider === "gemini") {
+    if (spec.model?.trim()) return modelName(provider, spec.model);
     return providerById(provider).name;
   }
   return "that bot";

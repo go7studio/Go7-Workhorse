@@ -343,3 +343,133 @@ test("model-scoped custom bot allowlist targets DeepSeek-Flash without leaking M
     undefined,
   );
 });
+
+test("sub-model allowlist targeting works uniformly across Claude, Codex, Grok, Cursor, MiniMax, and DGX Spark", () => {
+  const fullSettings = {
+    ...DEFAULT_SETTINGS,
+    llms: {
+      ...DEFAULT_SETTINGS.llms,
+      grok: { connected: true },
+      claude: { connected: true },
+      codex: { connected: true },
+      cursor: { connected: true },
+    },
+    customBots: [
+      bot("mm", "MiniMax M3", { baseUrl: "https://api.minimax.io/v1", model: "MiniMax-M3" }),
+      bot("spark", "DGX Spark", {
+        baseUrl: "https://go7-dgx-spark.taila81b51.ts.net/v1",
+        model: "qwen4-35b-a3b",
+        models: ["qwen4-35b-a3b", "qwen3.8-27b", "deepseek-v4-flash-0731"],
+      }),
+    ],
+  };
+
+  // Legacy Watch lane keys still collapse to whole Cursor vendor.
+  assert.deepEqual(normalizeSpawnAllowlist(["cursor:cursor-models", "cursor:other-models"]), ["cursor"]);
+  // Stock sub-model ids stay scoped.
+  assert.deepEqual(
+    normalizeSpawnAllowlist(["claude:claude-opus-5-5", "codex:gpt-5.6-sol", "grok:grok-4.7", "cursor:composer-2.5"]),
+    ["claude:claude-opus-5-5", "codex:gpt-5.6-sol", "grok:grok-4.7", "cursor:composer-2.5"],
+  );
+
+  // spawnSpecAllowed checks exact sub-models across every stock and custom provider.
+  assert.equal(spawnSpecAllowed(["claude:claude-opus-5-5"], { provider: "claude", model: "claude-opus-5-5" }), true);
+  assert.equal(spawnSpecAllowed(["claude:claude-opus-5-5"], { provider: "claude", model: "claude-haiku-5-5" }), false);
+  assert.equal(spawnSpecAllowed(["codex:gpt-5.6-sol"], { provider: "codex", model: "gpt-5.6-sol" }), true);
+  assert.equal(spawnSpecAllowed(["codex:gpt-5.6-sol"], { provider: "codex", model: "gpt-5.6-luna" }), false);
+  assert.equal(spawnSpecAllowed(["grok:grok-4.7"], { provider: "grok", model: "grok-4.7" }), true);
+  assert.equal(spawnSpecAllowed(["grok:grok-4.7"], { provider: "grok", model: "grok-4.6" }), false);
+  assert.equal(spawnSpecAllowed(["cursor:composer-2.5"], { provider: "cursor", model: "composer-2.5" }), true);
+  assert.equal(spawnSpecAllowed(["cursor:composer-2.5"], { provider: "cursor", model: "cursor-grok-4.6-high" }), false);
+  assert.equal(spawnSpecAllowed(["bot:spark:qwen4-35b-a3b"], { provider: "custom", customBotId: "spark", model: "qwen4-35b-a3b" }), true);
+  assert.equal(spawnSpecAllowed(["bot:spark:qwen4-35b-a3b"], { provider: "custom", customBotId: "spark", model: "qwen3.8-27b" }), false);
+
+  // filterCatalogBySpawnAllowlist prunes stock provider model lists (and drops non-matching Cursor lanes).
+  const stockCatalog: Array<Pick<DeskCallRow, "id" | "provider" | "kind" | "name"> & { model?: string; models?: Array<{ id: string; name: string }> }> = [
+    {
+      id: "claude",
+      provider: "claude",
+      kind: "vendor",
+      name: "Claude",
+      model: "claude-opus-5-5",
+      models: [
+        { id: "claude-opus-5-5", name: "Opus 5.5" },
+        { id: "claude-haiku-5-5", name: "Haiku 5.5" },
+      ],
+    },
+    {
+      id: "cursor:cursor-models",
+      provider: "cursor",
+      kind: "vendor",
+      name: "Cursor · Composer",
+      model: "composer-2.5",
+      models: [{ id: "composer-2.5", name: "Composer 2.5" }],
+    },
+    {
+      id: "cursor:other-models",
+      provider: "cursor",
+      kind: "vendor",
+      name: "Cursor · API",
+      model: "grok-4.7-high",
+      models: [{ id: "grok-4.7-high", name: "Cursor Grok 4.7" }],
+    },
+  ];
+  const claudeOnly = filterCatalogBySpawnAllowlist(stockCatalog, ["claude:claude-haiku-5-5"]);
+  assert.deepEqual(claudeOnly.map((r) => r.id), ["claude"]);
+  assert.equal(claudeOnly[0]?.model, "claude-haiku-5-5");
+  assert.deepEqual(claudeOnly[0]?.models?.map((m) => m.id), ["claude-haiku-5-5"]);
+
+  const composerOnly = filterCatalogBySpawnAllowlist(stockCatalog, ["cursor:composer-2.5"]);
+  assert.deepEqual(composerOnly.map((r) => r.id), ["cursor:cursor-models"]);
+
+  // Intersection handles narrowing whole vendor to a single sub-model.
+  assert.deepEqual(intersectSpawnAllowlists(["claude"], ["claude:claude-opus-5-5"]), {
+    allowlist: ["claude:claude-opus-5-5"],
+  });
+  assert.deepEqual(intersectSpawnAllowlists(["claude:claude-opus-5-5"], ["claude:claude-haiku-5-5"]), {
+    allowlist: [],
+    empty: true,
+  });
+
+  // resolveRequestedSpawnAllowlist resolves natural names & explicit <provider>:<model>.
+  assert.deepEqual(resolveRequestedSpawnAllowlist({ allowedBots: ["Claude Opus 5.5"] }, fullSettings), {
+    allowlist: ["claude:claude-opus-5-5"],
+  });
+  assert.deepEqual(resolveRequestedSpawnAllowlist({ allowedBots: ["codex:gpt-5.6-luna"] }, fullSettings), {
+    allowlist: ["codex:gpt-5.6-luna"],
+  });
+  assert.deepEqual(resolveRequestedSpawnAllowlist({ allowedBots: ["Sol"] }, fullSettings), {
+    allowlist: ["codex:gpt-5.6-sol"],
+  });
+  assert.deepEqual(resolveRequestedSpawnAllowlist({ allowedBots: ["grok-4.7"] }, fullSettings), {
+    allowlist: ["grok:grok-4.7"],
+  });
+  assert.deepEqual(resolveRequestedSpawnAllowlist({ allowedBots: ["Composer 2.5"] }, fullSettings), {
+    allowlist: ["cursor:composer-2.5"],
+  });
+  assert.deepEqual(resolveRequestedSpawnAllowlist({ allowedBots: ["DeepSeek Flash v4.1"] }, fullSettings), {
+    allowlist: ["bot:mm:DeepSeek-Flash"],
+  });
+  assert.deepEqual(resolveRequestedSpawnAllowlist({ allowedBots: ["qwen4-35b-a3b"], localOnly: true }, fullSettings), {
+    allowlist: ["bot:spark:qwen4-35b-a3b"],
+  });
+
+  // Picker exposes sub-models on every multi-model vendor while keeping row ids stable.
+  const rows = spawnPickerRows(fullSettings);
+  assert.deepEqual(rows.map((r) => r.id), ["grok", "claude", "codex", "cursor", "bot:mm", "bot:spark"]);
+  assert.ok((rows.find((r) => r.id === "claude")?.models?.length ?? 0) > 1);
+  assert.ok((rows.find((r) => r.id === "codex")?.models?.length ?? 0) > 1);
+  assert.ok((rows.find((r) => r.id === "grok")?.models?.length ?? 0) > 1);
+  assert.ok((rows.find((r) => r.id === "cursor")?.models?.some((m) => m.id === "cursor:composer-2.5")));
+  assert.equal(rows.find((r) => r.id === "cursor")?.models?.some((m) => m.model === "auto"), false);
+
+  assert.deepEqual(selectOnlySpawnAllowlistTarget("claude:claude-opus-5-5", rows), ["claude:claude-opus-5-5"]);
+  assert.deepEqual(spawnAllowlistNames(["claude:claude-opus-5-5", "codex:gpt-5.6-sol"], fullSettings), [
+    "Opus 5.5",
+    "GPT-5.6-Sol",
+  ]);
+  assert.equal(
+    toggleSpawnAllowlistTarget(["claude:claude-opus-5-5"], "claude", rows)?.includes("claude"),
+    true,
+  );
+});

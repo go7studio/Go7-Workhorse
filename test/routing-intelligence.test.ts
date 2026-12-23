@@ -661,3 +661,31 @@ test("userLockedSpawnModel matches sub-models across Claude, Codex, Grok, Cursor
   assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use qwen4-35b-a3b" }]), "qwen4-35b-a3b");
   assert.equal(userLockedSpawnModel([{ role: "user", text: "use Cursor Grok 4.7" }]), "cursor-grok-4.7");
 });
+
+test("resolveSpawnSpec resolves MiniMax dynamic offerings (M4 and DeepSeek-Flash) when models is omitted on disk", () => {
+  const legacyMiniMax = {
+    id: "bot_mm_disk",
+    name: "MiniMax M3",
+    model: "MiniMax-M3",
+    baseUrl: "https://api.minimax.io/v1",
+  };
+  const flash = resolveSpawnSpec(
+    { fromSessionId: "p", prompt: "go", model: "DeepSeek-Flash" },
+    [],
+    null,
+    [legacyMiniMax],
+  );
+  assert.equal(flash.provider, "custom");
+  assert.equal(flash.customBotId, "bot_mm_disk");
+  assert.equal(flash.model, "DeepSeek-Flash");
+
+  const m4 = resolveSpawnSpec(
+    { fromSessionId: "p", prompt: "go", model: "MiniMax M4" },
+    [],
+    null,
+    [legacyMiniMax],
+  );
+  assert.equal(m4.provider, "custom");
+  assert.equal(m4.customBotId, "bot_mm_disk");
+  assert.equal(m4.model, "MiniMax-M4");
+});

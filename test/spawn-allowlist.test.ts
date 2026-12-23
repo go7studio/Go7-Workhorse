@@ -473,3 +473,10 @@ test("sub-model allowlist targeting works uniformly across Claude, Codex, Grok, 
     true,
   );
 });
+
+test("store custom spawn and prompt guards accept vaulted custom bots via customBotAttached", () => {
+  const store = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
+  assert.match(store, /if \(!customBotAttached\(custom\)\)/);
+  assert.match(store, /if \(!customBotAttached\(config\) \|\| !spec\.model\?\.trim\(\)\)/);
+  assert.doesNotMatch(store, /!config\.baseUrl\?\.trim\(\) \|\| !config\.apiKey\?\.trim\(\) \|\| !spec\.model\?\.trim\(\)/);
+});

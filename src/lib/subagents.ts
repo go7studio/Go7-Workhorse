@@ -1,6 +1,7 @@
 import { JUDGE_NOTE, judgeRunKey, normalizeJudgeFailure, normalizeJudgeVerdict, reportSaysFor, type ReportSays, type RunJudgeOutcome } from "./judge";
 import { isExternalAgentAddress } from "./agent-runtime";
 import { crewTurnInFlight } from "./crew-live";
+import { customBotModels } from "./custom-bots";
 import { isGrokBotModel, isGrokBotName, isGrokBotUrl } from "./custom-http-identity";
 import { uid } from "./id";
 import { cursorUsageLane } from "./cursor-lane";
@@ -2346,15 +2347,7 @@ function queryNamesGrokBot(query: string): boolean {
 }
 
 function customBotHintModels(bot: CustomBotHint): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of [bot.model, ...(bot.models ?? [])]) {
-    const item = typeof raw === "string" ? raw.trim() : "";
-    if (!item || seen.has(item)) continue;
-    seen.add(item);
-    out.push(item);
-  }
-  return out;
+  return customBotModels(bot);
 }
 
 function approvedModelOnBot(bot: CustomBotHint, rawModel: string): string | undefined {

@@ -135,6 +135,7 @@ import {
 import {
   applyUpdateCustomBot,
   botFromDraft,
+  customBotAttached,
   customBotForSession,
   customBotServes,
   customEndpoint,
@@ -5745,7 +5746,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const bot = customBotForSession(snapshot.settings.customBots, session);
             if (session.customBotId && !bot) throw new Error("This model is not approved on this key.");
             const custom = bot ?? snapshot.settings.llms.custom;
-            if (!custom.apiKey?.trim() || !custom.baseUrl?.trim()) {
+            if (!customBotAttached(custom)) {
               throw new Error("Custom model is not connected yet");
             }
             const target = customEndpoint(custom, session.model || custom.model);
@@ -8215,7 +8216,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   };
                 }
                 const config = custom ?? latest.settings.llms.custom;
-                if (!config.baseUrl?.trim() || !config.apiKey?.trim() || !spec.model?.trim()) {
+                if (!customBotAttached(config) || !spec.model?.trim()) {
                   return {
                     decision: routeDecision,
                     reusedWorker,

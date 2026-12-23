@@ -298,7 +298,11 @@ const DESK_TOOLS: { name: string; description: string; input_schema: Record<stri
           type: "string",
           description: "grok, codex, claude, cursor, or custom. Only for a user's assignment or a workhorse_find_bots pick",
         },
-        model: { type: "string", description: "Model id. Only for a user's assignment or a workhorse_find_bots pick" },
+        model: {
+          type: "string",
+          description:
+            "Exact model id (e.g. DeepSeek-Flash, MiniMax-M4). On multi-model custom bots, pass the specific model id—not the bot slot name. Only for a user's assignment or a workhorse_find_bots pick.",
+        },
         permission: { type: "string", description: "Ignored. This chat's Permission is the person's setting; the worker copies it. Do not pass permission." },
         sandbox: { type: "string", description: "Ignored. This chat's Sandbox is the person's setting; the worker copies it. Do not pass sandbox." },
         computer: {

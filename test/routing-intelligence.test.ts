@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  candidatesNamedBy,
   chooseRoutingDecision,
   deepseekTextOnly,
   inferRoutingTier,
@@ -10,8 +11,8 @@ import {
   routingProfileForModel,
   type RoutingCandidate,
 } from "../src/lib/routing";
-import { normalizeModelId } from "../src/lib/models";
-import { constrainRouteCandidatesForSpawn, userLockedSpawnModel } from "../src/lib/subagents";
+import { canonicalCustomModelQuery, normalizeModelId } from "../src/lib/models";
+import { constrainRouteCandidatesForSpawn, resolveSpawnSpec, userLockedSpawnModel } from "../src/lib/subagents";
 import { normalizeSettings } from "../src/lib/settings";
 import type { RoutingSettings } from "../src/lib/types";
 
@@ -483,10 +484,233 @@ test("Fable leftover is the extra pool, not the shared Claude week", () => {
 test("MiniMax DeepSeek-Flash stays multimodal and matches explicit spawn model names", () => {
   assert.equal(deepseekTextOnly("DeepSeek-Flash"), false);
   assert.equal(deepseekTextOnly("deepseek-v4-flash-0731"), true);
-  assert.equal(routingProfileForModel("custom", "DeepSeek-Flash").inputs.images, true);
+  const flashProfile = routingProfileForModel("custom", "DeepSeek-Flash");
+  assert.equal(flashProfile.inputs.images, true);
+  assert.equal(flashProfile.speed >= 5, true);
+  assert.equal(flashProfile.cost <= 1, true);
   assert.equal(userLockedSpawnModel([{ role: "user", text: "ask MiniMax M4 to check this" }]), "MiniMax-M4");
   assert.equal(userLockedSpawnModel([{ role: "user", text: "run MiniMax-M4" }]), "MiniMax-M4");
   assert.equal(userLockedSpawnModel([{ role: "user", text: "call DeepSeek Flash v4.1" }]), "DeepSeek-Flash");
   assert.equal(userLockedSpawnModel([{ role: "user", text: "run DeepSeek-Flash" }]), "DeepSeek-Flash");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use deepseek flash v4.1" }]), "DeepSeek-Flash");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "use only deepseek flash v4.1" }]), "DeepSeek-Flash");
+  assert.equal(
+    userLockedSpawnModel([{ role: "user", text: "wait you started calling via DGX SPARK but I only want you on Minimax Deepseek V4.1 Flahs" }]),
+    "DeepSeek-Flash",
+  );
+  assert.equal(
+    userLockedSpawnModel([
+      { role: "user", text: "ONLY use deepseek flash v4.1" },
+      { role: "assistant", text: "Pinned to DeepSeek V4.1 Flash." },
+      { role: "user", text: "continue and check rimpatrol" },
+    ]),
+    "DeepSeek-Flash",
+  );
+  assert.equal(
+    userLockedSpawnModel([
+      { role: "user", text: "ONLY use deepseek flash v4.1" },
+      { role: "assistant", text: "Pinned." },
+      { role: "user", text: "use auto again" },
+    ]),
+    undefined,
+  );
+  assert.equal(
+    userLockedSpawnModel([
+      { role: "user", text: "ONLY use deepseek flash v4.1" },
+      { role: "assistant", text: "Pinned." },
+      { role: "user", text: "now use MiniMax M4" },
+    ]),
+    "MiniMax-M4",
+  );
   assert.notEqual(userLockedSpawnModel([{ role: "user", text: "run deepseek-v4-flash-0731" }]), "DeepSeek-Flash");
+  assert.notEqual(userLockedSpawnModel([{ role: "user", text: "use deepseek-v4-flash-0731" }]), "DeepSeek-Flash");
+
+  const candidates: RoutingCandidate[] = [
+    {
+      provider: "custom",
+      model: "MiniMax-M3",
+      customBotId: "bot_mm",
+      label: "MiniMax M3 · MiniMax-M3",
+      connected: true,
+      profile: routingProfileForModel("custom", "MiniMax-M3"),
+    },
+    {
+      provider: "custom",
+      model: "MiniMax-M4",
+      customBotId: "bot_mm",
+      label: "MiniMax M3 · MiniMax-M4",
+      connected: true,
+      profile: routingProfileForModel("custom", "MiniMax-M4"),
+    },
+    {
+      provider: "custom",
+      model: "DeepSeek-Flash",
+      customBotId: "bot_mm",
+      label: "MiniMax M3 · DeepSeek-Flash",
+      connected: true,
+      profile: routingProfileForModel("custom", "DeepSeek-Flash"),
+    },
+    {
+      provider: "custom",
+      model: "deepseek-v4-flash-0731",
+      customBotId: "bot_spark",
+      label: "DGX Spark · deepseek-v4-flash-0731",
+      connected: true,
+      profile: routingProfileForModel("custom", "deepseek-v4-flash-0731"),
+    },
+  ];
+  assert.deepEqual(
+    candidatesNamedBy(candidates, { model: "DeepSeek-Flash" }).map((row) => `${row.customBotId}:${row.model}`),
+    ["bot_mm:DeepSeek-Flash"],
+  );
+  assert.deepEqual(
+    candidatesNamedBy(candidates, { model: "DeepSeek V4.1 Flash" }).map((row) => `${row.customBotId}:${row.model}`),
+    ["bot_mm:DeepSeek-Flash"],
+  );
+  assert.deepEqual(
+    candidatesNamedBy(candidates, { model: "MiniMax M3 · DeepSeek-Flash" }).map((row) => `${row.customBotId}:${row.model}`),
+    ["bot_mm:DeepSeek-Flash"],
+  );
+  assert.deepEqual(
+    candidatesNamedBy(candidates, { model: "DeepSeek V4.1 Flash (DeepSeek-Flash)" }).map((row) => `${row.customBotId}:${row.model}`),
+    ["bot_mm:DeepSeek-Flash"],
+  );
+});
+
+test("canonicalCustomModelQuery and multi-model labels keep MiniMax and DGX Spark offerings distinct", () => {
+  assert.equal(canonicalCustomModelQuery("DeepSeek V4.1 Flash"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("DeepSeek Flash v4.1"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("deepseek-v4.1-flash"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("deepseek-v4.1-flash-1214"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("MiniMax M3 · DeepSeek-Flash"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("MiniMax · DeepSeek V4.1 Flash"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("DeepSeek V4.1 Flash (DeepSeek-Flash)"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("MiniMax M3 · MiniMax-M4"), "MiniMax-M4");
+  assert.equal(canonicalCustomModelQuery("deepseek-v4-flash-0731"), "deepseek-v4-flash-0731");
+  assert.equal(canonicalCustomModelQuery("hf:zai-org/GLM-5.2"), "hf:zai-org/GLM-5.2");
+
+  const bots = [
+    {
+      id: "bot_mm",
+      name: "MiniMax M3",
+      color: "#ff9f0a",
+      baseUrl: "https://api.minimax.io/v1",
+      model: "MiniMax-M3",
+      models: ["MiniMax-M3", "MiniMax-M4", "DeepSeek-Flash"],
+      apiKey: "sk-mm",
+      api: "openai-completions" as const,
+      contextWindow: 1_000_000,
+      createdAt: 1,
+    },
+    {
+      id: "bot_mm_clean",
+      name: "MiniMax",
+      color: "#ff9f0a",
+      baseUrl: "https://api.minimax.io/v1",
+      model: "MiniMax-M3",
+      models: ["MiniMax-M3", "MiniMax-M4", "DeepSeek-Flash"],
+      apiKey: "sk-mm2",
+      api: "openai-completions" as const,
+      contextWindow: 1_000_000,
+      createdAt: 1,
+    },
+    {
+      id: "bot_spark",
+      name: "DGX Spark",
+      color: "#0071e3",
+      baseUrl: "https://go7-dgx-spark.taila81b51.ts.net/v1",
+      model: "qwen4-35b-a3b",
+      models: ["qwen4-35b-a3b", "deepseek-v4-flash-0731"],
+      apiKey: "sk-spark",
+      api: "openai-completions" as const,
+      contextWindow: 262_144,
+      createdAt: 1,
+    },
+  ];
+  for (const query of ["DeepSeek Flash v4.1", "MiniMax M3 · DeepSeek-Flash", "deepseek-v4.1-flash", "DeepSeek V4.1 Flash"]) {
+    const resolved = resolveSpawnSpec({ fromSessionId: "p", prompt: "go", model: query }, [], null, bots);
+    assert.equal(resolved.customBotId, "bot_mm", `query ${query} targets MiniMax slot`);
+    assert.equal(resolved.model, "DeepSeek-Flash", `query ${query} targets DeepSeek-Flash`);
+  }
+  const m4 = resolveSpawnSpec({ fromSessionId: "p", prompt: "go", model: "MiniMax M4" }, [], null, bots);
+  assert.equal(m4.customBotId, "bot_mm");
+  assert.equal(m4.model, "MiniMax-M4");
+  const spark = resolveSpawnSpec({ fromSessionId: "p", prompt: "go", model: "deepseek-v4-flash-0731" }, [], null, bots);
+  assert.equal(spark.customBotId, "bot_spark");
+  assert.equal(spark.model, "deepseek-v4-flash-0731");
+
+  const deskSettings = normalizeSettings({ customBots: bots });
+  const deskCandidates = routingCandidatesForDesk(deskSettings);
+  assert.deepEqual(
+    deskCandidates.filter((c) => c.customBotId === "bot_mm").map((c) => c.label),
+    ["MiniMax M3", "MiniMax M4", "DeepSeek V4.1 Flash"],
+  );
+  assert.deepEqual(
+    deskCandidates.filter((c) => c.customBotId === "bot_mm_clean").map((c) => c.label),
+    ["MiniMax", "MiniMax · MiniMax M4", "MiniMax · DeepSeek V4.1 Flash"],
+  );
+});
+
+test("userLockedSpawnModel matches sub-models across Claude, Codex, Grok, Cursor, MiniMax, and DGX Spark", () => {
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use Claude Opus 5.5" }]), "claude-opus-5-5");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use GPT-6 Astra" }]), "gpt-6-astra");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use GPT-5.6 Sol" }]), "gpt-5.6-sol");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use Grok 4.7" }]), "grok-4.7");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use Composer 2.5" }]), "composer-2.5");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use DeepSeek Flash v4.1" }]), "DeepSeek-Flash");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "ONLY use qwen4-35b-a3b" }]), "qwen4-35b-a3b");
+  assert.equal(userLockedSpawnModel([{ role: "user", text: "use Cursor Grok 4.7" }]), "cursor-grok-4.7");
+  assert.equal(
+    userLockedSpawnModel([
+      {
+        role: "user",
+        text: "ONLY use DeepSeek V4.1 Flash (DeepSeek-Flash). Do NOT spawn MiniMax-M3, MiniMax-M4, or DGX Spark.",
+      },
+    ]),
+    "DeepSeek-Flash",
+  );
+  assert.equal(
+    userLockedSpawnModel([{ role: "user", text: "Stop using MiniMax M3. ONLY use DeepSeek Flash v4.1." }]),
+    "DeepSeek-Flash",
+  );
+  assert.equal(
+    userLockedSpawnModel([{ role: "user", text: "It keeps resolving to MiniMax M3 — ONLY use deepseek flash v4.1" }]),
+    "DeepSeek-Flash",
+  );
+  assert.equal(
+    userLockedSpawnModel([{ role: "user", text: "Use DeepSeek V4.1 Flash instead of MiniMax M3" }]),
+    "DeepSeek-Flash",
+  );
+  assert.equal(
+    userLockedSpawnModel([{ role: "user", text: "Do NOT spawn MiniMax-M3 or MiniMax-M4" }]),
+    undefined,
+  );
+});
+
+test("resolveSpawnSpec resolves MiniMax dynamic offerings (M4 and DeepSeek-Flash) when models is omitted on disk", () => {
+  const legacyMiniMax = {
+    id: "bot_mm_disk",
+    name: "MiniMax M3",
+    model: "MiniMax-M3",
+    baseUrl: "https://api.minimax.io/v1",
+  };
+  const flash = resolveSpawnSpec(
+    { fromSessionId: "p", prompt: "go", model: "DeepSeek-Flash" },
+    [],
+    null,
+    [legacyMiniMax],
+  );
+  assert.equal(flash.provider, "custom");
+  assert.equal(flash.customBotId, "bot_mm_disk");
+  assert.equal(flash.model, "DeepSeek-Flash");
+
+  const m4 = resolveSpawnSpec(
+    { fromSessionId: "p", prompt: "go", model: "MiniMax M4" },
+    [],
+    null,
+    [legacyMiniMax],
+  );
+  assert.equal(m4.provider, "custom");
+  assert.equal(m4.customBotId, "bot_mm_disk");
+  assert.equal(m4.model, "MiniMax-M4");
 });

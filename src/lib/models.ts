@@ -259,6 +259,51 @@ export function normalizeModelId(provider: ProviderId, modelId: string): string 
   return id;
 }
 
+/**
+ * Clean a custom-bot model reference from a tool call, pasted label, or user
+ * prompt into the canonical offering ID when it matches a known multi-model
+ * alias. Never aliases dated local DeepSeek checkpoints (e.g. -0731).
+ */
+export function canonicalCustomModelQuery(raw: string): string {
+  let cleaned = raw.trim();
+  if (!cleaned) return "";
+  // Extract inner ID from labels like "DeepSeek V4.1 Flash (DeepSeek-Flash)".
+  const paren = cleaned.match(/\(([^()]+)\)\s*$/);
+  if (paren && paren[1]!.trim()) {
+    cleaned = paren[1]!.trim();
+  }
+  // Strip optional custom-bot slot prefix separated by " · " or " / " (with spaces,
+  // never bare "/" inside ids like "hf:zai-org/GLM-5.2" or "openai/gpt-6-astra").
+  const dotParts = cleaned.split(/\s+·\s+/);
+  if (dotParts.length > 1) {
+    cleaned = dotParts[dotParts.length - 1]!.trim();
+  } else {
+    const slashParts = cleaned.split(/\s+\/\s+/);
+    if (slashParts.length > 1) {
+      cleaned = slashParts[slashParts.length - 1]!.trim();
+    }
+  }
+  if (!cleaned) return "";
+  // Preserve dated local DeepSeek checkpoints (e.g. deepseek-v4-flash-0731) untouched.
+  if (/\bdeepseek[\s_-]*v4[\s_-]*flash[\s_-]*\d{4,}\b/i.test(cleaned)) {
+    return cleaned;
+  }
+  if (
+    /^deepseek[\s_-]*(?:flas?h|flahs)(?:[\s_-]+v?4(?:\.1)?)?$/i.test(cleaned) ||
+    /^deepseek[\s_-]*v?4\.1(?:[\s_-]*(?:flas?h|flahs)(?:[\s_-]*1214)?)?$/i.test(cleaned) ||
+    /^minimax[\s_-]+deepseek(?:[\s_-]*v?4(?:\.1)?)?(?:[\s_-]*(?:flas?h|flahs))?$/i.test(cleaned)
+  ) {
+    return "DeepSeek-Flash";
+  }
+  if (/^minimax[\s_-]+m4$/i.test(cleaned)) return "MiniMax-M4";
+  if (/^minimax[\s_-]+m3$/i.test(cleaned)) return "MiniMax-M3";
+  if (/^minimax[\s_-]+m2\.7$/i.test(cleaned)) return "MiniMax-M2.7";
+  const lower = cleaned.toLowerCase();
+  const byName = MODEL_CATALOG.custom.find((item) => item.name.toLowerCase() === lower);
+  if (byName) return byName.id;
+  return cleaned;
+}
+
 let liveCatalog: Partial<Record<ProviderId, ModelInfo[]>> = {};
 
 export function applyVendorCatalog(lists: Partial<Record<ProviderId, ModelInfo[]>>): void {

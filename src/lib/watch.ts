@@ -1169,6 +1169,20 @@ export function formatDeskRoster(rows: DeskCallRow[], extra: { ranked?: string[]
     lines.push(
       `Custom API bots on this desk: ${customCallable.map((row) => row.name).join(", ")}. A key is attached — spawn them (provider custom). Do not claim a keyed custom slot is missing.`,
     );
+    const multiCustom = customCallable.filter((row) => (row.models?.length ?? 0) > 1);
+    if (multiCustom.length > 0) {
+      const detail = multiCustom
+        .map((row) => {
+          const offerings = row.models!
+            .map((item) => (item.name.toLowerCase() !== item.id.toLowerCase() ? `${item.name} (${item.id})` : item.id))
+            .join(", ");
+          return `${row.name} → ${offerings}`;
+        })
+        .join("; ");
+      lines.push(
+        `Multi-model custom bots (pass provider "custom" and the exact model id, not the slot name): ${detail}.`,
+      );
+    }
   }
   if (callable.length > 0) {
     lines.push(

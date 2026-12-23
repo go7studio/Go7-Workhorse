@@ -58,6 +58,8 @@ export type FindBotsPick = {
   model: string;
   /** A custom bot's name on this desk. */
   bot?: string;
+  /** Custom bot slot id when provider is "custom". */
+  customBotId?: string;
   label: string;
   /** Which pool this row spends: "Claude", "Cursor · API", "Cursor · Composer". */
   pool: string;
@@ -164,6 +166,7 @@ export function findBots(input: FindBotsInput, desk: FindBotsDesk): FindBotsResu
       provider: row.provider,
       model: row.model,
       ...(bot ? { bot } : {}),
+      ...(row.customBotId ? { customBotId: row.customBotId } : {}),
       label: row.label,
       pool: botKnowledgePoolLabel(row.provider, row.model, bot),
       effort: terms.effort,

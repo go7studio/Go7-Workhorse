@@ -214,7 +214,10 @@ test("resolveRequestedSpawnAllowlist and spawnAllowlistForCaller enforce localOn
     allowlist: [`bot:${spark.id}`],
   });
   assert.deepEqual(resolveRequestedSpawnAllowlist({ allowedBots: ["qwen4-35b-a3b"] }, settings), {
-    allowlist: [`bot:${spark.id}`],
+    allowlist: [`bot:${spark.id}:qwen4-35b-a3b`],
+  });
+  assert.deepEqual(resolveRequestedSpawnAllowlist({ allowedBots: ["qwen4-35b-a3b"], localOnly: true }, settings), {
+    allowlist: [`bot:${spark.id}:qwen4-35b-a3b`],
   });
   assert.deepEqual(resolveRequestedSpawnAllowlist({ localOnly: true }, settings), {
     allowlist: [`bot:${spark.id}`],

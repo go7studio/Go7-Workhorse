@@ -547,6 +547,9 @@ a2a9e431f7de  .palette em
 bd89dcb7fc6f  .palette-overlay
 61371f04e096  .permission-overlay.elevate-overlay
 1c625cf4ff96  .permission-card.elevate-card
+b21d19a5b671  .permission-card.rewind-card
+ee58ab591353  .permission-card.rewind-card .actions
+58d7da1d74b0  .permission-card.rewind-card .actions button
 317c43341890  .permission-card
 2189cf45b074  .permission-card .session-who
 875eae7b21fc  .permission-card .session-who .eyebrow
@@ -1155,6 +1158,7 @@ adf1187d0218  @keyframes fuel-in
 65399979c22f  .fuel-ring
 d50ca3ac0cb0  @media (prefers-reduced-motion: reduce) { .fuel-ring
 b7f0d05af8c8  .fuel-ring svg
+fbb83d188570  .fuel-ring, .fuel-ring svg
 6d9f3807cda2  .fuel-ring .fuel-track, .fuel-ring .fuel-fill
 1e1a5f4c4ce9  .fuel-ring .fuel-track
 cd8e646124d4  .fuel-ring .fuel-fill
@@ -1358,6 +1362,8 @@ b2c6553a4d72  .settings-control > input
 8da89a75a781  .bk-filter-label-row
 8eef6b65517f  .bk-filter-label
 5633f01d8786  .bot-knowledge-pane .bot-knowledge-table td.bk-score-cell
+fbb83d188570  .bot-knowledge-pane td.bk-score-cell
+fbb83d188570  .bot-knowledge-pane .bk-score-ring, .bot-knowledge-pane .bk-plan-ring, .bot-knowledge-pane .bot-knowledge-table td.bk-plan
 335f737d79d4  .bk-tier-slider
 76b0b76d92dc  .bk-tier-slider input[type="range"]
 a2748ecdc2d1  .bk-tier-slider input[type="range"]::-webkit-slider-runnable-track
@@ -1374,6 +1380,9 @@ c400ede1bb26  .bot-knowledge-pane .bot-knowledge-table tr
 acad3dbfbdfe  .bot-knowledge-pane .bot-knowledge-table tbody tr + tr
 fe45d93837ea  .bot-knowledge-pane .bot-knowledge-table td.bk-name
 f3027813fecd  .bot-knowledge-pane .bk-model-label
+67e08988bbd8  .bot-knowledge-pane .bk-tier-vars
+5218ac33f6d5  .bot-knowledge-pane .bk-under-bar
+780900bb3601  .bot-knowledge-pane .bot-knowledge-table tr.below-bar
 2025474a1d2b  .bot-knowledge-pane .bot-knowledge-table td.bk-plan
 8fe8e1fe071c  .bot-knowledge-pane .bot-knowledge-table td.bk-row-actions
 149d28932820  .bk-plan-ring
@@ -1415,8 +1424,22 @@ f40d40cfd05a  .bot-knowledge-table td.bk-row-actions
 7b0161bac66e  .bk-callable-pill i
 a9fd68747ac5  .bk-callable-pill.yes
 d28d3137dc96  .bk-callable-pill.yes i
+218d13128a66  .bot-knowledge-pane .bk-call-mark
+1709ecabe0a3  .bot-knowledge-pane .bk-call-mark i
+bbf54d451afd  .bot-knowledge-pane .bk-call-mark.is-warn
+e5c3bea62ee3  .bot-knowledge-pane .bk-call-mark.is-warn i
+2564c4b8b13c  .bot-knowledge-pane .bk-call-mark.is-off
+a2d6ac0d2104  .bot-knowledge-pane .bk-call-mark.is-off i
+5ec59f81a3bd  .bot-knowledge-pane .bk-rubric-cog
+d7caa1069183  .bot-knowledge-pane .bk-rubric-cog:hover, .bot-knowledge-pane .bk-rubric-cog:focus-visible
+ce928cdd85ae  .bk-rubric-fore
+12ddd86f1ca9  .bk-rubric-fore .bk-rubric-sheet
+28c812cdf26d  @keyframes bk-rubric-settle
+d50ca3ac0cb0  @media (prefers-reduced-motion: reduce) { .bk-rubric-fore .bk-rubric-sheet
 3d9e0d2967f6  .bk-rubric-backdrop
 0d4e333718bf  .bk-rubric-sheet
+5f5938868a1b  .bk-rubric-backdrop.bk-rubric-fore
+bf968a45caf0  .bk-rubric-backdrop.bk-rubric-fore .bk-rubric-sheet
 28c812cdf26d  @keyframes bk-rubric-fade-in
 3c6ce70cddf3  @keyframes bk-rubric-sheet-in
 4bf0f2ef8e24  .bk-rubric-head
@@ -1826,9 +1849,19 @@ cc6e5a2737b9  .plus-caps label em
 6d66750ef099  .composer-crew-chip-group .composer-crew-chip
 175f5b19bcc1  .composer-crew-gear
 a9fd68747ac5  .composer-crew-gear:hover, .composer-crew-gear[aria-expanded="true"]
-f3c409ccd7a2  .composer-spawn-menu
+4c6d561424f2  .composer-spawn-menu
 7822ede8434c  .composer-spawn-menu .plus-row[aria-checked="true"]
 2edc1fc1361c  .composer-spawn-menu .plus-row[aria-checked="true"]:hover
+999852fdb872  .composer-spawn-menu .plus-row[aria-checked="mixed"]
+fd45180b75e0  .spawn-row-wrap
+8f0072c5d784  .spawn-row-wrap > .plus-row
+73610ba0f121  .spawn-expand-btn
+5de77a68958e  .spawn-expand-btn:hover
+d470abb1a45e  .spawn-model-row
+736400813460  .spawn-model-row .plus-copy strong
+dcffcf0d4179  .spawn-only-btn
+60048b2aa8c0  .spawn-row-wrap:hover .spawn-only-btn, .spawn-row-wrap:focus-within .spawn-only-btn
+a2c76136dff3  .spawn-only-btn:hover
 2a1202b8b501  .spawn-check
 9fb97fe0c1e9  .spawn-leftover
 537a54be65a2  .composer-crew
@@ -2039,6 +2072,56 @@ ff9b6fe78a40  .workshop-settings .skill-row-side .tiny.primary, .workshop-settin
 c44008f7e87f  .workshop-section-title:focus
 fe56f8011506  .workshop-section-title:focus-visible
 93e5d15d24f6  .workshop-settings
+888bd8af6dfe  .visualize
+feb10cc62ba0  .visualize-empty
+683ac1f23d59  .visualize-ask, .visualize-tools
+ba29218c962c  .visualize-ask
+7b695570c5c3  .visualize-ask-row
+9bed860e32d2  .visualize-ask-row .visualize-segment
+082f1b2bee6b  .visualize-ask-row textarea
+2564c4b8b13c  .visualize-ask-row textarea::placeholder
+847aa3706a83  .visualize-send
+d4db1ff194b0  .visualize-send:disabled
+7a7d30b9e5d4  .visualize-tools
+dd9e166e5120  .visualize-segment
+1c182b9e8379  .visualize-segment > button
+b2ec19ca8943  .visualize-segment > button.on
+ca9b0e965b6e  .visualize-context label
+d573e5877320  .visualize-ask textarea
+a48c4cfa7aba  .visualize-files
+2bcdedeec608  .visualize-error
+3b93cb1c7e76  .visualize-board
+7bce9ef39bfa  .visualize-stage
+11dccf8be287  .visualize-stage.is-panning
+32a5755677c2  .visualize-scaler
+6e155ce3cfd4  .visualize-canvas
+80bc07ff34f6  .visualize-arrows
+21210393d44d  .visualize-arrows path
+f45de1327dbc  .visualize-arrows path.is-on
+fdaedbf19dd4  .visualize-arrows marker path
+7c1381989fc5  .visualize-edge
+72dd1610aa7f  .visualize-edge.is-on
+53f7a0c39620  .visualize-node
+85ab7252eb76  .visualize-node strong
+c03e63a1d8b0  .visualize-node em
+912b3b44baf5  .visualize-node.is-verified em
+8975eab9b7ba  .visualize-node.is-inferred em
+d3d1d7e306e6  .visualize-node.is-unknown em
+a4e2378e1ca4  .visualize-node.is-on, .visualize-node.is-route
+6f2f866ae60e  .visualize-node.is-dim, .visualize-edge.is-dim
+6cb1cc20e960  .visualize-arrows path.is-dim
+72dd1610aa7f  .visualize-edge.is-route
+4da677e0b169  .visualize-stage.is-settling .visualize-node, .visualize-stage.is-settling .visualize-edge, .visualize-stage.is-settling .visualize-scaler, .visualize-stage.is-settling .visualize-canvas
+426c09a8d022  .visualize-stage.is-panning .visualize-node, .visualize-stage.is-panning .visualize-edge, .visualize-stage.is-panning .visualize-scaler, .visualize-stage.is-panning .visualize-canvas
+96996de63e98  .visualize-popup
+c936b146e023  .visualize-popup strong
+b15f9354fcae  .visualize-popup p
+85bdfe01c9a8  .visualize-popup .visualize-claim
+912b3b44baf5  .visualize-popup .visualize-claim.is-verified
+8975eab9b7ba  .visualize-popup .visualize-claim.is-inferred
+d3d1d7e306e6  .visualize-popup .visualize-claim.is-unknown
+a369aa7d8b48  .visualize-claim-row
+9467f29615e2  .visualize-source
 5c3b25dae71d  .workshop-settings .workshop-section-title.section-label, .workshop-section-title.section-label
 5c1f301e12df  .workshop-settings .workshop-section-title.section-label
 5642aa0c3bb8  .workshop-catalog-empty
@@ -2144,6 +2227,8 @@ b3a2297a12f5  .workshop-panel-manage .workshop-settings
 7b133e6ea9c1  .pane-media
 89d9eff02966  .pane-media-stage
 1b1459f3f49e  .pane-media-player
+a915b7f8bb8a  .pane-media-stage img.pane-media-player
+f0dda4a19aae  .pane-media-stage img.pane-media-player.is-zoomed
 f3518026f337  .pane-media-top
 e03415df5280  .pane-media-kind
 66bbd51b6610  .pane-media-name

@@ -215,6 +215,20 @@ export function vendorSessionForSend(
   return session.vendorSessionId;
 }
 
+export function customBotDisplayLabel(
+  bot: Pick<CustomBot, "name" | "model"> | undefined,
+  model?: string,
+): string {
+  const rawModel = model?.trim() ?? "";
+  if (!bot) return rawModel ? modelName("custom", rawModel) : "Custom";
+  const botName = bot.name.trim();
+  const defaultModel = bot.model.trim();
+  if (!rawModel || rawModel.toLowerCase() === defaultModel.toLowerCase()) {
+    return botName || (rawModel ? modelName("custom", rawModel) : "Custom");
+  }
+  return modelName("custom", rawModel);
+}
+
 export function brainCaption(
   stamp: BrainStamp,
   bots: CustomBot[],
@@ -222,7 +236,7 @@ export function brainCaption(
 ): { name: string; provider: ProviderId; color?: string } {
   if (stamp.customBotId) {
     const bot = bots.find((item) => item.id === stamp.customBotId);
-    if (bot) return { name: bot.name, provider: "custom", color: bot.color };
+    if (bot) return { name: customBotDisplayLabel(bot, stamp.model), provider: "custom", color: bot.color };
   }
   const link = stamp.provider !== "custom" ? llms?.[stamp.provider] : undefined;
   return {

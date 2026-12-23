@@ -1,10 +1,11 @@
 import { JUDGE_NOTE, judgeRunKey, normalizeJudgeFailure, normalizeJudgeVerdict, reportSaysFor, type ReportSays, type RunJudgeOutcome } from "./judge";
 import { isExternalAgentAddress } from "./agent-runtime";
 import { crewTurnInFlight } from "./crew-live";
+import { customBotModels } from "./custom-bots";
 import { isGrokBotModel, isGrokBotName, isGrokBotUrl } from "./custom-http-identity";
 import { uid } from "./id";
 import { cursorUsageLane } from "./cursor-lane";
-import { defaultModel, findChoice, findChoiceOnProvider, modelsFor, normalizeModelId, parseEffort, withEffort } from "./models";
+import { canonicalCustomModelQuery, defaultModel, findChoice, findChoiceOnProvider, modelName, modelsFor, normalizeModelId, parseEffort, withEffort } from "./models";
 import type { RoutingCandidate } from "./routing";
 import { routingModelFamily, spawnModelFamilyKey } from "./routing";
 import { findSession, type SessionSnapshot } from "./session-bridge";
@@ -1024,30 +1025,159 @@ export function lockedCursorGrokSpawn(model: unknown): { provider: "cursor"; mod
   return { provider: "cursor", model: "grok-4.7-high" };
 }
 
+const GENERIC_USE_MODEL_WORDS = new Set([
+  "auto",
+  "all",
+  "any",
+  "only",
+  "just",
+  "strictly",
+  "exclusively",
+  "always",
+  "the",
+  "this",
+  "that",
+  "your",
+  "them",
+  "those",
+  "these",
+  "a",
+  "an",
+  "workhorse",
+  "orchestrate",
+  "mission",
+  "debug",
+  "fast",
+  "quick",
+  "deep",
+  "balanced",
+  "high",
+  "medium",
+  "low",
+  "off",
+  "minimax",
+  "deepseek",
+  "local",
+  "custom",
+  "model",
+  "models",
+  "bot",
+  "bots",
+]);
+
+const SPAWN_MODEL_LOCK_CUE =
+  /\b(?:only|strictly|exclusively|always|pin(?:ned)?|lock(?:ed)?|stick\s+to|stay\s+on|don'?t\s+switch|do\s+not\s+switch|never\s+use|stop\s+using)\b/i;
+
+const SPAWN_MODEL_UNLOCK_CUE =
+  /\b(?:use\s+auto|auto[\s-]*route|all\s+bots|any\s+bot|unlock\s+(?:the\s+)?model|stop\s+locking|back\s+to\s+auto|no\s+longer\s+lock)\b/i;
+
+const NEGATED_MODEL_CLAUSE =
+  /\b(?:do\s+not|don'?t|never|stop|avoid|exclude|forbid|no\s+longer)\s+(?:use|using|spawn|spawning|call|calling|run|running|pick|picking|route\s+to|switch\s+to|assign\s+to)\b(?:[^.!?\n;—–]|\.(?=\d))*/gi;
+
+const NEGATED_MODEL_MENTION =
+  /\b(?:instead\s+of|rather\s+than|not\s+on|not\s+via|not)\s+(?:the\s+)?(?:minimax[\s-]*(?:m[234](?:\.7)?)?|deepseek[\s-]*(?:v?4(?:\.1)?[\s-]*)?(?:flas?h|flahs)(?:[\s_-]*\d{4,})?|claude[\s-]*(?:opus|sonnet|fable|haiku)[\s-]*[\d.-]+|opus[\s-]*[\d.-]+|sonnet[\s-]*[\d.-]+|fable[\s-]*[\d.-]+|haiku[\s-]*[\d.-]+|gpt[\s-]*[\d.]+(?:[\s-]*(?:sol|terra|luna|astra|mini))?|grok[\s-]*[\d.]+|cursor[\s-]*grok(?:\s*[\d.]+)?|composer[\s-]*[\d.]+|qwen[\s-]*[\w.-]+|dgx[\s-]*spark)/gi;
+
+const POSITIVE_DIRECTIVE_CLAUSE =
+  /\b(?:only|strictly|exclusively|always|pin(?:ned)?\s+to|lock(?:ed)?\s+to|want\s+you\s+on|stick\s+to|stay\s+on)\b(?:[^.!?\n;—–]|\.(?=\d))*/gi;
+
+function stripNegatedModelClauses(text: string): string {
+  return text.replace(NEGATED_MODEL_CLAUSE, " ").replace(NEGATED_MODEL_MENTION, " ");
+}
+
+function matchExplicitSpawnModel(text: string): string | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  // Exact dated local DeepSeek checkpoint (e.g. deepseek-v4-flash-0731) must
+  // match before the MiniMax "DeepSeek-Flash" patterns so it never conflates.
+  const localDeepseek = lower.match(/\b(deepseek[\s_-]*v4[\s_-]*flash[\s_-]*\d{4,})\b/i);
+  if (localDeepseek) {
+    return localDeepseek[1]!.replace(/[\s_]+/g, "-");
+  }
+  // "Cursor Grok" and "cursor grok 4.7" name Cursor's model. grok-4.7
+  // with a hyphen and no Cursor word does not, and may still compete.
+  if (/\bcursor[\s-]+grok\b/i.test(trimmed)) return "cursor-grok-4.7";
+  // Hosted DeepSeek V4.1 Flash (check before MiniMax-M3/M4 so a phrase like
+  // "MiniMax DeepSeek V4.1 Flash" or "MiniMax M3 · DeepSeek-Flash" resolves here).
+  if (
+    /\bdeepseek-flash\b/i.test(lower) ||
+    /\bdeepseek[\s-]+(?:flas?h|flahs)(?![\s_-]*\d{4,})(?:\s+v?4(?:\.1)?)?\b/i.test(lower) ||
+    /\bdeepseek[\s-]+v?4\.1(?:[\s-]+(?:flas?h|flahs)(?:\s+1214)?)?\b/i.test(lower) ||
+    /\bminimax[\s-]+deepseek(?:\s+v?4(?:\.1)?)?(?:\s+(?:flas?h|flahs))?\b/i.test(lower)
+  ) {
+    return "DeepSeek-Flash";
+  }
+  // MiniMax M4 / M3
+  if (/\bminimax[\s-]+m4\b/i.test(lower)) return "MiniMax-M4";
+  if (/\bminimax[\s-]+m3\b/i.test(lower)) return "MiniMax-M3";
+  // Claude sub-models
+  if (/\b(?:claude[\s-]+)?opus[\s-]+5[.-]5\b/i.test(lower)) return "claude-opus-5-5";
+  if (/\b(?:claude[\s-]+)?opus[\s-]+5\b/i.test(lower)) return "claude-opus-5";
+  if (/\b(?:claude[\s-]+)?opus[\s-]+4[.-]8\b/i.test(lower)) return "claude-opus-4-8";
+  if (/\b(?:claude[\s-]+)?fable[\s-]+5[.-]1\b/i.test(lower)) return "claude-fable-5-1";
+  if (/\b(?:claude[\s-]+)?fable[\s-]+5\b/i.test(lower)) return "claude-fable-5";
+  if (/\b(?:claude[\s-]+)?sonnet[\s-]+5[.-]5\b/i.test(lower)) return "claude-sonnet-5-5";
+  if (/\b(?:claude[\s-]+)?sonnet[\s-]+5\b/i.test(lower)) return "claude-sonnet-5";
+  if (/\b(?:claude[\s-]+)?sonnet[\s-]+4[.-]6\b/i.test(lower)) return "claude-sonnet-4-6";
+  if (/\b(?:claude[\s-]+)?haiku[\s-]+5[.-]5\b/i.test(lower)) return "claude-haiku-5-5";
+  if (/\b(?:claude[\s-]+)?haiku[\s-]+4[.-]5\b/i.test(lower)) return "claude-haiku-4-5";
+  // Codex sub-models
+  if (/\bgpt[\s-]*6[\s-]+astra\b/i.test(lower)) return "gpt-6-astra";
+  const gpt56 = lower.match(/\bgpt[\s-]*5\.6[\s-]+(sol|terra|luna)\b/i);
+  if (gpt56) return `gpt-5.6-${gpt56[1]!.toLowerCase()}`;
+  if (/\bgpt[\s-]*5\.4[\s-]+mini\b/i.test(lower)) return "gpt-5.4-mini";
+  const gpt5 = lower.match(/\bgpt[\s-]*5\.([45])\b/i);
+  if (gpt5) return `gpt-5.${gpt5[1]}`;
+  // Grok (without "cursor")
+  const grokVer = lower.match(/\bgrok[\s-]+4\.([567])\b/i);
+  if (grokVer) return `grok-4.${grokVer[1]}`;
+  // Local DGX Spark Qwen 4
+  if (/\bqwen[\s-]*4[\s-]+35b[\s-]+a3b\b/i.test(lower)) return "qwen4-35b-a3b";
+  // Cursor Composer
+  if (/\bcomposer[\s-]+2\.5\b/i.test(lower)) return "composer-2.5";
+  if (/\bcomposer[\d.-]*/i.test(lower)) return trimmed.match(/\bcomposer[\d.-]*/i)![0];
+  const useModel =
+    trimmed.match(/\buse\s+(?:(?:only|just|strictly|exclusively)\s+)?([a-z0-9][a-z0-9._:/-]{2,})\b/i)?.[1] ??
+    trimmed.match(/\bwith\s+([a-z0-9][a-z0-9._:/-]{2,})\b/i)?.[1];
+  if (useModel && !GENERIC_USE_MODEL_WORDS.has(useModel.trim().toLowerCase())) {
+    return useModel.trim();
+  }
+  return undefined;
+}
+
+function extractExplicitSpawnModel(text: string): string | undefined {
+  const cleaned = stripNegatedModelClauses(text).trim();
+  if (!cleaned) return undefined;
+  const directives = cleaned.match(POSITIVE_DIRECTIVE_CLAUSE) ?? [];
+  for (const clause of directives) {
+    const hit = matchExplicitSpawnModel(clause);
+    if (hit) return hit;
+  }
+  return matchExplicitSpawnModel(cleaned);
+}
+
 /** Model name the user explicitly assigned in their ask (not the orchestrator's spawn field). */
 export function userLockedSpawnModel(
   messages: Array<{ role?: string; text?: string; hideUser?: boolean }> | undefined,
 ): string | undefined {
   if (!messages?.length) return undefined;
-  const lastUser = [...messages].reverse().find((item) => item.role === "user" && !item.hideUser && item.text?.trim());
-  const text = lastUser?.text?.trim() ?? "";
-  if (!text) return undefined;
-  // "Cursor Grok" and "cursor grok 4.7" name Cursor's model. grok-4.7
-  // with a hyphen and no Cursor word does not, and may still compete.
-  if (/\bcursor[\s-]+grok\b/i.test(text)) return "cursor-grok-4.7";
-  const lower = text.toLowerCase();
-  const useModel =
-    text.match(/\buse\s+([a-z0-9][a-z0-9._:/-]{2,})\b/i)?.[1] ??
-    text.match(/\bwith\s+([a-z0-9][a-z0-9._:/-]{2,})\b/i)?.[1];
-  if (useModel && !/^(the|a|an|this|that|high|low|medium|auto)$/i.test(useModel)) return useModel.trim();
-  if (/\bgpt-5\.6-(sol|terra|luna)\b/i.test(lower)) return lower.match(/\bgpt-5\.6-(sol|terra|luna)\b/i)![0];
-  if (/\bgrok-4\.[567]\b/i.test(lower)) return lower.match(/\bgrok-4\.[567]\b/i)![0];
-  if (/\bminimax[\s-]+m4\b/i.test(lower)) return "MiniMax-M4";
-  if (/\bminimax[\s-]+m3\b/i.test(lower)) return "MiniMax-M3";
-  if (/\bdeepseek-flash\b/i.test(lower) || /\bdeepseek[\s-]+(?:v?4\.1[\s-]+flash|flash[\s-]+v?4\.1)\b/i.test(lower)) {
-    return "DeepSeek-Flash";
+  const recentUsers = [...messages]
+    .reverse()
+    .filter((item) => item.role === "user" && !item.hideUser && item.text?.trim())
+    .slice(0, 12);
+  for (let index = 0; index < recentUsers.length; index += 1) {
+    const text = recentUsers[index]!.text!.trim();
+    if (SPAWN_MODEL_UNLOCK_CUE.test(text)) return undefined;
+    const explicit = extractExplicitSpawnModel(text);
+    if (index === 0) {
+      if (explicit) return explicit;
+      continue;
+    }
+    if (explicit) {
+      if (SPAWN_MODEL_LOCK_CUE.test(text)) return explicit;
+      return undefined;
+    }
   }
-  if (/\bcomposer[\d.-]*/i.test(lower)) return text.match(/\bcomposer[\d.-]*/i)![0];
   return undefined;
 }
 
@@ -2243,22 +2373,22 @@ function queryNamesGrokBot(query: string): boolean {
 }
 
 function customBotHintModels(bot: CustomBotHint): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of [bot.model, ...(bot.models ?? [])]) {
-    const item = typeof raw === "string" ? raw.trim() : "";
-    if (!item || seen.has(item)) continue;
-    seen.add(item);
-    out.push(item);
-  }
-  return out;
+  return customBotModels(bot);
 }
 
 function approvedModelOnBot(bot: CustomBotHint, rawModel: string): string | undefined {
-  const target = rawModel.trim().toLowerCase();
-  if (!target) return bot.model;
-  if (target === bot.id.trim().toLowerCase() || target === bot.name.trim().toLowerCase()) return bot.model;
-  return customBotHintModels(bot).find((item) => item.toLowerCase() === target);
+  const rawLower = rawModel.trim().toLowerCase();
+  if (!rawLower) return bot.model;
+  const canonical = canonicalCustomModelQuery(rawModel).toLowerCase();
+  const models = customBotHintModels(bot);
+  const byModel = models.find((item) => {
+    const idLower = item.toLowerCase();
+    const displayLower = modelName("custom", item).toLowerCase();
+    return idLower === rawLower || idLower === canonical || displayLower === rawLower || displayLower === canonical;
+  });
+  if (byModel) return byModel;
+  if (rawLower === bot.id.trim().toLowerCase() || rawLower === bot.name.trim().toLowerCase()) return bot.model;
+  return undefined;
 }
 
 /** True when a custom bot is hosted on local/LAN/Tailscale hardware (never Grok Bot). */
@@ -2348,8 +2478,12 @@ function resolveCustomBotModel(bot: CustomBotHint, rawModel: string, preferredFa
   if (!trimmed) return preferredFallback?.trim() || bot.model;
   const approved = approvedModelOnBot(bot, trimmed);
   if (approved) return approved;
+  const choices = customBotHintModels(bot).map((id) => {
+    const display = modelName("custom", id);
+    return display.toLowerCase() !== id.toLowerCase() ? `${display} (${id})` : id;
+  });
   throw new Error(
-    `Model ${trimmed} is not approved on ${bot.name}. Approved models: ${customBotHintModels(bot).join(", ")}.`,
+    `Model ${trimmed} is not approved on ${bot.name}. Approved models: ${choices.join(", ")}.`,
   );
 }
 
@@ -2400,10 +2534,16 @@ function isBareBotReference(query: string, bots: CustomBotHint[] | undefined): b
 function exactCustomBot(bots: CustomBotHint[] | undefined, query: string): CustomBotHint | undefined {
   const lower = query.trim().toLowerCase();
   if (!lower) return undefined;
+  const canonical = canonicalCustomModelQuery(query).toLowerCase();
   return bots?.find((bot) =>
+    customBotHintModels(bot).some((model) => {
+      const idLower = model.toLowerCase();
+      const displayLower = modelName("custom", model).toLowerCase();
+      return idLower === lower || idLower === canonical || displayLower === lower || displayLower === canonical;
+    }),
+  ) ?? bots?.find((bot) =>
     bot.id.toLowerCase() === lower ||
-    bot.name.toLowerCase() === lower ||
-    customBotHintModels(bot).some((model) => model.toLowerCase() === lower),
+    bot.name.toLowerCase() === lower,
   );
 }
 

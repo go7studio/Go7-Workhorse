@@ -802,6 +802,7 @@ test("a custom bot's row lists only the models approved on that bot", () => {
     assert.match(line("DGX Spark"), /models: GPT OSS 120B —/);
     assert.doesNotMatch(line("DGX Spark"), /Kimi|GLM|MiniMax M3/);
     assert.match(line("MiniMax"), /models: MiniMax-M2.5 —/);
+    assert.match(summary, /Multi-model custom bots \(pass provider "custom" and the exact model id, not the slot name\): Grok Bot → Kimi K3 \(hf:moonshotai\/Kimi-K3\), GLM 5\.2 \(hf:zai-org\/GLM-5\.2\)\./);
   } finally {
     resetVendorCatalog();
   }
@@ -873,10 +874,9 @@ test("available LLMs include a keyed custom bot when stock vendors are a no-go",
   assert.doesNotMatch(roster, /No custom\/MiniMax bot is attached/);
   assert.doesNotMatch(roster, /no custom bot is attached to this desk/i);
   assert.doesNotMatch(roster, /Nothing is callable right now/);
-  assert.match(
-    readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8"),
-    /formatDeskRoster\(filterCatalogBySpawnAllowlist\(catalog/,
-  );
+  const storeSrc = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
+  assert.match(storeSrc, /filterCatalogBySpawnAllowlist\(catalog,\s*allowlist\)/);
+  assert.match(storeSrc, /formatDeskRoster\(listCatalog,/);
   assert.match(readFileSync(path.join(ROOT, "electron", "workhorse-mcp.ts"), "utf8"), /action: "list"/);
 });
 

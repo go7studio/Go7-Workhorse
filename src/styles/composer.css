@@ -314,7 +314,9 @@
 
 .composer-spawn-menu {
   left: 40px;
-  width: min(260px, calc(100% - 48px));
+  width: min(296px, calc(100% - 48px));
+  max-height: min(380px, 60vh);
+  overflow-y: auto;
 }
 
 .composer-spawn-menu .plus-row[aria-checked="true"] {
@@ -323,6 +325,78 @@
 
 .composer-spawn-menu .plus-row[aria-checked="true"]:hover {
   background: color-mix(in srgb, var(--peer) 22%, transparent);
+}
+
+.composer-spawn-menu .plus-row[aria-checked="mixed"] {
+  background: color-mix(in srgb, var(--peer) 7%, transparent);
+}
+
+.spawn-row-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.spawn-row-wrap > .plus-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-right: 68px;
+}
+
+.spawn-expand-btn {
+  position: absolute;
+  right: 44px;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.spawn-expand-btn:hover {
+  color: var(--text);
+  background: var(--surface-hover, rgba(255, 255, 255, 0.08));
+}
+
+.spawn-model-row {
+  padding-left: 28px;
+  min-height: 28px;
+}
+
+.spawn-model-row .plus-copy strong {
+  font-weight: 500;
+  font-size: var(--text-12);
+}
+
+.spawn-only-btn {
+  position: absolute;
+  right: 8px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+  line-height: 1.2;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+}
+
+.spawn-row-wrap:hover .spawn-only-btn,
+.spawn-row-wrap:focus-within .spawn-only-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.spawn-only-btn:hover {
+  border-color: var(--border);
+  background: var(--surface-hover, rgba(255, 255, 255, 0.08));
+  color: var(--text);
 }
 
 .spawn-check {

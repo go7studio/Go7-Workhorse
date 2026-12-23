@@ -24,7 +24,14 @@ import { uid } from "../lib/id";
 import { wrapMarkdown } from "../lib/markdown";
 import { deskInk } from "../lib/settings";
 import { formatChatSidebar } from "../lib/session";
-import { spawnPickerRows, toggleSpawnAllowlistId, orchestrateChipLabel, spawnAllowlistActive, type SpawnPickerRow } from "../lib/spawn-allowlist";
+import {
+  spawnPickerRows,
+  selectOnlySpawnAllowlistTarget,
+  toggleSpawnAllowlistTarget,
+  orchestrateChipLabel,
+  spawnAllowlistActive,
+  type SpawnPickerRow,
+} from "../lib/spawn-allowlist";
 import { vendorLeftoverBadge } from "../lib/orchestration-ui";
 import { useStoreSelector, type Store } from "../lib/store";
 import { sameComposerDesk, selectComposerDesk } from "../lib/store-select";
@@ -196,19 +203,18 @@ function sameSpawnPlans(a: ReturnType<typeof selectSpawnPlans>, b: ReturnType<ty
 function SpawnAllowlistMenu({
   settings,
   spawnRows,
-  spawnIds,
   spawnFiltered,
   spawnAllowlist,
   setSpawnAllowlist,
 }: {
   settings: Settings;
   spawnRows: SpawnPickerRow[];
-  spawnIds: string[];
   spawnFiltered: boolean;
   spawnAllowlist: string[] | undefined;
   setSpawnAllowlist: (ids: string[] | undefined) => void;
 }) {
   const plans = useStoreSelector(selectSpawnPlans, sameSpawnPlans);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   return (
     <div className="composer-plus-menu composer-spawn-menu" role="menu">
       <button
@@ -229,23 +235,113 @@ function SpawnAllowlistMenu({
         <p className="composer-spawn-empty">Connect a vendor in Settings → LLMs.</p>
       ) : (
         spawnRows.map((row) => {
-          const checked = !spawnFiltered || Boolean(spawnAllowlist?.includes(row.id));
+          const wholeChecked = !spawnFiltered || Boolean(spawnAllowlist?.includes(row.id));
+          const childModels = row.models ?? [];
+          const hasScopedSelection =
+            spawnFiltered &&
+            !wholeChecked &&
+            Boolean(
+              spawnAllowlist?.some((entry) =>
+                childModels.some((m) => entry.toLowerCase() === m.id.toLowerCase()),
+              ),
+            );
+          const checkedModelCount = childModels.filter(
+            (m) =>
+              !spawnFiltered ||
+              Boolean(spawnAllowlist?.includes(row.id)) ||
+              Boolean(
+                spawnAllowlist?.some((entry) => entry.toLowerCase() === m.id.toLowerCase()),
+              ),
+          ).length;
+          const isMixed = !wholeChecked && childModels.length > 0 && checkedModelCount > 0;
+          const ariaChecked: boolean | "mixed" = wholeChecked ? true : isMixed ? "mixed" : false;
+          const isOpen = childModels.length > 0 && (expanded[row.id] ?? hasScopedSelection);
           const leftover = vendorLeftoverBadge(row.id, plans, settings);
           return (
-            <button
-              key={row.id}
-              type="button"
-              className="plus-row"
-              role="menuitemcheckbox"
-              aria-checked={checked}
-              onClick={() => setSpawnAllowlist(toggleSpawnAllowlistId(spawnAllowlist, row.id, spawnIds))}
-            >
-              <span className="spawn-check" aria-hidden="true">{checked ? "✓" : ""}</span>
-              <span className="plus-copy">
-                <strong>{row.name}</strong>
-              </span>
-              {leftover ? <span className="spawn-leftover">{leftover}</span> : null}
-            </button>
+            <div key={row.id} className="spawn-group">
+              <div className="spawn-row-wrap">
+                <button
+                  type="button"
+                  className="plus-row"
+                  role="menuitemcheckbox"
+                  aria-checked={ariaChecked}
+                  onClick={() =>
+                    setSpawnAllowlist(toggleSpawnAllowlistTarget(spawnAllowlist, row.id, spawnRows))
+                  }
+                >
+                  <span className="spawn-check" aria-hidden="true">
+                    {wholeChecked ? "✓" : isMixed ? "–" : ""}
+                  </span>
+                  <span className="plus-copy">
+                    <strong>{row.name}</strong>
+                  </span>
+                  {leftover ? <span className="spawn-leftover">{leftover}</span> : null}
+                </button>
+                {childModels.length > 0 ? (
+                  <button
+                    type="button"
+                    className="spawn-expand-btn"
+                    aria-label={isOpen ? `Hide ${row.name} models` : `Show ${row.name} models`}
+                    aria-expanded={isOpen}
+                    onClick={() =>
+                      setExpanded((prev) => ({ ...prev, [row.id]: !isOpen }))
+                    }
+                  >
+                    {isOpen ? "▾" : "▸"}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="spawn-only-btn"
+                  title={`Use only ${row.name}`}
+                  onClick={() =>
+                    setSpawnAllowlist(selectOnlySpawnAllowlistTarget(row.id, spawnRows))
+                  }
+                >
+                  Only
+                </button>
+              </div>
+              {isOpen ? childModels.map((modelRow) => {
+                const modelChecked =
+                  !spawnFiltered ||
+                  Boolean(spawnAllowlist?.includes(row.id)) ||
+                  Boolean(
+                    spawnAllowlist?.some((entry) => entry.toLowerCase() === modelRow.id.toLowerCase()),
+                  );
+                return (
+                  <div key={modelRow.id} className="spawn-row-wrap">
+                    <button
+                      type="button"
+                      className="plus-row spawn-model-row"
+                      role="menuitemcheckbox"
+                      aria-checked={modelChecked}
+                      onClick={() =>
+                        setSpawnAllowlist(
+                          toggleSpawnAllowlistTarget(spawnAllowlist, modelRow.id, spawnRows),
+                        )
+                      }
+                    >
+                      <span className="spawn-check" aria-hidden="true">
+                        {modelChecked ? "✓" : ""}
+                      </span>
+                      <span className="plus-copy">
+                        <strong>{modelRow.name}</strong>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="spawn-only-btn"
+                      title={`Use only ${modelRow.name}`}
+                      onClick={() =>
+                        setSpawnAllowlist(selectOnlySpawnAllowlistTarget(modelRow.id, spawnRows))
+                      }
+                    >
+                      Only
+                    </button>
+                  </div>
+                );
+              }) : null}
+            </div>
           );
         })
       )}
@@ -341,7 +437,6 @@ export const Composer = memo(function Composer({
   const extras = useMemo(() => commandsForSession(session, deskSkills), [deskSkills, session]);
   const crewModes = orderedCrewModes(session?.crewModes);
   const spawnRows = useMemo(() => spawnPickerRows(settings), [settings]);
-  const spawnIds = useMemo(() => spawnRows.map((row) => row.id), [spawnRows]);
   const spawnFiltered = spawnAllowlistActive(session?.spawnAllowlist);
 
   useEffect(() => {
@@ -1634,7 +1729,6 @@ export const Composer = memo(function Composer({
           <SpawnAllowlistMenu
             settings={settings}
             spawnRows={spawnRows}
-            spawnIds={spawnIds}
             spawnFiltered={spawnFiltered}
             spawnAllowlist={session?.spawnAllowlist}
             setSpawnAllowlist={setSpawnAllowlist}

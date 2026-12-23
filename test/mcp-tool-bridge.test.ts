@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { buildAnthropicBody, buildOpenAiBody } from "../electron/custom-http";
 import { CustomSessionHost, MCP_ARGUMENTS_PREVIEW_CHARS, mcpArgumentsPreview } from "../electron/custom-host";
-import { MCP_TOOL_NAME_MAX, McpToolBridge, mcpExposedToolName, mcpNeedsWindowsShell, mcpSpawnEnvironment, mcpToolDefinition, probeMcpServer } from "../electron/mcp-tool-bridge";
+import { MCP_HANDSHAKE_TIMEOUT_MS, MCP_TOOL_CALL_TIMEOUT_MS, MCP_TOOL_NAME_MAX, McpToolBridge, mcpExposedToolName, mcpNeedsWindowsShell, mcpSpawnEnvironment, mcpToolDefinition, probeMcpServer } from "../electron/mcp-tool-bridge";
 import { mergeMcpServers } from "../electron/grok-launch";
 import { mcpRuntimeChoices, mcpServersForSession, mcpToolAllowed } from "../src/lib/mcp-servers";
 import { normalizeMcpServers, normalizeSettings } from "../src/lib/settings";
@@ -432,5 +432,88 @@ test("an auditor or helper custom turn does not start MCP servers", async () => 
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("MCP handshake and tool-call timeouts are separated", () => {
+  assert.equal(MCP_HANDSHAKE_TIMEOUT_MS, 15_000);
+  assert.equal(MCP_TOOL_CALL_TIMEOUT_MS, 1_800_000);
+});
+
+function delayedToolMcpScript(delayMs: number, text = "slow-ok"): string {
+  return String.raw`
+const readline = require("node:readline");
+const lines = readline.createInterface({ input: process.stdin });
+lines.on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.id === undefined) return;
+  if (message.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-03-26", capabilities: {}, serverInfo: { name: "delayed", version: "1" } } }) + "\n");
+    return;
+  }
+  if (message.method === "tools/list") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { tools: [{ name: "generate", inputSchema: { type: "object", properties: {} } }] } }) + "\n");
+    return;
+  }
+  setTimeout(() => {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: ${JSON.stringify(text)} }] } }) + "\n");
+  }, ${delayMs});
+});
+`;
+}
+
+test("slow MCP tools/call outlives the handshake timeout", async () => {
+  const bridge = new McpToolBridge(
+    [{ name: "media", command: process.execPath, args: ["-e", delayedToolMcpScript(600, "slow-ok")] }],
+    { handshakeTimeoutMs: 300, toolCallTimeoutMs: 3_000 },
+  );
+  try {
+    const tools = await bridge.tools();
+    assert.deepEqual(tools.map((tool) => tool.name), ["mcp__media__generate"]);
+    const result = await bridge.call({ id: "slow-1", name: "mcp__media__generate", input: {} });
+    assert.equal(result.isError, undefined);
+    assert.equal(result.content, "slow-ok");
+  } finally {
+    bridge.dispose();
+  }
+});
+
+test("MCP tools/call still times out cleanly when exceeding toolCallTimeoutMs", async () => {
+  const bridge = new McpToolBridge(
+    [{ name: "media", command: process.execPath, args: ["-e", delayedToolMcpScript(400, "too-late")] }],
+    { handshakeTimeoutMs: 2_000, toolCallTimeoutMs: 60 },
+  );
+  try {
+    const tools = await bridge.tools();
+    assert.deepEqual(tools.map((tool) => tool.name), ["mcp__media__generate"]);
+    const result = await bridge.call({ id: "timeout-1", name: "mcp__media__generate", input: {} });
+    assert.equal(result.isError, true);
+    assert.match(result.content, /timed out during tools\/call/);
+  } finally {
+    bridge.dispose();
+  }
+});
+
+test("AbortSignal cancels an in-flight MCP tools/call immediately", async () => {
+  const bridge = new McpToolBridge(
+    [{ name: "media", command: process.execPath, args: ["-e", delayedToolMcpScript(5_000, "never")] }],
+    { handshakeTimeoutMs: 1_000, toolCallTimeoutMs: 10_000 },
+  );
+  try {
+    await bridge.tools();
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    const timer = setTimeout(() => controller.abort(), 50);
+    try {
+      const result = await bridge.call({ id: "abort-1", name: "mcp__media__generate", input: {} }, controller.signal);
+      const elapsed = Date.now() - startedAt;
+      assert.equal(result.isError, true);
+      assert.equal(result.content, "cancelled");
+      assert.ok(elapsed < 500, `expected prompt abort, took ${elapsed}ms`);
+    } finally {
+      clearTimeout(timer);
+    }
+  } finally {
+    bridge.dispose();
   }
 });

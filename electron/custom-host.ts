@@ -1115,7 +1115,7 @@ export class CustomSessionHost {
           // An Allow that lands in the same moment as Stop does not run the call.
           if (abort.signal.aborted) throw new Error("cancelled");
           const executed = limitCustomToolResult(mcp !== null && mcp.has(use.name)
-            ? await mcp.call(use)
+            ? await mcp.call(use, abort.signal)
             : await this.executeTool(use, {
                 mode: liveSeat?.mode ?? mode,
                 sandbox: liveSeat?.sandbox ?? sandbox,
@@ -1134,6 +1134,7 @@ export class CustomSessionHost {
                   inputs: input.config.inputs,
                 },
               }));
+          if (abort.signal.aborted) throw new Error("cancelled");
           results.push(executed);
           emit({
             type: "tool",

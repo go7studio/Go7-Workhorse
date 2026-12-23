@@ -21,7 +21,12 @@ type JsonRpcMessage = {
 };
 
 export type McpListedTool = { name: string; description?: string; inputSchema?: Record<string, unknown> };
-type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
+type Pending = {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+  timer: NodeJS.Timeout;
+  cleanup?: () => void;
+};
 
 type ObservedConnection = Omit<McpObservation, "connectedSessionIds"> & { clients: Map<symbol, string> };
 const observations = new Map<string, ObservedConnection>();
@@ -104,6 +109,8 @@ function safeName(value: string): string {
  * on every request and two long names that share a start stay apart.
  */
 export const MCP_TOOL_NAME_MAX = 64;
+export const MCP_HANDSHAKE_TIMEOUT_MS = 15_000;
+export const MCP_TOOL_CALL_TIMEOUT_MS = 1_800_000;
 
 export function mcpExposedToolName(server: string, tool: string): string {
   const full = `mcp__${safeName(server)}__${safeName(tool)}`;
@@ -128,7 +135,12 @@ class McpStdioClient {
   private pending = new Map<number | string, Pending>();
   private readonly observationId = Symbol();
 
-  constructor(private readonly config: McpServerConfig, private readonly cwd?: string, private readonly sessionId?: string) {}
+  constructor(
+    private readonly config: McpServerConfig,
+    private readonly cwd?: string,
+    private readonly sessionId?: string,
+    private readonly timeouts: { handshakeMs?: number; toolCallMs?: number } = {},
+  ) {}
 
   private disconnected(): void {
     observations.get(observationKey(this.config))?.clients.delete(this.observationId);
@@ -154,13 +166,13 @@ class McpStdioClient {
       protocolVersion: "2025-03-26",
       capabilities: {},
       clientInfo: { name: "go7-workhorse", version: APP_VERSION },
-    });
+    }, this.timeouts.handshakeMs ?? MCP_HANDSHAKE_TIMEOUT_MS);
     this.notify("notifications/initialized", {});
   }
 
   async listTools(): Promise<McpListedTool[]> {
     await this.start();
-    const result = await this.request("tools/list", {}) as { tools?: unknown };
+    const result = await this.request("tools/list", {}, this.timeouts.handshakeMs ?? MCP_HANDSHAKE_TIMEOUT_MS) as { tools?: unknown };
     const tools = (Array.isArray(result?.tools) ? result.tools : []).flatMap((item): McpListedTool[] => {
       if (!item || typeof item !== "object") return [];
       const row = item as Record<string, unknown>;
@@ -177,9 +189,11 @@ class McpStdioClient {
     return tools;
   }
 
-  async callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+  async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    if (signal?.aborted) throw new Error("cancelled");
     await this.start();
-    return this.request("tools/call", { name, arguments: args });
+    if (signal?.aborted) throw new Error("cancelled");
+    return this.request("tools/call", { name, arguments: args }, this.timeouts.toolCallMs ?? MCP_TOOL_CALL_TIMEOUT_MS, signal);
   }
 
   dispose(): void {
@@ -190,15 +204,36 @@ class McpStdioClient {
     if (child && !child.killed) child.kill();
   }
 
-  private request(method: string, params: unknown): Promise<unknown> {
+  private request(
+    method: string,
+    params: unknown,
+    timeoutMs = MCP_HANDSHAKE_TIMEOUT_MS,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    if (signal?.aborted) return Promise.reject(new Error("cancelled"));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const finish = (err?: Error, value?: unknown) => {
+        const entry = this.pending.get(id);
+        if (!entry) return;
         this.pending.delete(id);
-        reject(new Error(`${this.config.name} MCP timed out during ${method}`));
-      }, 15_000);
-      this.pending.set(id, { resolve, reject, timer });
-      this.write({ jsonrpc: "2.0", id, method, params });
+        clearTimeout(entry.timer);
+        entry.cleanup?.();
+        if (err) reject(err);
+        else resolve(value);
+      };
+      const timer = setTimeout(() => {
+        finish(new Error(`${this.config.name} MCP timed out during ${method}`));
+      }, timeoutMs);
+      const onAbort = () => finish(new Error("cancelled"));
+      const cleanup = signal ? () => signal.removeEventListener("abort", onAbort) : undefined;
+      if (signal) signal.addEventListener("abort", onAbort, { once: true });
+      this.pending.set(id, { resolve, reject, timer, cleanup });
+      try {
+        this.write({ jsonrpc: "2.0", id, method, params });
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error(String(error)));
+      }
     });
   }
 
@@ -223,6 +258,7 @@ class McpStdioClient {
     if (!pending) return;
     this.pending.delete(message.id);
     clearTimeout(pending.timer);
+    pending.cleanup?.();
     if (message.error) pending.reject(new Error(message.error.message || `${this.config.name} MCP request failed`));
     else pending.resolve(message.result);
   }
@@ -230,6 +266,7 @@ class McpStdioClient {
   private failAll(error: Error): void {
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
+      pending.cleanup?.();
       pending.reject(error);
     }
     this.pending.clear();
@@ -242,17 +279,24 @@ export class McpToolBridge {
   private clients: McpStdioClient[] = [];
   private routes = new Map<string, ToolRoute>();
 
-  constructor(private readonly configs: McpServerConfig[], private readonly options: { cwd?: string; sessionId?: string } = {}) {}
+  constructor(
+    private readonly configs: McpServerConfig[],
+    private readonly options: { cwd?: string; sessionId?: string; handshakeTimeoutMs?: number; toolCallTimeoutMs?: number } = {},
+  ) {}
 
   async tools(): Promise<CustomHttpTool[]> {
-    // One turn starts its servers together. Each request is still capped at 15s.
+    // One turn starts its servers together. Each handshake is capped at 15s;
+    // tool calls allow up to 30m for long-running media/agent tools.
     // A failure is swallowed so the rest of the turn still runs.
     const listed = await Promise.all(this.configs.map(async (config) => {
       if (config.enabled === false) return null;
       if (!config.name?.trim() || !config.command?.trim()) return null;
       // An empty allow-list means no tool is allowed. Do not start the server.
       if (Array.isArray(config.includeTools) && config.includeTools.length === 0) return null;
-      const client = new McpStdioClient(config, this.options.cwd, this.options.sessionId);
+      const client = new McpStdioClient(config, this.options.cwd, this.options.sessionId, {
+        handshakeMs: this.options.handshakeTimeoutMs,
+        toolCallMs: this.options.toolCallTimeoutMs,
+      });
       this.clients.push(client);
       try {
         return { config, client, tools: await client.listTools() };
@@ -285,11 +329,11 @@ export class McpToolBridge {
     return this.routes.has(name);
   }
 
-  async call(use: CustomToolUse): Promise<CustomToolResult> {
+  async call(use: CustomToolUse, signal?: AbortSignal): Promise<CustomToolResult> {
     const route = this.routes.get(use.name);
     if (!route) return { id: use.id, name: use.name, content: `Unknown MCP tool ${use.name}`, isError: true };
     try {
-      const result = await route.client.callTool(route.tool, use.input ?? {});
+      const result = await route.client.callTool(route.tool, use.input ?? {}, signal);
       const row = result && typeof result === "object" ? result as { content?: unknown[]; isError?: boolean } : {};
       const content = Array.isArray(row.content)
         ? row.content.map((item) => {

@@ -8,6 +8,13 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.34](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.33...v0.8.34) (2026-12-23)
+
+
+### Bug Fixes
+
+* sub-model orchestration targeting across all providers and honest custom model display ([#503](https://github.com/go7studio/Go7-Workhorse/issues/503)) ([a2d9c34](https://github.com/go7studio/Go7-Workhorse/commit/a2d9c346f7104b51a0d77eddb16b277071adbf55))
+
 ## [0.8.33](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.32...v0.8.33) (2026-12-22)
 
 

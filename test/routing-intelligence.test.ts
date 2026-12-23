@@ -11,8 +11,8 @@ import {
   routingProfileForModel,
   type RoutingCandidate,
 } from "../src/lib/routing";
-import { normalizeModelId } from "../src/lib/models";
-import { constrainRouteCandidatesForSpawn, userLockedSpawnModel } from "../src/lib/subagents";
+import { canonicalCustomModelQuery, normalizeModelId } from "../src/lib/models";
+import { constrainRouteCandidatesForSpawn, resolveSpawnSpec, userLockedSpawnModel } from "../src/lib/subagents";
 import { normalizeSettings } from "../src/lib/settings";
 import type { RoutingSettings } from "../src/lib/types";
 
@@ -566,5 +566,87 @@ test("MiniMax DeepSeek-Flash stays multimodal and matches explicit spawn model n
   assert.deepEqual(
     candidatesNamedBy(candidates, { model: "DeepSeek V4.1 Flash" }).map((row) => `${row.customBotId}:${row.model}`),
     ["bot_mm:DeepSeek-Flash"],
+  );
+  assert.deepEqual(
+    candidatesNamedBy(candidates, { model: "MiniMax M3 · DeepSeek-Flash" }).map((row) => `${row.customBotId}:${row.model}`),
+    ["bot_mm:DeepSeek-Flash"],
+  );
+  assert.deepEqual(
+    candidatesNamedBy(candidates, { model: "DeepSeek V4.1 Flash (DeepSeek-Flash)" }).map((row) => `${row.customBotId}:${row.model}`),
+    ["bot_mm:DeepSeek-Flash"],
+  );
+});
+
+test("canonicalCustomModelQuery and multi-model labels keep MiniMax and DGX Spark offerings distinct", () => {
+  assert.equal(canonicalCustomModelQuery("DeepSeek V4.1 Flash"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("DeepSeek Flash v4.1"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("deepseek-v4.1-flash"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("deepseek-v4.1-flash-1214"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("MiniMax M3 · DeepSeek-Flash"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("MiniMax · DeepSeek V4.1 Flash"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("DeepSeek V4.1 Flash (DeepSeek-Flash)"), "DeepSeek-Flash");
+  assert.equal(canonicalCustomModelQuery("MiniMax M3 · MiniMax-M4"), "MiniMax-M4");
+  assert.equal(canonicalCustomModelQuery("deepseek-v4-flash-0731"), "deepseek-v4-flash-0731");
+  assert.equal(canonicalCustomModelQuery("hf:zai-org/GLM-5.2"), "hf:zai-org/GLM-5.2");
+
+  const bots = [
+    {
+      id: "bot_mm",
+      name: "MiniMax M3",
+      color: "#ff9f0a",
+      baseUrl: "https://api.minimax.io/v1",
+      model: "MiniMax-M3",
+      models: ["MiniMax-M3", "MiniMax-M4", "DeepSeek-Flash"],
+      apiKey: "sk-mm",
+      api: "openai-completions" as const,
+      contextWindow: 1_000_000,
+      createdAt: 1,
+    },
+    {
+      id: "bot_mm_clean",
+      name: "MiniMax",
+      color: "#ff9f0a",
+      baseUrl: "https://api.minimax.io/v1",
+      model: "MiniMax-M3",
+      models: ["MiniMax-M3", "MiniMax-M4", "DeepSeek-Flash"],
+      apiKey: "sk-mm2",
+      api: "openai-completions" as const,
+      contextWindow: 1_000_000,
+      createdAt: 1,
+    },
+    {
+      id: "bot_spark",
+      name: "DGX Spark",
+      color: "#0071e3",
+      baseUrl: "https://go7-dgx-spark.taila81b51.ts.net/v1",
+      model: "qwen4-35b-a3b",
+      models: ["qwen4-35b-a3b", "deepseek-v4-flash-0731"],
+      apiKey: "sk-spark",
+      api: "openai-completions" as const,
+      contextWindow: 262_144,
+      createdAt: 1,
+    },
+  ];
+  for (const query of ["DeepSeek Flash v4.1", "MiniMax M3 · DeepSeek-Flash", "deepseek-v4.1-flash", "DeepSeek V4.1 Flash"]) {
+    const resolved = resolveSpawnSpec({ fromSessionId: "p", prompt: "go", model: query }, [], null, bots);
+    assert.equal(resolved.customBotId, "bot_mm", `query ${query} targets MiniMax slot`);
+    assert.equal(resolved.model, "DeepSeek-Flash", `query ${query} targets DeepSeek-Flash`);
+  }
+  const m4 = resolveSpawnSpec({ fromSessionId: "p", prompt: "go", model: "MiniMax M4" }, [], null, bots);
+  assert.equal(m4.customBotId, "bot_mm");
+  assert.equal(m4.model, "MiniMax-M4");
+  const spark = resolveSpawnSpec({ fromSessionId: "p", prompt: "go", model: "deepseek-v4-flash-0731" }, [], null, bots);
+  assert.equal(spark.customBotId, "bot_spark");
+  assert.equal(spark.model, "deepseek-v4-flash-0731");
+
+  const deskSettings = normalizeSettings({ customBots: bots });
+  const deskCandidates = routingCandidatesForDesk(deskSettings);
+  assert.deepEqual(
+    deskCandidates.filter((c) => c.customBotId === "bot_mm").map((c) => c.label),
+    ["MiniMax M3", "MiniMax M4", "DeepSeek V4.1 Flash"],
+  );
+  assert.deepEqual(
+    deskCandidates.filter((c) => c.customBotId === "bot_mm_clean").map((c) => c.label),
+    ["MiniMax", "MiniMax · MiniMax M4", "MiniMax · DeepSeek V4.1 Flash"],
   );
 });

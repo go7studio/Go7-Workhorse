@@ -154,6 +154,7 @@ import {
 import {
   DEFAULT_CHOICE,
   applyVendorCatalog,
+  canonicalCustomModelQuery,
   contextWindowFor,
   contextWindowsFor,
   defaultModel,
@@ -6112,6 +6113,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const lockedModel = callerSession ? userLockedSpawnModel(callerSession.messages) : null;
               return {
                 allowlist,
+                lockedModel,
                 narrow: (rows: RoutingCandidate[]) => {
                   const filtered = filterLocalHostModelConflicts(
                     allowlist ? filterCandidatesBySpawnAllowlist(rows, allowlist) : rows,
@@ -6139,7 +6141,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               // A chat that staffs workers gets who the desk would pick, with
               // scores and prices, in the list it actually reads.
               const listing = latest.sessions.find((item) => item.id === fromId);
-              const { allowlist, narrow } = narrowBotsForCaller(latest, fromId, listing);
+              const { allowlist, lockedModel, narrow } = narrowBotsForCaller(latest, fromId, listing);
               const plans = latest.deskPlans ?? plansRef.current;
               const ranked = listing && orchestrationEnabled(listing.crewModes)
                 ? findBotsDigest({
@@ -6158,7 +6160,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                     narrow,
                   })
                 : [];
-              await replyAsk({ text: formatDeskRoster(filterCatalogBySpawnAllowlist(catalog, allowlist), { ranked }) });
+              const allowedCatalog = filterCatalogBySpawnAllowlist(catalog, allowlist);
+              const listCatalog = (() => {
+                if (!lockedModel) return allowedCatalog;
+                const rawLock = lockedModel.trim().toLowerCase();
+                const canonicalLock = canonicalCustomModelQuery(lockedModel).toLowerCase();
+                const narrowed: typeof allowedCatalog = [];
+                for (const row of allowedCatalog) {
+                  if (!row.models?.length) {
+                    const idLower = (row.model ?? "").toLowerCase();
+                    if (idLower === rawLock || (row.provider === "custom" && idLower === canonicalLock)) {
+                      narrowed.push(row);
+                    }
+                    continue;
+                  }
+                  const matched = row.models.filter((item) => {
+                    const idLower = item.id.toLowerCase();
+                    const nameLower = item.name.toLowerCase();
+                    if (idLower === rawLock || nameLower === rawLock) return true;
+                    return row.provider === "custom" && (idLower === canonicalLock || nameLower === canonicalLock);
+                  });
+                  if (matched.length > 0) {
+                    narrowed.push({ ...row, model: matched[0]!.id, models: matched });
+                  }
+                }
+                return narrowed.length > 0 ? narrowed : allowedCatalog;
+              })();
+              await replyAsk({ text: formatDeskRoster(listCatalog, { ranked }) });
               return;
             }
             if (action === "find-bots") {

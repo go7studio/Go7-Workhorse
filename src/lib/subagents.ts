@@ -4,7 +4,7 @@ import { crewTurnInFlight } from "./crew-live";
 import { isGrokBotModel, isGrokBotName, isGrokBotUrl } from "./custom-http-identity";
 import { uid } from "./id";
 import { cursorUsageLane } from "./cursor-lane";
-import { defaultModel, findChoice, findChoiceOnProvider, modelName, modelsFor, normalizeModelId, parseEffort, withEffort } from "./models";
+import { canonicalCustomModelQuery, defaultModel, findChoice, findChoiceOnProvider, modelName, modelsFor, normalizeModelId, parseEffort, withEffort } from "./models";
 import type { RoutingCandidate } from "./routing";
 import { routingModelFamily, spawnModelFamilyKey } from "./routing";
 import { findSession, type SessionSnapshot } from "./session-bridge";
@@ -2334,12 +2334,17 @@ function customBotHintModels(bot: CustomBotHint): string[] {
 }
 
 function approvedModelOnBot(bot: CustomBotHint, rawModel: string): string | undefined {
-  const target = rawModel.trim().toLowerCase();
-  if (!target) return bot.model;
+  const rawLower = rawModel.trim().toLowerCase();
+  if (!rawLower) return bot.model;
+  const canonical = canonicalCustomModelQuery(rawModel).toLowerCase();
   const models = customBotHintModels(bot);
-  const byModel = models.find((item) => item.toLowerCase() === target || modelName("custom", item).toLowerCase() === target);
+  const byModel = models.find((item) => {
+    const idLower = item.toLowerCase();
+    const displayLower = modelName("custom", item).toLowerCase();
+    return idLower === rawLower || idLower === canonical || displayLower === rawLower || displayLower === canonical;
+  });
   if (byModel) return byModel;
-  if (target === bot.id.trim().toLowerCase() || target === bot.name.trim().toLowerCase()) return bot.model;
+  if (rawLower === bot.id.trim().toLowerCase() || rawLower === bot.name.trim().toLowerCase()) return bot.model;
   return undefined;
 }
 
@@ -2430,8 +2435,12 @@ function resolveCustomBotModel(bot: CustomBotHint, rawModel: string, preferredFa
   if (!trimmed) return preferredFallback?.trim() || bot.model;
   const approved = approvedModelOnBot(bot, trimmed);
   if (approved) return approved;
+  const choices = customBotHintModels(bot).map((id) => {
+    const display = modelName("custom", id);
+    return display.toLowerCase() !== id.toLowerCase() ? `${display} (${id})` : id;
+  });
   throw new Error(
-    `Model ${trimmed} is not approved on ${bot.name}. Approved models: ${customBotHintModels(bot).join(", ")}.`,
+    `Model ${trimmed} is not approved on ${bot.name}. Approved models: ${choices.join(", ")}.`,
   );
 }
 
@@ -2482,10 +2491,13 @@ function isBareBotReference(query: string, bots: CustomBotHint[] | undefined): b
 function exactCustomBot(bots: CustomBotHint[] | undefined, query: string): CustomBotHint | undefined {
   const lower = query.trim().toLowerCase();
   if (!lower) return undefined;
+  const canonical = canonicalCustomModelQuery(query).toLowerCase();
   return bots?.find((bot) =>
-    customBotHintModels(bot).some(
-      (model) => model.toLowerCase() === lower || modelName("custom", model).toLowerCase() === lower,
-    ),
+    customBotHintModels(bot).some((model) => {
+      const idLower = model.toLowerCase();
+      const displayLower = modelName("custom", model).toLowerCase();
+      return idLower === lower || idLower === canonical || displayLower === lower || displayLower === canonical;
+    }),
   ) ?? bots?.find((bot) =>
     bot.id.toLowerCase() === lower ||
     bot.name.toLowerCase() === lower,

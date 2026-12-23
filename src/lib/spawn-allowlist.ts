@@ -1,6 +1,6 @@
 import { customBotAttached, customBotEnabled, customBotModels } from "./custom-bots";
 import { isGrokBotModel, isGrokBotName, isGrokBotUrl } from "./custom-http-identity";
-import { modelName } from "./models";
+import { canonicalCustomModelQuery, modelName } from "./models";
 import { providerById } from "./providers";
 import { customBotDisplayLabel } from "./session";
 import type { CustomBot, ProviderId, Session, Settings } from "./types";
@@ -125,13 +125,44 @@ export function spawnSpecAllowed(
   return spawnIdentityAllowed(ids, spawnAllowlistIdForSpec(spec));
 }
 
-export function filterCatalogBySpawnAllowlist<T extends Pick<DeskCallRow, "id" | "provider" | "kind">>(
+export function filterCatalogBySpawnAllowlist<
+  T extends Pick<DeskCallRow, "id" | "provider" | "kind"> & {
+    model?: string;
+    models?: Array<{ id: string; name: string }>;
+  },
+>(
   rows: T[],
   allowlist: string[] | undefined,
 ): T[] {
   const ids = normalizeSpawnAllowlist(allowlist);
   if (!ids) return rows;
-  return rows.filter((row) => spawnIdentityAllowed(ids, spawnAllowlistIdForCatalogRow(row)));
+  const out: T[] = [];
+  for (const row of rows) {
+    const rowId = spawnAllowlistIdForCatalogRow(row);
+    if (!spawnIdentityAllowed(ids, rowId)) continue;
+    const parsedRow = rowId ? parseCustomSpawnId(rowId) : null;
+    if (parsedRow && !parsedRow.model && row.models?.length) {
+      const botEntries = ids
+        .map((entry) => parseCustomSpawnId(entry))
+        .filter((entry): entry is { botId: string; model?: string } => entry !== null && entry.botId === parsedRow.botId);
+      const hasWholeBot = botEntries.some((entry) => !entry.model);
+      if (!hasWholeBot && botEntries.length > 0) {
+        const allowedModels = new Set(
+          botEntries.map((entry) => entry.model!.toLowerCase()),
+        );
+        const pruned = row.models.filter((item) => allowedModels.has(item.id.toLowerCase()));
+        if (pruned.length === 0) continue;
+        out.push({
+          ...row,
+          model: pruned[0]!.id,
+          models: pruned,
+        });
+        continue;
+      }
+    }
+    out.push(row);
+  }
+  return out;
 }
 
 export function filterCandidatesBySpawnAllowlist<
@@ -377,10 +408,13 @@ export function resolveRequestedSpawnAllowlist(
                 matchedId = `bot:${bot.id}`;
               } else {
                 const want = parsed.model.toLowerCase();
+                const canonicalWant = canonicalCustomModelQuery(parsed.model).toLowerCase();
                 const models = customBotModels(bot);
-                const exactModel = models.find(
-                  (model) => model.trim().toLowerCase() === want || modelName("custom", model).toLowerCase() === want,
-                );
+                const exactModel = models.find((model) => {
+                  const idLower = model.trim().toLowerCase();
+                  const displayLower = modelName("custom", model).toLowerCase();
+                  return idLower === want || idLower === canonicalWant || displayLower === want || displayLower === canonicalWant;
+                });
                 if (exactModel) matchedId = `bot:${bot.id}:${exactModel}`;
               }
             }
@@ -408,11 +442,14 @@ export function resolveRequestedSpawnAllowlist(
         if (byBot) {
           matchedId = `bot:${byBot.id}`;
         } else {
+          const canonicalEntry = canonicalCustomModelQuery(entry).toLowerCase();
           for (const candidate of enabledBots) {
             const models = customBotModels(candidate);
-            const matchedModel = models.find(
-              (model) => model.trim().toLowerCase() === lower || modelName("custom", model).toLowerCase() === lower,
-            );
+            const matchedModel = models.find((model) => {
+              const idLower = model.trim().toLowerCase();
+              const displayLower = modelName("custom", model).toLowerCase();
+              return idLower === lower || idLower === canonicalEntry || displayLower === lower || displayLower === canonicalEntry;
+            });
             if (matchedModel) {
               matchedId = models.length > 1 ? `bot:${candidate.id}:${matchedModel}` : `bot:${candidate.id}`;
               break;

@@ -259,13 +259,33 @@ test("model-scoped custom bot allowlist targets DeepSeek-Flash without leaking M
   assert.equal(spawnSpecAllowed(["bot:mm:DeepSeek-Flash"], { provider: "custom", customBotId: "mm", model: "MiniMax-M3" }), false);
   assert.equal(spawnSpecAllowed(["bot:mm:DeepSeek-Flash"], { provider: "custom", customBotId: "mm", model: "MiniMax-M4" }), false);
 
-  const catalog: Array<Pick<DeskCallRow, "id" | "provider" | "kind" | "name">> = [
+  const catalog: Array<Pick<DeskCallRow, "id" | "provider" | "kind" | "name"> & { model?: string; models?: Array<{ id: string; name: string }> }> = [
     { id: "claude", provider: "claude", kind: "vendor", name: "Claude" },
-    { id: "bot:mm", provider: "custom", kind: "custom", name: "MiniMax M3" },
+    {
+      id: "bot:mm",
+      provider: "custom",
+      kind: "custom",
+      name: "MiniMax M3",
+      model: "MiniMax-M3",
+      models: [
+        { id: "MiniMax-M3", name: "MiniMax M3" },
+        { id: "MiniMax-M4", name: "MiniMax M4" },
+        { id: "DeepSeek-Flash", name: "DeepSeek V4.1 Flash" },
+      ],
+    },
   ];
+  const narrowedCatalog = filterCatalogBySpawnAllowlist(catalog, ["bot:mm:DeepSeek-Flash"]);
+  assert.deepEqual(narrowedCatalog.map((r) => r.id), ["bot:mm"]);
+  assert.equal(narrowedCatalog[0]?.model, "DeepSeek-Flash");
+  assert.deepEqual(narrowedCatalog[0]?.models?.map((m) => m.id), ["DeepSeek-Flash"]);
+
   assert.deepEqual(
-    filterCatalogBySpawnAllowlist(catalog, ["bot:mm:DeepSeek-Flash"]).map((r) => r.id),
-    ["bot:mm"],
+    resolveRequestedSpawnAllowlist({ allowedBots: ["DeepSeek Flash v4.1"] }, miniMaxSettings),
+    { allowlist: ["bot:mm:DeepSeek-Flash"] },
+  );
+  assert.deepEqual(
+    resolveRequestedSpawnAllowlist({ allowedBots: ["deepseek-v4.1-flash"] }, miniMaxSettings),
+    { allowlist: ["bot:mm:DeepSeek-Flash"] },
   );
 
   assert.deepEqual(

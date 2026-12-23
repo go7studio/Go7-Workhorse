@@ -28,7 +28,7 @@ import { cursorFamilyId, isCursorAutoModel } from "./cursor-catalog";
 import { agyWatchKey } from "./agy-usage";
 import { cursorWatchLane } from "./cursor-lane";
 import { outcomeVerification } from "./learning-policy";
-import { modelsFor, modelName, normalizeModelId, withEffort, contextWindowFor } from "./models";
+import { canonicalCustomModelQuery, modelsFor, modelName, normalizeModelId, withEffort, contextWindowFor } from "./models";
 import type { WatchPlans, WatchVendorStatus } from "./watch";
 import { compareVersions, deskModelKey, nameGeneration } from "./bot-scores";
 import {
@@ -402,10 +402,19 @@ export function routingCandidatesForDesk(
       const routed = routingProfileForModel("custom", model, customModelRoutingOverride(bot, model));
       const profile = localByUrl && !routed.local ? { ...routed, local: true } : routed;
       const shortWindow = profile.local ? undefined : shortWindowOf(plan);
+      const displayModel = modelName("custom", model);
+      const botName = bot.name.trim();
+      const defaultDisplay = modelName("custom", bot.model).toLowerCase();
+      const candidateLabel =
+        model === bot.model
+          ? botName || displayModel
+          : botName.toLowerCase() === defaultDisplay
+            ? displayModel
+            : `${botName} · ${displayModel}`;
       candidates.push({
         provider: "custom",
         model,
-        label: model === bot.model ? bot.name : `${bot.name} · ${model}`,
+        label: candidateLabel,
         customBotId: bot.id,
         connected: !capacity?.holding,
         // The slot is named, so a window its host published belongs to this
@@ -1590,12 +1599,17 @@ export function candidatesNamedBy(
 ): RoutingCandidate[] {
   const raw = input.model?.trim().toLowerCase() ?? "";
   if (!raw) return [];
+  const canonicalCustom = canonicalCustomModelQuery(raw).toLowerCase();
   const family = spawnModelFamilyKey(raw);
   return candidates.filter((row) => {
     if (input.provider && row.provider !== input.provider) return false;
     const id = normalizeModelId(row.provider, row.model).toLowerCase();
+    const display = modelName(row.provider, row.model).toLowerCase();
     if (id === raw || row.model.toLowerCase() === raw || row.label.toLowerCase() === raw) return true;
-    if (modelName(row.provider, row.model).toLowerCase() === raw) return true;
+    if (display === raw) return true;
+    if (row.provider === "custom" && (row.model.toLowerCase() === canonicalCustom || display === canonicalCustom)) {
+      return true;
+    }
     if (normalizeModelId(row.provider, raw).toLowerCase() === id) return true;
     return family !== null && routingModelFamily(row) === family;
   });

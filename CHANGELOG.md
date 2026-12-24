@@ -8,6 +8,13 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.36](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.35...v0.8.36) (2026-12-24)
+
+
+### Bug Fixes
+
+* restore head-driven orchestration, parallel Mission waves, and strict skill matching ([#507](https://github.com/go7studio/Go7-Workhorse/issues/507)) ([a916888](https://github.com/go7studio/Go7-Workhorse/commit/a916888ba186a15e8388dc3efaaacf068c727e04))
+
 ## [0.8.35](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.34...v0.8.35) (2026-12-23)
 
 

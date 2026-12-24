@@ -288,7 +288,11 @@ export function publicSkillCard(skill: DeskSkill): { name: string; origin: Skill
 export function skillTreeSource(root: string, explicit?: SkillSource): SkillSource {
   if (explicit === "home" || explicit === "plugin") return explicit;
   const normalized = root.replace(/[\\/]+$/, "").replace(/\\/g, "/");
-  return /(^|\/)plugins$/i.test(normalized) || /\/plugins\//i.test(normalized) ? "plugin" : "home";
+  return /(^|\/)plugins$/i.test(normalized) ||
+    /\/plugins\//i.test(normalized) ||
+    /\/skills\/synced(\/|$)/i.test(normalized)
+    ? "plugin"
+    : "home";
 }
 
 export function skillSource(skill: Pick<DeskSkill, "source" | "dir">): SkillSource {

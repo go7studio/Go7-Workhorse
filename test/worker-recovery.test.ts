@@ -433,15 +433,18 @@ test("join-turn failures use vendorFailedMessage instead of masking every error 
   assert.ok(compactIdx > 0 && guardIdx > compactIdx && loadIdx > guardIdx && loadIdx < fallbackIdx);
 });
 
-test("pre-turn findBots staffing filters local host model conflicts so DGX Spark keeps qwen4-35b-a3b instead of recommending deepseek-v4-flash-0731", () => {
+test("pre-turn botKnowledgeSnapshot narrows candidates for local host conflicts, allowlists, and user-locked models", () => {
   const storePath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "lib", "store.tsx");
   const storeSource = fs.readFileSync(storePath, "utf8");
-  const preTurnStart = storeSource.indexOf("const allowlist = spawnAllowlistForCaller(snapshot.sessions, session.id);");
-  const preTurnEnd = storeSource.indexOf("const assignment = planDeskAssignment(", preTurnStart);
+  const preTurnStart = storeSource.indexOf("const allowlist = spawnAllowlistForCaller(stateRef.current.sessions, liveSession.id);");
+  const preTurnEnd = storeSource.indexOf("botKnowledgeSnapshot({", preTurnStart);
   assert.ok(preTurnStart > 0 && preTurnEnd > preTurnStart);
   const preTurnSlice = storeSource.slice(preTurnStart, preTurnEnd);
   assert.match(preTurnSlice, /filterLocalHostModelConflicts\(/);
-  assert.match(preTurnSlice, /filterCandidatesBySpawnAllowlist\(rows, allowlist\)/);
+  assert.match(preTurnSlice, /filterCandidatesBySpawnAllowlist\(/);
+  assert.match(preTurnSlice, /userLockedSpawnModel\(/);
+  assert.match(preTurnSlice, /candidatesNamedBy\(/);
+  assert.match(storeSource.slice(preTurnEnd, preTurnEnd + 450), /candidates: preTurnCandidates/);
 
   const spark: CustomBot = {
     id: "bot_073z7u6n2d3j",

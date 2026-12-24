@@ -334,7 +334,7 @@ export function withSpawnHint(
 }
 
 export const ORCHESTRATE_MODE_HINT =
-  "The user selected Orchestrate on this chat. You are the orchestrator this turn. Do not do the assigned work yourself. Spawn desk workers for it.";
+  "The user selected Orchestrate on this chat. You are the orchestrator this turn: read the request, decide the crew, and delegate with workhorse_spawn_agent instead of doing the slice yourself. Use one worker for one bounded slice; when the user asks for multiple agents, parallel slices, adversarial or independent checks, or multi-agent collaboration, fan out multiple workers with wait=false and distinct descriptions (and pass after with earlier worker names when a challenger or synthesizer needs their reports).";
 
 export const MISSION_MODE_HINT =
   "The user selected Mission on this chat. That is adaptive sequential mission-board tracking, not a request to spawn or summon agents. Do the user's actual request. Ordinary one-shot delegation is one wave; this chat continues unmet work across passes. When this work needs desk workers, spawn a wave with workhorse_spawn_agent. After workers report, assess remaining work and call workhorse_continue_mission with previousWorkerIds, previousPass, remainingWork, and fromSessionId (this chat). Preserve acceptance criteria and exclusions. Enable loop. A terminal incomplete pass may continue; each new pass keeps this pass's coordinating vendor, model, and effort unless you set initialBrain or route. Do not sit on workhorse_await_agents. The desk joins reports later.";

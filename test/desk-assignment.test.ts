@@ -3,15 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import {
-  assignmentTurnIsWork,
-  deskAssignRequest,
-  deskLeadPrompt,
-  deskStartedNote,
   fillSpawnAssignment,
   planDeskAssignment,
   withLoadedSkills,
 } from "../src/lib/desk-assignment";
 import { restrictMcpServersToTools } from "../src/lib/mcp-servers";
+import { skillTreeSource } from "../src/lib/skills-catalog";
+import { ORCHESTRATE_MODE_HINT } from "../src/lib/workhorse-rules";
 import type { DeskSkill, McpServerConfig } from "../src/lib/types";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -28,60 +26,55 @@ const PLAYTEST: DeskSkill = {
 
 const PDF: DeskSkill = {
   name: "pdf",
-  description: "Read and write PDF files.",
-  origin: "grok",
-  dir: "C:\\skills\\pdf",
-  skillFile: "C:\\skills\\pdf\\SKILL.md",
+  description:
+    "Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, creating new PDFs, or filling forms. If the user mentions a .pdf file or asks to produce one, use this skill.",
+  origin: "claude",
+  dir: "/home/user/.claude/skills/synced/uuid-123/pdf",
+  skillFile: "/home/user/.claude/skills/synced/uuid-123/pdf/SKILL.md",
   managed: false,
-  source: "home",
 };
 
-const PICK = { provider: "grok", model: "grok-4.7", label: "Grok 4.7" };
+const XLSX: DeskSkill = {
+  name: "xlsx",
+  description:
+    "Use this skill any time a spreadsheet file is the primary input or output. This means any task where the user wants to open, read, edit, or fix an existing spreadsheet. Do NOT trigger when the primary deliverable is a Word document, HTML report, standalone Python script, database pipeline, or analysis report.",
+  origin: "claude",
+  dir: "/home/user/.claude/skills/synced/uuid-123/xlsx",
+  skillFile: "/home/user/.claude/skills/synced/uuid-123/xlsx/SKILL.md",
+  managed: false,
+};
 
-test("an Orchestrate turn staffs the ranked worker and the matched skill", () => {
+test("a spawn enrichment matches skills explicitly named by the slice and ignores worker chats", () => {
   const task = "Playtest the Roblox place and run the smoke test before we ship.";
   const plan = planDeskAssignment({
     task,
     crewModes: ["orchestrate"],
     role: "orchestrator",
-    skills: [PLAYTEST, PDF],
-    picks: [PICK],
+    skills: [PLAYTEST, PDF, XLSX],
     servers: [{ name: "lovart", tools: ["lovart_query_mode", "lovart_generate"] }, { name: "github", tools: ["create_issue"] }],
   });
-  assert.equal(plan?.mustStaff, true);
-  assert.equal(plan?.worker?.model, "grok-4.7");
   assert.deepEqual(plan?.skills.map((skill) => skill.name), ["roblox-playtest"]);
   assert.equal(plan?.tools.includes("lovart_generate"), false);
-  const request = deskAssignRequest(plan!, "sess_parent", task);
-  assert.equal(request?.provider, "grok");
-  assert.equal(request?.model, "grok-4.7");
-  assert.deepEqual(request?.skills, ["grok:roblox-playtest"]);
-  assert.match(deskStartedNote(plan!), /Grok 4\.7/);
-  assert.match(deskStartedNote(plan!), /roblox-playtest/);
-});
-
-test("Mission, a short thanks, and a worker chat do not take the slice away", () => {
-  const task = "Playtest the Roblox place and run the smoke test.";
-  assert.equal(planDeskAssignment({
-    task,
-    crewModes: ["mission"],
-    skills: [PLAYTEST],
-    picks: [PICK],
-  })?.mustStaff, false);
-  assert.equal(planDeskAssignment({
-    task: "thanks",
-    crewModes: ["orchestrate"],
-    skills: [PLAYTEST],
-    picks: [PICK],
-  }), null);
-  assert.equal(assignmentTurnIsWork("what does the preview say?"), false);
   assert.equal(planDeskAssignment({
     task,
     crewModes: ["orchestrate"],
     role: "worker",
     skills: [PLAYTEST],
-    picks: [PICK],
   }), null);
+});
+
+test("multi-agent analysis prompts do not falsely auto-load xlsx or pdf synced packs", () => {
+  const prompt =
+    "spin up multiple deepseek v4.1 flash agents to run this same check, adversarial work, communicate together and deeply analyze our results, our performance, our metrics, produce one combined report from existing source files and new notes";
+  assert.equal(planDeskAssignment({
+    task: prompt,
+    crewModes: ["orchestrate", "mission"],
+    role: "orchestrator",
+    skills: [PDF, XLSX],
+  }), null);
+  assert.equal(skillTreeSource("/home/user/.claude/skills/synced/uuid-123/xlsx"), "plugin");
+  assert.equal(skillTreeSource("C:\\Users\\test\\.claude\\skills\\synced\\uuid-123\\pdf"), "plugin");
+  assert.equal(skillTreeSource("/home/user/.claude/skills/custom-review"), "home");
 });
 
 test("a spawn that omits the skill and the tools receives the desk's choice", () => {
@@ -89,7 +82,6 @@ test("a spawn that omits the skill and the tools receives the desk's choice", ()
     task: "Use lovart_query_mode and playtest the Roblox place thoroughly.",
     crewModes: ["orchestrate"],
     skills: [PLAYTEST],
-    picks: [PICK],
     servers: [{ name: "lovart", tools: ["lovart_query_mode", "lovart_generate"] }],
   });
   const filled = fillSpawnAssignment({ skills: [], tools: [] }, plan);
@@ -100,9 +92,6 @@ test("a spawn that omits the skill and the tools receives the desk's choice", ()
   const kept = fillSpawnAssignment({ skills: ["grok:pdf"], tools: ["create_issue"] }, plan);
   assert.deepEqual(kept.skills, ["grok:pdf"]);
   assert.deepEqual(kept.tools, ["create_issue"]);
-  assert.match(deskLeadPrompt(plan!), /provider grok/);
-  assert.match(deskLeadPrompt(plan!), /model grok-4\.7/);
-  assert.match(deskLeadPrompt(plan!), /Do not do the slice yourself/);
 });
 
 test("the worker prompt contains the skill text", () => {
@@ -129,15 +118,14 @@ test("custom HTTP workers keep only the named tools", () => {
   assert.equal(restrictMcpServersToTools(servers, ["missing_tool"], "custom").length, 2);
 });
 
-test("the send path starts the desk assignment instead of leaving it to the model", () => {
+test("the head orchestrator always receives the turn instead of a pre-turn desk:assign bypass", () => {
   const store = fs.readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
-  assert.match(store, /planDeskAssignment\(/);
-  assert.match(store, /deskAssignRequest\(/);
-  assert.match(store, /window\.workhorse\?\.deskAssign/);
+  assert.doesNotMatch(store, /window\.workhorse\?\.deskAssign/);
+  assert.doesNotMatch(store, /deskAssignRequest\(/);
   assert.match(store, /fillSpawnAssignment\(/);
   assert.match(store, /withLoadedSkills\(/);
+  assert.match(store, /cohereOpenWaveMission\(/);
   const main = fs.readFileSync(path.join(ROOT, "electron", "main.ts"), "utf8");
-  assert.match(main, /ipcMain\.handle\("desk:assign"/);
-  assert.match(main, /mode: "spawn"/);
-  assert.match(main, /wait: false/);
+  assert.doesNotMatch(main, /ipcMain\.handle\("desk:assign"/);
+  assert.match(ORCHESTRATE_MODE_HINT, /fan out multiple workers with wait=false and distinct descriptions/);
 });

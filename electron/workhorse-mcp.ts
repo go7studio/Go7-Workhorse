@@ -2710,8 +2710,16 @@ async function spawnAgent(
   // chat keeps the same lineup after its last pass ends, so without this it
   // re-enters the finished pass and, since nothing is running to hold the
   // spawn back, mints a twin of a worker that already did the work.
+  const callerOpenWaveForMission = Boolean(
+    deskMission &&
+      (caller as { status?: unknown } | undefined)?.status === "running" &&
+      caller?.lineup &&
+      !(caller.lineup as { notifiedAt?: unknown }).notifiedAt &&
+      caller.lineup.mission?.id === deskMission.id,
+  );
   const deskMissionSpent = Boolean(
     deskMission &&
+      !callerOpenWaveForMission &&
       missionPassAlreadyCarried(readState().sessions, caller?.id ?? "", deskMission),
   );
   const insideDeskMission = Boolean(
@@ -2723,12 +2731,15 @@ async function spawnAgent(
     caller?.crewModes?.includes("mission") ||
     insideDeskMission,
   );
+  const callerLatestUserText = caller && !caller.parentId && Array.isArray(caller.messages)
+    ? [...caller.messages].reverse().find((item) => item?.role === "user" && typeof item.text === "string" && item.text.trim())?.text?.trim()
+    : undefined;
   const campaignContext = explicitCampaignContext;
   const missionIteration = campaignContext
     ? suppliedMission ?? matchingDeskLoop ?? (input.loop === undefined && insideDeskMission ? deskMission : undefined) ?? loopMission ?? {
         id: input.traceId?.trim() || uid("mission"),
         mode: "adaptive" as const,
-        objective: input.prompt.trim(),
+        objective: (caller?.crewModes?.includes("mission") && callerLatestUserText) || input.prompt.trim(),
         acceptanceCriteria: ["The assigned task is complete and verified."],
         iteration: 1,
         maxIterations: 4,

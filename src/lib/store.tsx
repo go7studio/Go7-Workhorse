@@ -198,9 +198,6 @@ import { requiredSkillNotInstalled, sameDeskSkills, settleSpawnSkillReads, skill
 import { withSkillDiscoveryHint } from "./skill-suggestions";
 import { mcpServersForSession, restrictMcpServersToTools } from "./mcp-servers";
 import {
-  deskAssignRequest,
-  deskLeadPrompt,
-  deskStartedNote,
   fillSpawnAssignment,
   planDeskAssignment,
   withLoadedSkills,
@@ -1002,12 +999,15 @@ export function hydrateInterruptedPathLeases(raw: unknown, sessions: Session[]):
  * chat's finished mission came to swallow every later delegation.
  */
 export function livePassForSpawn(
-  sessions: Pick<Session, "id" | "parentId" | "agentRun" | "title" | "workerName">[],
+  sessions: Pick<Session, "id" | "parentId" | "agentRun" | "title" | "workerName" | "messages">[],
   callerId: string,
   mission: Pick<MissionIteration, "id" | "iteration">,
   requestedSlice?: string,
-): Pick<Session, "id" | "parentId" | "agentRun" | "title" | "workerName"> | undefined {
+  options?: { prompt?: string; seed?: string },
+): Pick<Session, "id" | "parentId" | "agentRun" | "title" | "workerName" | "messages"> | undefined {
+  if (options?.seed === "fresh") return undefined;
   const want = requestedSlice?.trim().toLowerCase() ?? "";
+  const wantPrompt = options?.prompt?.trim() ?? "";
   return sessions.find((session) => {
     if (session.parentId !== callerId) return false;
     if (session.agentRun?.status !== "running") return false;
@@ -1015,8 +1015,46 @@ export function livePassForSpawn(
     if (session.agentRun.mission?.iteration !== mission.iteration) return false;
     if (!want) return true;
     const existingSlice = workerSliceFromTitle(session.title ?? "", session.workerName).trim().toLowerCase();
-    return !existingSlice || existingSlice === want;
+    if (existingSlice && existingSlice !== want) return false;
+    if (wantPrompt && existingSlice === want) {
+      const existingPrompt = session.messages?.find((message) => message.role === "user")?.text?.trim() ?? "";
+      if (existingPrompt && existingPrompt !== wantPrompt && !existingPrompt.includes(wantPrompt)) {
+        return false;
+      }
+    }
+    return true;
   });
+}
+
+export function cohereOpenWaveMission(input: {
+  requested?: MissionIteration;
+  lineup?: { mission?: MissionIteration; notifiedAt?: number };
+  parentUserText?: string;
+  isContinuation?: boolean;
+  isVisibleMissionParent?: boolean;
+}): MissionIteration | undefined {
+  if (
+    !input.isContinuation &&
+    input.lineup?.mission &&
+    !input.lineup.notifiedAt &&
+    (input.requested?.previousWorkerIds.length ?? 0) === 0
+  ) {
+    return input.lineup.mission;
+  }
+  const parentText = input.parentUserText?.trim() ?? "";
+  if (
+    input.requested &&
+    input.isVisibleMissionParent &&
+    !input.isContinuation &&
+    input.requested.iteration === 1 &&
+    input.requested.previousWorkerIds.length === 0 &&
+    parentText &&
+    input.requested.acceptanceCriteria.length === 1 &&
+    input.requested.acceptanceCriteria[0] === "The assigned task is complete and verified."
+  ) {
+    return { ...input.requested, objective: parentText };
+  }
+  return input.requested;
 }
 
 /**
@@ -3392,6 +3430,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         dayMarks: stateRef.current.watchDayMarks,
       });
       const domain = inferTaskDomain(originalText, images);
+      const allowlist = spawnAllowlistForCaller(stateRef.current.sessions, liveSession.id);
+      const lockedModel = userLockedSpawnModel([
+        ...liveSession.messages,
+        { id: "__next_user__", role: "user" as const, text: originalText, createdAt: Date.now() },
+      ]);
+      const baseCandidates = filterLocalHostModelConflicts(
+        allowlist
+          ? filterCandidatesBySpawnAllowlist(
+              routingCandidatesForDesk(stateRef.current.settings, statuses, plansRef.current),
+              allowlist,
+            )
+          : routingCandidatesForDesk(stateRef.current.settings, statuses, plansRef.current),
+        stateRef.current.settings.customBots,
+        stateRef.current.sessions,
+        liveSession,
+      );
+      const lockedCandidates = lockedModel ? candidatesNamedBy(baseCandidates, { model: lockedModel }) : [];
+      const preTurnCandidates = lockedCandidates.length > 0 ? lockedCandidates : baseCandidates;
       const brief = orchestrationKnowledgeBrief(
         botKnowledgeSnapshot({
           settings: stateRef.current.settings,
@@ -3401,6 +3457,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           domain,
           tier: savedBotKnowledgeDepth(stateRef.current.settings.botKnowledge) ?? "balanced",
           prompt: originalText,
+          candidates: preTurnCandidates,
           activeLoad: activeRouteLoad(stateRef.current.sessions, recentRoutesRef.current),
           draws: measureRunDraws(stateRef.current.usage, stateRef.current.sessions),
         }),
@@ -4333,74 +4390,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (paths.length > 0) window.dispatchEvent(new CustomEvent("workhorse-rewind-files", { detail: paths }));
         }
         if (checkpointUserId) await window.workhorse?.armRewindCheckpoint?.({ sessionId: session.id, userMessageId: checkpointUserId });
-        let promptText = vendorText;
-        const assignmentFolder = primaryFolder(project, folderExists)?.path ?? "";
-        if (!hideUser && assignmentFolder && deskRoleOf(session) === "orchestrator" && orchestrationEnabled(session.crewModes)) {
-          const snapshot = stateRef.current;
-          const plans = snapshot.deskPlans ?? plansRef.current;
-          const allowlist = spawnAllowlistForCaller(snapshot.sessions, session.id);
-          const squad = findBots(
-            { task: originalText, squad: 1 },
-            {
-              settings: snapshot.settings,
-              statuses: watchVendorStatuses({
-                settings: snapshot.settings,
-                usage: snapshot.usage,
-                plans,
-                permits: snapshot.watchPermits,
-                dayMarks: snapshot.watchDayMarks,
-              }),
-              plans,
-              sessions: snapshot.sessions,
-              recent: recentRoutesRef.current,
-              draws: measureRunDraws(snapshot.usage, snapshot.sessions),
-              narrow: (rows: RoutingCandidate[]) =>
-                filterLocalHostModelConflicts(
-                  allowlist ? filterCandidatesBySpawnAllowlist(rows, allowlist) : rows,
-                  snapshot.settings.customBots,
-                  snapshot.sessions,
-                  session,
-                ),
-            },
-          ).squad;
-          const assignment = planDeskAssignment({
-            task: originalText,
-            crewModes: session.crewModes,
-            role: "orchestrator",
-            skills: skillsForAutoLoad(deskSkillsRef.current, snapshot.settings.skills ?? DEFAULT_SETTINGS.skills),
-            picks: squad,
-            servers: snapshot.settings.mcpServers.map((server) => ({ name: server.name, tools: server.includeTools })),
-            suggestFromWording: snapshot.settings.skills?.suggestFromWording !== false,
-          });
-          if (assignment?.mustStaff) {
-            const request = deskAssignRequest(assignment, session.id, originalText);
-            const started = request && window.workhorse?.deskAssign
-              ? await window.workhorse.deskAssign(request).catch((error: unknown) => ({
-                  error: error instanceof Error ? error.message : String(error),
-                }))
-              : null;
-            const failed = !started || (typeof started === "object" && "error" in started && Boolean(started.error));
-            if (!failed) {
-              const note = deskStartedNote(assignment);
-              setState((latest) => ({
-                ...latest,
-                sessions: latest.sessions.map((item) =>
-                  item.id === session.id
-                    ? {
-                        ...item,
-                        status: "idle" as const,
-                        messages: item.messages.map((entry) =>
-                          entry.id === assistantId ? { ...entry, text: note } : entry,
-                        ),
-                      }
-                    : item,
-                ),
-              }));
-              return;
-            }
-            promptText = deskLeadPrompt(assignment, originalText);
-          }
-        }
+        const promptText = vendorText;
         const activeCustomBot = customBotForSession(stateRef.current.settings.customBots, session);
         const activeModel = sessionPrefaceActiveModel(session, stateRef.current.settings);
         const prefaceInput: PrefaceInput = {
@@ -7538,7 +7528,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               return;
             }
             const suppliedMission = normalizeMissionIteration(payload.missionIteration ?? caller.agentRun?.mission);
-            const requestedMission = suppliedMission;
+            const parentUserText = [...caller.messages].reverse().find((message) => message.role === "user" && message.kind !== "peer")?.text;
+            const requestedMission = cohereOpenWaveMission({
+              requested: suppliedMission,
+              lineup: caller.lineup,
+              parentUserText,
+              isContinuation: Boolean(payload.missionContinuation),
+              isVisibleMissionParent: Boolean(!caller.parentId && caller.crewModes?.includes("mission")),
+            });
             const lineupMission = caller.lineup?.mission;
             const deskMission = deskMissionForStoreSpawn({
               sessions: latest.sessions,
@@ -7571,7 +7568,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 (typeof payload.description === "string" && payload.description.trim()) ||
                 spawnSliceLabel(String(payload.message ?? "")) ||
                 String(payload.message ?? "").trim().slice(0, 120);
-              const existingPass = livePassForSpawn(latest.sessions, caller.id, mission, requestedSlice);
+              const existingPass = livePassForSpawn(latest.sessions, caller.id, mission, requestedSlice, {
+                prompt: String(payload.message ?? ""),
+                seed: typeof payload.seed === "string" ? payload.seed : undefined,
+              });
               if (existingPass) {
                 await replyAsk({
                   text: JSON.stringify(

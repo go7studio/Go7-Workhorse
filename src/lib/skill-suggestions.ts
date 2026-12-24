@@ -4,48 +4,128 @@ const COMMON_SKILL_WORDS = new Set([
   "a",
   "about",
   "agent",
+  "agents",
   "all",
+  "also",
   "an",
+  "analyze",
   "and",
   "any",
   "app",
   "ask",
   "be",
+  "between",
+  "both",
   "build",
   "by",
   "can",
+  "check",
   "code",
+  "combine",
+  "communicate",
+  "complete",
   "create",
+  "data",
+  "deep",
+  "deeply",
   "do",
+  "done",
+  "each",
   "edit",
+  "even",
+  "every",
+  "existing",
   "file",
+  "first",
+  "fix",
   "for",
   "from",
+  "full",
   "help",
   "in",
+  "include",
+  "input",
   "into",
   "is",
   "it",
+  "just",
+  "keep",
+  "like",
+  "list",
+  "look",
   "make",
+  "mean",
+  "mention",
+  "more",
+  "most",
+  "multiple",
+  "must",
+  "need",
+  "new",
+  "next",
   "of",
   "on",
+  "only",
+  "open",
   "or",
+  "other",
+  "output",
+  "over",
+  "pass",
+  "primary",
+  "produce",
+  "proper",
   "read",
+  "report",
+  "run",
+  "same",
+  "scratch",
+  "several",
   "should",
+  "show",
   "skill",
+  "some",
+  "something",
+  "source",
+  "spin",
+  "start",
+  "such",
+  "take",
+  "task",
+  "text",
+  "than",
   "that",
   "the",
   "their",
+  "them",
+  "then",
+  "there",
+  "these",
+  "they",
+  "thing",
   "this",
+  "time",
   "to",
+  "together",
   "tool",
+  "trigger",
+  "turn",
   "update",
   "use",
   "user",
+  "very",
   "want",
+  "well",
+  "what",
   "when",
+  "where",
+  "which",
+  "while",
   "with",
+  "without",
   "work",
+  "worker",
+  "write",
 ]);
 
 type RankedSkill = { skill: DeskSkill; score: number };
@@ -95,6 +175,8 @@ function relatedWord(promptWord: string, skillWord: string, hyphenatedName: bool
 
 function scoringDescription(text: string): string {
   return text
+    .replace(/\b(?:do\s+not|don'?t|never)\s+(?:trigger|use)\b[^.!]*/gi, " ")
+    .replace(/\buse\s+this\s+skill\s+(?:any\s*time|whenever)\b[^.!]*/gi, " ")
     .replace(/use when the user selects or names[^.!]*/gi, " ")
     .replace(/whenever the user wants to[^.!]*/gi, " ");
 }
@@ -105,7 +187,12 @@ function scoringDescription(text: string): string {
  * long distinctive name token, or three descriptive hits are required, so
  * generic chat does not turn into a skill-loading ritual.
  */
-export function suggestDeskSkills(skills: DeskSkill[], prompt: string, limit = 2): DeskSkill[] {
+export function suggestDeskSkills(
+  skills: DeskSkill[],
+  prompt: string,
+  limit = 2,
+  options?: { requireNameMatch?: boolean },
+): DeskSkill[] {
   if (limit <= 0 || !prompt.trim() || skills.length === 0) return [];
   const promptPhrase = normalizedPhrase(prompt);
   const promptWords = new Set(words(prompt));
@@ -133,7 +220,8 @@ export function suggestDeskSkills(skills: DeskSkill[], prompt: string, limit = 2
     const nameHits = card.nameWords.filter((term) => [...promptWords].some((promptWord) => relatedWord(promptWord, term, hyphenated)));
     const descriptionHits = card.descriptionWords.filter((term) => promptWords.has(term));
     const longNameHit = nameHits.some((term) => term.length >= 8);
-    if (!qualified && !named && nameHits.length < 2 && !longNameHit && descriptionHits.length < 3) continue;
+    const hasNameMatch = qualified || named || nameHits.length >= 2 || longNameHit;
+    if (options?.requireNameMatch ? !hasNameMatch : !hasNameMatch && descriptionHits.length < 3) continue;
 
     const nameScore = nameHits.reduce((sum, term) => sum + 8 * weight(term), 0);
     const descriptionScore = descriptionHits.reduce((sum, term) => sum + weight(term), 0);

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { handleWorkhorseRpc, missionPassAlreadyCarried, setWorkhorseDeskAsk } from "../electron/workhorse-mcp";
-import { livePassForSpawn } from "../src/lib/store";
+import { cohereOpenWaveMission, livePassForSpawn } from "../src/lib/store";
 import type { MissionIteration, Session } from "../src/lib/types";
 
 // Taken from the live desk on 2026-09-02, where five delegates in a row from
@@ -307,4 +307,83 @@ test("a Mission-mode chat does not re-enter the pass it already finished", async
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("parallel Orchestrate+Mission spawns share one open wave mission id and parent objective", () => {
+  const parentObjective = "Run two adversarial deepseek checks on metrics and summarize.";
+  const firstRequested: MissionIteration = {
+    id: "mission_worker_1",
+    mode: "adaptive",
+    objective: "Check correctness and edge cases",
+    acceptanceCriteria: ["The assigned task is complete and verified."],
+    iteration: 1,
+    maxIterations: 4,
+    previousWorkerIds: [],
+    phase: "scout",
+  };
+  const first = cohereOpenWaveMission({
+    requested: firstRequested,
+    parentUserText: parentObjective,
+    isVisibleMissionParent: true,
+  });
+  assert.equal(first?.id, "mission_worker_1");
+  assert.equal(first?.objective, parentObjective);
+
+  const openLineup = { mission: first, notifiedAt: undefined };
+  const second = cohereOpenWaveMission({
+    requested: { ...firstRequested, id: "mission_worker_2", objective: "Adversarial failure hunt" },
+    lineup: openLineup,
+    parentUserText: parentObjective,
+    isVisibleMissionParent: true,
+  });
+  const third = cohereOpenWaveMission({
+    requested: { ...firstRequested, id: "mission_worker_3", objective: "Synthesize findings" },
+    lineup: openLineup,
+    parentUserText: parentObjective,
+    isVisibleMissionParent: true,
+  });
+  assert.deepEqual(second, first);
+  assert.deepEqual(third, first);
+
+  const continued = cohereOpenWaveMission({
+    requested: { ...first!, iteration: 2, previousWorkerIds: ["w1", "w2", "w3"] },
+    lineup: { mission: first, notifiedAt: 12345 },
+    parentUserText: parentObjective,
+    isContinuation: true,
+    isVisibleMissionParent: true,
+  });
+  assert.equal(continued?.iteration, 2);
+  assert.deepEqual(continued?.previousWorkerIds, ["w1", "w2", "w3"]);
+});
+
+test("adversarial workers with colliding descriptions but distinct prompts or fresh seed are not collapsed", () => {
+  const running = [
+    {
+      id: "w1",
+      parentId: "parent",
+      workerName: "Rufus",
+      title: "Rufus · Adversarial check",
+      messages: [{ id: "m1", role: "user", text: "Check package.json dependencies and scripts.", createdAt: 1 }],
+      agentRun: { status: "running", startedAt: 1, mission: STALE },
+    },
+  ] as unknown as Session[];
+  assert.equal(
+    livePassForSpawn(running, "parent", STALE, "Adversarial check", {
+      prompt: "Check AGENTS.md rules and safety constraints.",
+    }),
+    undefined,
+  );
+  assert.equal(
+    livePassForSpawn(running, "parent", STALE, "Adversarial check", {
+      prompt: "Check package.json dependencies and scripts.",
+      seed: "fresh",
+    }),
+    undefined,
+  );
+  assert.equal(
+    livePassForSpawn(running, "parent", STALE, "Adversarial check", {
+      prompt: "Check package.json dependencies and scripts.",
+    })?.id,
+    "w1",
+  );
 });

@@ -8,6 +8,13 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.37](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.36...v0.8.37) (2026-12-30)
+
+
+### Bug Fixes
+
+* keep completion watchers from parsing the entire desk on oversized rosters ([#509](https://github.com/go7studio/Go7-Workhorse/issues/509)) ([f141f1e](https://github.com/go7studio/Go7-Workhorse/commit/f141f1ea3976fadbbc049ae1b72102d2a5ac4df6))
+
 ## [0.8.36](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.35...v0.8.36) (2026-12-24)
 
 

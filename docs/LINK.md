@@ -180,11 +180,12 @@ MCP execution proxy. Use an authorized Workhorse chat to perform the work.
 
 While the desk is running, a read comes from the desk and not from the saved
 file. The helper asks over the same loopback bridge the writes already use,
-with the same bearer token, on four routes:
+with the same bearer token.
 
 | Route | Answers | Reply bound |
 | --- | --- | --- |
-| `GET /link/chats` | `workhorse_list_chats`, and the finished-worker watch | 1 MB |
+| `GET /link/chats` | `workhorse_list_chats` | 1 MB |
+| `GET /link/runs` | Worker completion checks and waits | 1 MB |
 | `GET /link/chat/:id` | `workhorse_read_chat`. The id may be an id, a worker name or a title | 256 KB |
 | `GET /link/capacity` | `workhorse_query_capacity` | 256 KB |
 | `GET /link/mcp` or `GET /link/mcp/:sessionId` | `workhorse_mcp_inventory` | 256 KB |
@@ -195,11 +196,10 @@ every other bridge route. A request body is bounded at 256 KB and every reply
 is bounded too. Over the bound the caller gets an error object naming the size.
 No reply is ever cut short in silence.
 
-The desk answers from the state it already holds in memory. A helper is never
-handed a file caught halfway through a save, and never holds a whole file to
-answer one question. The roster is one row per live chat, so it grows with the
-desk and is bounded wider than the other three. A desk of 587 chats measures
-407 KB there.
+The desktop process answers completion checks from memory. It returns only
+session and parent IDs, run status, finish time and correlation ID. A large
+changed-file list can put the chat roster over its limit without affecting
+these checks. If a read fails, helpers can fall back to the saved file.
 
 A reply carries a subset of the saved shape: the same field names, fewer
 fields. That is what lets one reader serve both paths. No route carries a

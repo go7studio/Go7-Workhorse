@@ -129,7 +129,7 @@ import { runGrokBotInboxCli } from "./grok-bot-inbox";
 import { atomicWriteJson } from "./state-persistence";
 import { appendLinkHistoryFile } from "./link-history-file";
 import { linkCallFromObservation, safeCallerName } from "../src/lib/link-history";
-import { readWorkerRows, waitForWorkersToSettle, watchWorkerCompletions } from "./link-watch";
+import { readWorkerRows, waitForWorkersToSettle, watchWorkerCompletions, workerRunRows } from "./link-watch";
 import type { WorkerRunRow } from "../src/lib/worker-settled";
 import { createFramedSender } from "../src/lib/link-notify";
 import { sessionRulesFor } from "../src/lib/workhorse-rules";
@@ -1743,42 +1743,12 @@ export async function readSnapshot(route: LinkReadRequest | null, caller: string
     : saved;
 }
 
-/**
- * Run rows for the completion watcher, from the desk.
- *
- * The roster already carries the id, the parent and the agent run of every
- * chat, so the watcher needs no route of its own. Null means the desk is down
- * and the caller should read the file.
- */
+/** A chat roster can exceed the bridge limit on changed files alone. */
 export async function deskWorkerRows(): Promise<WorkerRunRow[] | null> {
   if (!deskIsOnline()) return null;
-  const snapshot = await deskRead({ route: "chats", id: "" }, "").catch(() => null);
-  if (!snapshot || !Array.isArray(snapshot.sessions)) return null;
-  const rows: WorkerRunRow[] = [];
-  for (const entry of snapshot.sessions) {
-    if (!entry || typeof entry !== "object") continue;
-    const row = entry as { id?: unknown; parentId?: unknown; agentRun?: unknown };
-    if (typeof row.id !== "string" || !row.id) continue;
-    const run = (row.agentRun && typeof row.agentRun === "object" ? row.agentRun : {}) as {
-      status?: unknown;
-      finishedAt?: unknown;
-      correlationId?: unknown;
-    };
-    rows.push({
-      id: row.id,
-      ...(typeof row.parentId === "string" ? { parentId: row.parentId } : {}),
-      ...(typeof run.status === "string"
-        ? {
-            agentRun: {
-              status: run.status,
-              ...(typeof run.finishedAt === "number" ? { finishedAt: run.finishedAt } : {}),
-              ...(typeof run.correlationId === "string" ? { correlationId: run.correlationId } : {}),
-            },
-          }
-        : {}),
-    });
-  }
-  return rows;
+  const snapshot = await deskRead({ route: "runs", id: "" }, "").catch(() => null);
+  if (!Array.isArray(snapshot?.sessions)) return null;
+  return workerRunRows(snapshot.sessions);
 }
 
 function formatProjectRows(rows: unknown): string {

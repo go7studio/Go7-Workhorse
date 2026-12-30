@@ -14,7 +14,8 @@ import { bindDefaultComputerIo, cancelComputerWaits, deskComputerAnswer, dispose
 import { observedMcpServer, probeMcpServer } from "./mcp-tool-bridge";
 import { mcpInventorySnapshot } from "./mcp-inventory";
 import { applyCursorMcpHandoff, loadCursorMcpHandoff, type HandoffVendor } from "./mcp-foreign-load";
-import { boundLinkRead } from "../src/lib/link-read";
+import { workerRunRows } from "./link-watch";
+import { boundLinkRead, linkReadMaxBytes } from "../src/lib/link-read";
 import { BROWSER_PANE, clampPaneWidth } from "../src/lib/pane";
 import { guardIpcSender, guardNavigation, isDeskPage } from "./ipc-sender";
 import { detectGrokLogin } from "./grok-login";
@@ -1483,6 +1484,12 @@ app.whenReady().then(async () => {
           return Boolean(item) && typeof item === "object" && (item as { id?: unknown }).id === ask.fromSessionId;
         }) ?? null;
       return { text: await deskComputerAnswer(session, raw) };
+    }
+    // Every helper checks after a save. Answer from main without waking the
+    // renderer or serializing chat previews and changed files for each helper.
+    if (ask.mode === "bots" && ask.action === "link-read" && ask.name === "runs") {
+      const sessions = workerRunRows(readViewerState().sessions);
+      return boundLinkRead(JSON.stringify({ sessions }), linkReadMaxBytes("runs"));
     }
     if (ask.mode === "bots" && ask.action === "link-read" && ask.name === "mcp") {
       const state = readViewerState();

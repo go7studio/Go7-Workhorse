@@ -26,6 +26,36 @@ export type LinkWatchHandle = {
   idle: () => Promise<void>;
 };
 
+/** Only the fields needed to detect a finish may cross the bridge. */
+export function workerRunRows(sessions: unknown): WorkerRunRow[] {
+  if (!Array.isArray(sessions)) return [];
+  const rows: WorkerRunRow[] = [];
+  for (const entry of sessions) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as { id?: unknown; parentId?: unknown; agentRun?: unknown };
+    if (typeof row.id !== "string" || !row.id) continue;
+    const run = (row.agentRun && typeof row.agentRun === "object" ? row.agentRun : {}) as {
+      status?: unknown;
+      finishedAt?: unknown;
+      correlationId?: unknown;
+    };
+    rows.push({
+      id: row.id,
+      ...(typeof row.parentId === "string" ? { parentId: row.parentId } : {}),
+      ...(typeof run.status === "string"
+        ? {
+            agentRun: {
+              status: run.status,
+              ...(typeof run.finishedAt === "number" ? { finishedAt: run.finishedAt } : {}),
+              ...(typeof run.correlationId === "string" ? { correlationId: run.correlationId } : {}),
+            },
+          }
+        : {}),
+    });
+  }
+  return rows;
+}
+
 /**
  * Read what was written, not what a restarting desk would infer.
  *
@@ -43,32 +73,7 @@ export type LinkWatchHandle = {
 export function readWorkerRows(statePath: string): WorkerRunRow[] {
   try {
     const raw = loadLinkRunRows(statePath);
-    if (!Array.isArray(raw.sessions)) return [];
-    const rows: WorkerRunRow[] = [];
-    for (const entry of raw.sessions) {
-      if (!entry || typeof entry !== "object") continue;
-      const row = entry as { id?: unknown; parentId?: unknown; agentRun?: unknown };
-      if (typeof row.id !== "string" || !row.id) continue;
-      const run = (row.agentRun && typeof row.agentRun === "object" ? row.agentRun : {}) as {
-        status?: unknown;
-        finishedAt?: unknown;
-        correlationId?: unknown;
-      };
-      rows.push({
-        id: row.id,
-        ...(typeof row.parentId === "string" ? { parentId: row.parentId } : {}),
-        ...(typeof run.status === "string"
-          ? {
-              agentRun: {
-                status: run.status,
-                ...(typeof run.finishedAt === "number" ? { finishedAt: run.finishedAt } : {}),
-                ...(typeof run.correlationId === "string" ? { correlationId: run.correlationId } : {}),
-              },
-            }
-          : {}),
-      });
-    }
-    return rows;
+    return workerRunRows(raw.sessions);
   } catch {
     // A read that lands mid-replace is normal, not an error. The next write
     // wakes us again, and the desk's own backups cover a truly bad file.

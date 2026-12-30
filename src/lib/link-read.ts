@@ -20,7 +20,7 @@ import type { ChatMessage, Session } from "./types";
  * for a value that arrives under a field the desk did not write.
  */
 
-export const LINK_READ_ROUTES = ["chats", "chat", "capacity", "status", "mcp"] as const;
+export const LINK_READ_ROUTES = ["chats", "runs", "chat", "capacity", "status", "mcp"] as const;
 
 export type LinkReadRoute = (typeof LINK_READ_ROUTES)[number];
 
@@ -35,7 +35,7 @@ export const LINK_READ_MAX_BYTES = 256 * 1024;
 export const LINK_CHATS_MAX_BYTES = 1024 * 1024;
 
 export function linkReadMaxBytes(route: LinkReadRoute): number {
-  return route === "chats" ? LINK_CHATS_MAX_BYTES : LINK_READ_MAX_BYTES;
+  return route === "chats" || route === "runs" ? LINK_CHATS_MAX_BYTES : LINK_READ_MAX_BYTES;
 }
 
 /**
@@ -159,7 +159,7 @@ function pickRows(source: unknown, fields: readonly string[]): Record<string, un
   return source.filter(isRecord).map((row) => pick(row, fields));
 }
 
-/** `/link/chats`, `/link/chat/:id`, `/link/capacity`, `/link/status/:id`. */
+/** `/link/chats`, `/link/runs`, `/link/chat/:id`, `/link/capacity`, `/link/status/:id`. */
 export function parseLinkReadPath(pathName: string): LinkReadRequest | null {
   const [rawPath, rawQuery] = pathName.split("?");
   const parts = rawPath.split("/").filter(Boolean);
@@ -169,7 +169,7 @@ export function parseLinkReadPath(pathName: string): LinkReadRequest | null {
   if (parts.length > 3) return null;
   const id = parts[2] ? decodeURIComponent(parts[2]) : "";
   if ((route === "chat" || route === "status") && !id) return null;
-  if ((route === "chats" || route === "capacity") && id) return null;
+  if ((route === "chats" || route === "runs" || route === "capacity") && id) return null;
   const limit = Number(new URLSearchParams(rawQuery ?? "").get("limit"));
   return { route, id, ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}) };
 }

@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { loadLinkState, resetLinkStateCache } from "../electron/link-state";
-import { watchWorkerCompletions } from "../electron/link-watch";
-import { readSnapshotFor } from "../electron/workhorse-mcp";
+import { watchWorkerCompletions, workerRunRows } from "../electron/link-watch";
+import { deskWorkerRows, readSnapshotFor } from "../electron/workhorse-mcp";
 import { startWorkhorseBridge } from "../electron/workhorse-bridge";
 import { catalogSessions, matchListedChat, sessionTranscript } from "../src/lib/session-bridge";
 import { normalizeSettings } from "../src/lib/settings";
@@ -620,6 +620,31 @@ test("a desk too old to know these routes still serves the read from the file", 
     ["sess_other", "sess_parent", "sess_worker"],
     "a desk that cannot answer must not break the read",
   );
+});
+
+test("completion checks fit the bridge even when changed files overflow the chat roster", async (t) => {
+  const agentRun = { status: "completed", finishedAt: 42, correlationId: "trace" };
+  const sessions = [{
+    id: "worker", parentId: "parent", messages: [],
+    agentRun: { ...agentRun, changedFiles: Array(50000).fill("long/path/to/a/changed/file.ts") },
+  }];
+  assert.ok(Buffer.byteLength(JSON.stringify(projectLinkChats({ sessions }))) > linkReadMaxBytes("chats"));
+  assert.equal(parseLinkReadPath("/link/runs/extra"), null);
+  const bridge = await startWorkhorseBridge(async (ask) => {
+    if (ask.action !== "link-read" || ask.name !== "runs") return { error: "unexpected request" };
+    return boundLinkRead(JSON.stringify({ sessions: workerRunRows(sessions) }), linkReadMaxBytes("runs"));
+  });
+  const saved = { ...process.env };
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wh-runs-"));
+  t.after(() => {
+    bridge.close();
+    process.env = saved;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.WORKHORSE_STATE_PATH = path.join(dir, "workhorse-state.json");
+  process.env.WORKHORSE_BRIDGE_URL = bridge.url;
+  process.env.WORKHORSE_BRIDGE_TOKEN = bridge.token;
+  assert.deepEqual(await deskWorkerRows(), [{ id: "worker", parentId: "parent", agentRun }]);
 });
 
 test("the completion watch reads the roster from the desk, not the file", async (t) => {

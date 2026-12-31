@@ -179,14 +179,13 @@ export function moveChat(sessions: Session[], id: string, projectId: string): Se
   // bound to some other project by its folder stays bound there.
   const crew = withDescendants(sessions, [id]);
   return sessions.map((item) => {
-    if (item.id === id) {
-      // The folder this chat runs in is the project it just joined.
-      const next = { ...item, projectId };
-      delete next.boundFolder;
-      return next;
-    }
-    if (crew.has(item.id) && item.projectId === session.projectId) return { ...item, projectId };
-    return item;
+    if (!crew.has(item.id) || item.projectId !== session.projectId) return item;
+    // Only move the association. Leave the original checkout and its files
+    // alone. No previous-project runtime or remembered grant follows the move.
+    return {
+      ...item, projectId, boundFolder: undefined, environment: { kind: "local" as const },
+      vendorSessionId: undefined, vendorProvider: undefined, permissionGrants: undefined,
+    };
   });
 }
 
@@ -1114,8 +1113,27 @@ export function forkChat(
   // back in the composer so the fork is visibly ready to retry, including any
   // stored attachments, instead of presenting the copied error as a new run.
   const kept = retry ? source.messages.slice(0, retryIndex) : through;
+  // Copy conversation choices explicitly. Spreading a live chat also copied
+  // queues, scheduled work, approvals and handles owned by the other thread.
   const session: Session = {
-    ...source,
+    projectId: source.projectId,
+    provider: source.provider,
+    model: source.model,
+    customBotId: source.customBotId,
+    effort: source.effort,
+    contextWindow: source.contextWindow,
+    fastMode: source.fastMode,
+    agentName: source.agentName,
+    mode: source.mode,
+    sandbox: source.sandbox,
+    computer: source.computer,
+    computerHold: source.computerHold,
+    securityPolicy: source.securityPolicy,
+    presets: source.presets,
+    folders: source.folders,
+    spawnAllowlist: source.spawnAllowlist,
+    workshopPacks: source.workshopPacks,
+    routingMode: source.routingMode,
     id: nextId,
     parentId: source.id,
     hidden: undefined,

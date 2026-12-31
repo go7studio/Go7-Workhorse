@@ -12,7 +12,7 @@ import {
   type ToolRowInput,
 } from "./grok-events";
 import { LINEUP_FINISHED_NOTICE } from "./lineup";
-import { peelPlanningPreamble, stripOutputFromThought } from "./markdown";
+import { dropOverlappingReply, peelPlanningPreamble, stripOutputFromThought } from "./markdown";
 import { isSessionIntro } from "./session";
 import { describePeerTool, prettyToolTitle } from "./tool-labels";
 import { workerNameFromTitle } from "./subagents";
@@ -517,7 +517,7 @@ export function displayWorkSteps(
       const last = out.at(-1);
       if (last?.type === "tool") {
         const text =
-          stripOutputFromThought(collapseThoughtDisplay(raw), visible) || collapseThoughtDisplay(raw).trim();
+          stripOutputFromThought(collapseThoughtDisplay(raw), visible) || dropOverlappingReply(collapseThoughtDisplay(raw), visible).trim();
         if (text) out.push({ type: "thought", id: step.message.id, text });
         continue;
       }
@@ -797,8 +797,12 @@ export function packWorkRows(
 }
 
 /** The last thought or tool run stays open while the turn is live. Earlier folds close when the next phase starts. */
-export function isActiveWorkRow(rows: GroupedWorkRow[], index: number, live: boolean): boolean {
-  return Boolean(live && rows.length > 0 && index === rows.length - 1);
+export function isActiveWorkRow(rows: GroupedWorkRow[], index: number, live: boolean, answering = false): boolean {
+  if (!live || index < 0 || index !== rows.length - 1) return false;
+  const row = rows[index];
+  if (!answering) return true;
+  // Active tools can overlap answer text. A previous thought or completed tool is history.
+  return row?.type === "tools" && row.items.some(item => !toolIsFinished(item.step.message.toolStatus));
 }
 
 /** Replay a vendor stream the way the store appends it: assistant placeholder, then thought/tool/message. */

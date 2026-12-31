@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 type GrokPromptBridgeInput = {
+  assistantId?: string;
   sessionId: string;
   projectId?: string;
   text: string;
@@ -25,7 +26,9 @@ type GrokPromptBridgeInput = {
   spawnNames?: string[];
 };
 
-type GrokBridgeEvent =
+type GrokBridgeEvent = GrokEventPayload & { assistantId?: string };
+
+type GrokEventPayload =
   | { type: "chunk"; sessionId: string; text: string; textMode?: "delta" }
   | { type: "thought"; sessionId: string; text: string; textMode?: "delta" }
   | { type: "done"; sessionId: string; stopReason?: string }

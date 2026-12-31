@@ -1,0 +1,104 @@
+# A real, billable call on the installed Dev desk. Use a dedicated empty directory.
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory)][string] $OutputPath,
+  [Parameter(Mandatory)][string] $Folder,
+  [Parameter(Mandatory)][string] $Model,
+  [string] $Bot = '',
+  [switch] $ReadTool,
+  [switch] $Capture,
+  [ValidateRange(20,300)][int] $TimeoutSeconds = 120
+)
+$ErrorActionPreference = 'Stop'
+if (Test-Path -LiteralPath $OutputPath) { throw 'Choose a new output file.' }
+if (!(Test-Path -LiteralPath $Folder -PathType Container) -or (Get-ChildItem -LiteralPath $Folder -Force)) {
+  throw 'Use an empty test directory.'
+}
+if (!$Bot -and $Model -ne 'grok-4.7') { throw 'Name the connected custom bot.' }
+$exe = "$env:LOCALAPPDATA\Programs\Go7 Workhorse Dev\Go7 Workhorse.exe"
+$version = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
+$record = Get-Content -Raw -LiteralPath "$env:APPDATA\Go7 Workhorse Dev\workhorse-bridge.json" | ConvertFrom-Json
+if ($record.install -ne 'development' -or $record.url -notmatch '^http://127\.0\.0\.1:\d+$' -or !$record.token) {
+  throw 'Expected a local Dev bridge.'
+}
+$listener = Get-NetTCPConnection -State Listen -LocalPort ([uri]$record.url).Port -LocalAddress '127.0.0.1'
+$main = Get-Process -Id $listener.OwningProcess
+if ($main.Path -ne $exe -or $main.MainWindowTitle -ne 'Workhorse DEV') { throw 'Wrong desk.' }
+function Invoke-StreamCheck($Body) {
+  $result = Invoke-RestMethod -Uri "$($record.url)/bots" -Method Post -ContentType 'application/json' -TimeoutSec 12 -MaximumRedirection 0 -Headers @{
+    Authorization = "Bearer $($record.token)"
+  } -Body ($Body | ConvertTo-Json -Compress)
+  $reply = $result.text | ConvertFrom-Json
+  if (!$reply.ok) { throw 'Dev refused the stream check.' }
+  return $reply
+}
+function Get-StreamSample {
+  return Invoke-StreamCheck @{action='browser-add'; name='probe'; message='stream'}
+}
+$old = Invoke-StreamCheck @{action='browser-add';name='probe';message='read'}
+if ($old.pages.Count -or !$old.session -or (Get-StreamSample).status -ne 'idle') { throw 'Start on an idle, empty pane.' }
+$provider = if ($Bot) { 'custom' } else { 'grok' }
+$name = 'Desk check ' + [guid]::NewGuid().ToString('N').Substring(0,8)
+$project = Invoke-StreamCheck @{action='create-project'; name=$name; folder=(Resolve-Path -LiteralPath $Folder).Path}
+if (!$project.projectId -or $project.alreadyExists) { throw 'Expected a new project.' }
+$new = Invoke-StreamCheck @{action='draft';name='verify-new';chat=$project.projectId;provider=$provider;model=$Model;description=$Bot}
+$check = Get-StreamSample
+if ($check.session -cne $new.sessionId -or $check.model -cne $Model -or $check.count -ne 0) { throw 'Check chat mismatch.' }
+$prompt = 'Text only. Do not use tools, files, the network or other agents. A bakery makes 18 loaves per tray, bakes 17 trays, and sets aside 24 loaves. Divide the rest among 6 shops. State the number per shop first. Then write 12 distinct, numbered, one-sentence tips for keeping bread fresh, 10 to 15 words per tip. End with BREAD-CHECK.'
+$proof = $null
+if ($ReadTool) {
+  $value = [guid]::NewGuid().ToString("N")
+  $path = Join-Path $Folder 'proof.txt'
+  [IO.File]::WriteAllText($path, $value)
+  $prompt = 'Use the file reading tool to read only proof.txt in this project. Reply with its exact contents and then BREAD-CHECK. Do not use other files, write anything, use a network tool, or delegate.'
+}
+$rows = [Collections.Generic.List[object]]::new()
+$timer = [Diagnostics.Stopwatch]::StartNew()
+$ended = $null
+$started = $false
+$lastPaint = -21000
+try {
+  if ($Capture) {
+    $null = Invoke-StreamCheck @{action='browser-add';name='probe';message='record'}
+    $lastPaint = $timer.ElapsedMilliseconds
+  }
+  $sent = Invoke-StreamCheck @{action='draft';name='enter';chat=$new.sessionId;message=$prompt}
+  if (!$sent.enter -or $sent.sessionId -cne $new.sessionId) { throw 'Composer was not submitted.' }
+  do {
+    if ($Capture -and $timer.ElapsedMilliseconds - $lastPaint -gt 20100) {
+      try { $null = Invoke-StreamCheck @{action='browser-add';name='probe';message='record'} } catch { Write-Warning 'Capture interrupted. Continue sampling the desk.'; $Capture=$false }
+      $lastPaint=$timer.ElapsedMilliseconds
+    }
+    $state = Get-StreamSample
+    if ($state.session -cne $new.sessionId -or $state.model -cne $Model) { throw 'Chat changed during check.' }
+    $row = $state | Select-Object -Property * -ExcludeProperty session
+    $row | Add-Member -NotePropertyName ms -NotePropertyValue $timer.ElapsedMilliseconds
+    $rows.Add($row)
+    if ($state.status -eq 'running' -or $state.count -gt 0) { $started = $true }
+    if ($state.status -eq 'needs-input') { throw 'Review the pending request. No approval was granted.' }
+    if ($state.status -ne 'running' -and $started -and $null -eq $ended) { $ended=$timer.ElapsedMilliseconds }
+    if ($null -ne $ended -and $timer.ElapsedMilliseconds - $ended -ge 6000) { break }
+    if (!$started -and $timer.ElapsedMilliseconds -gt 10000) { throw 'No turn started.' }
+    Start-Sleep -Milliseconds 160
+  } while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds)
+  if ($null -eq $ended -or $state.status -ne 'idle') { throw 'Check the test chat. It did not settle.' }
+  if (!$state.complete) { throw 'Final marker missing.' }
+  if ($ReadTool) {
+    $headers = @{ Authorization = "Bearer $($record.token)" }
+    $raw = Invoke-RestMethod -Uri "$($record.url)/link/chat/$($new.sessionId)" -Headers $headers -TimeoutSec 8 -MaximumRedirection 0
+    $chat = ($raw.text | ConvertFrom-Json).sessions | Where-Object id -CEQ $new.sessionId
+    $answer = @($chat.messages | Where-Object { $_.role -eq 'assistant' -and !$_.kind })[-1].text
+    $opened = Invoke-StreamCheck @{action='select-chat';name='worked';chat=$new.sessionId}
+    $shown = Get-StreamSample
+    $proof = [ordered]@{
+      answerMatches=$answer.Contains($value); unchanged=([IO.File]::ReadAllText($path) -ceq $value)
+      toolCount=$shown.tools; rendered=$shown.renderedTools; finished=$shown.finishedTools
+      selected=($opened.sessionId -ceq $new.sessionId -and $shown.session -ceq $new.sessionId)
+    }
+    if (!$proof.answerMatches -or !$proof.unchanged -or !$proof.selected -or !$proof.toolCount -or
+        !$proof.rendered -or $proof.finished -ne $proof.toolCount) { throw 'Tool read or disclosure failed.' }
+  }
+} finally {
+  [ordered]@{version=$version;model=$Model;endedMs=$ended;proof=$proof;samples=$rows} |
+    ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $OutputPath -Encoding utf8
+}

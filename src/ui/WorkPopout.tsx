@@ -412,7 +412,7 @@ function SubagentRow({
   const matchedChild = workerMatchesMarker(marker, child) ? child : undefined;
   const [open, setOpen] = useState(false);
   const childLive = matchedChild
-    ? matchedChild.status === "running" || matchedChild.status === "needs-input" || marker.toolStatus === "running"
+    ? crewWorkerLive(marker, matchedChild)
     : !child && marker.toolStatus === "running";
   const title = workerFoldLabel(marker, child);
   const failed =
@@ -748,7 +748,8 @@ export const WorkPopout = memo(function WorkPopout({
     return () => window.clearInterval(timer);
   }, [live, anyChildLive]);
   const workTools = threads.length ? tools.filter((tool) => !isSpawnTool(tool)) : tools;
-  const hasInner = block.steps.some((step) => step.type !== "tool" || !hideSpawnTool(step.message, threads.length > 0));
+  const answering = Boolean(peeled?.body.trim());
+  const hasInner = Boolean(peeled?.thought.trim() || block.assistant.thought?.trim()) || block.steps.some((step) => step.type !== "tool" || !hideSpawnTool(step.message, threads.length > 0));
   const steps = bodyOpen && hasInner ? displayWorkSteps(block, { live, peeled }) : [];
   const visible = steps.filter((step) => {
     if (step.type === "tool" && hideSpawnTool(step.message, threads.length > 0)) return false;
@@ -776,7 +777,7 @@ export const WorkPopout = memo(function WorkPopout({
   const nonPeerTools = talking ? workTools.filter((tool) => !isPeerTool(tool)) : workTools;
   const crew = namedCrewSummary(crewWorkers, { live: live || anyChildLive });
   const toolsSummary =
-    crewWorkers.length === 0 ? namedWorkSummary(nonPeerTools, { live, allowThinking: !talking }) : undefined;
+    crewWorkers.length === 0 ? namedWorkSummary(nonPeerTools, { live, allowThinking: !talking && !answering }) : undefined;
   const summary = closedWorkSummary({ label, talking, crew, tools: toolsSummary });
   const state = workPopState({
     live: live || anyChildLive,
@@ -825,7 +826,7 @@ export const WorkPopout = memo(function WorkPopout({
             </details>
           ) : null}
           {rows.map((row, rowIndex) => {
-            const active = isActiveWorkRow(rows, rowIndex, live);
+            const active = isActiveWorkRow(rows, rowIndex, live, answering);
             return (
               <WorkRow
                 key={workRowKey(row, rowIndex)}

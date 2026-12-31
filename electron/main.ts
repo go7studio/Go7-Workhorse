@@ -3368,7 +3368,8 @@ app.whenReady().then(async () => {
     });
     const result = await grokHost.prompt(input, (payload) => {
       try {
-        sendToDesk(event.sender, "grok:event", payload);
+        // The session survives Steer. Bind each callback to the prompt that owns it.
+        sendToDesk(event.sender, "grok:event", input.assistantId ? { ...payload, assistantId: input.assistantId } : payload);
       } catch (error) {
         console.error("workhorse grok event send failed", error);
       }

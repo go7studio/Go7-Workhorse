@@ -46,6 +46,7 @@ export type GrokSessionOpenInput = {
 };
 
 export type GrokPromptInput = GrokSessionOpenInput & {
+  assistantId?: string;
   text: string;
   /** Exact visible user prompt, before Workhorse adds goal/skill/desk context. */
   visibleText?: string;

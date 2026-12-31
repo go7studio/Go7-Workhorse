@@ -639,7 +639,7 @@ const peelCache = new Map<string, { thought: string; body: string }>();
 function peelPlanningPreambleUncached(text: string, live: boolean): { thought: string; body: string } {
   if (!text) return { thought: "", body: text ?? "" };
   const tagged = peelThinkTags(text);
-  const source = tagged.body || text;
+  const source = tagged.body;
   const locked = source.match(LOCKED_TAIL);
   if (locked && locked.index !== undefined && locked.index >= 20) {
     const lead = source.slice(0, locked.index).trim();

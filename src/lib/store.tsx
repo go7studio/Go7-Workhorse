@@ -44,7 +44,7 @@ import { rememberWorkedOpen } from "../ui/worked-open";
 import { landingSettled, transcriptLandingGap } from "./transcript-scroll";
 import { looksLikePaneMedia } from "./pane-media";
 import { applyGoalIdleAndQueue, isWorkhorseGoalControl, isWorkhorseGoalIntent, parseGoalInput, parseGrokGoalLine } from "./goal";
-import { nextGoalForSend, planHaltForward, prepareVendorSend, shouldIgnoreRedirectedCancel, vendorTerminalAction } from "./vendor-send";
+import { nextGoalForSend, planHaltForward, prepareVendorSend, shouldIgnoreRedirectedCancel, stalePromptEvent, vendorTerminalAction } from "./vendor-send";
 import { customPromptHistorySlice, customReplaySlice } from "./custom-history";
 import { uid } from "./id";
 import {
@@ -4653,7 +4653,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           });
           if (rewound?.reset) vendorSessionId = undefined;
         }
-        const result = await window.workhorse.grokPrompt({ ...promptInput, vendorSessionId });
+        const result = await window.workhorse.grokPrompt({ ...promptInput, vendorSessionId, assistantId });
+        if (stalePromptEvent("done", assistantId, grokAssistantId.current[session.id])) return;
         const reply = typeof result?.text === "string" ? result.text.trim() : "";
         vendorSessionId =
           typeof result?.vendorSessionId === "string" && result.vendorSessionId
@@ -4676,6 +4677,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ),
         }));
       })().catch((error: unknown) => {
+        if (stalePromptEvent("error", assistantId, grokAssistantId.current[session.id])) return;
         const message = error instanceof Error ? error.message : String(error);
         const failedSession = stateRef.current.sessions.find((item) => item.id === session.id);
         const turn = learningTurns.current[session.id];
@@ -5844,6 +5846,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               await replyAsk({ text: JSON.stringify({ ok: true, section: asked }) });
               return;
             }
+            if (action === "draft" && payload.name === "verify-new") {
+              // Create one empty chat per explicitly named test project. Never reuse a user's draft.
+              const project = latest.projects.find(item => item.id === payload.chat && item.name.startsWith("Desk check "));
+              const provider = payload.provider;
+              const model = payload.model?.trim();
+              const bot = latest.settings.customBots.find(item => item.enabled && item.name === payload.description &&
+                (item.model === model || item.models?.includes(model ?? "")));
+              if (!window.workhorse?.development || !project || latest.sessions.some(item => item.projectId === project.id) ||
+                  !model || !((provider === "grok" && model === "grok-4.7") || (provider === "custom" && bot))) {
+                await replyAsk({ error: "Expected an empty Dev check project and an attached model." });
+                return;
+              }
+              const session: Session = {
+                id: uid("sess"), projectId: project.id, title: "Stream check", provider, model,
+                ...(provider === "custom" ? { customBotId: bot!.id } : {}),
+                effort: withEffort(provider, model, null), mode: "ask", sandbox: "read-only",
+                environment: { kind: "local" }, securityPolicy: { network: "blocked", root: "blocked" },
+                status: "idle", contextUsed: 0, messages: [], routingMode: "manual",
+              };
+              const next = { ...latest, sessions: [session, ...latest.sessions], activeProjectId: project.id,
+                activeSessionId: session.id, panel: null, sheet: null };
+              stateRef.current = next;
+              flushSync(() => setState(next));
+              await replyAsk({ text: JSON.stringify({ ok: true, sessionId: session.id, provider, model }) });
+              return;
+            }
             if (action === "draft") {
               const typed = payload.message === "draft" ? "" : payload.message;
               const wanted = (payload.chat || "").trim();
@@ -6257,7 +6285,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             if (action === "browser-add") {
               const kind = (payload.name || "").trim();
               if (kind === "probe" && window.workhorse?.development) {
-                const { tabProbe } = await import("../ui/tab-probe");
+                const { tabProbe, streamProbe } = await import("../ui/tab-probe");
+                if (payload.message === "stream") {
+                  const active = latest.sessions.find(item => item.id === latest.activeSessionId);
+                  await replyAsk({ text: JSON.stringify(streamProbe(active)) });
+                  return;
+                }
                 const result = tabProbe(payload.message, latest.activeSessionId, Boolean(latest.panel || latest.sheet));
                 await replyAsk({ text: JSON.stringify(result) });
                 return;
@@ -9820,6 +9853,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }, delayMs);
     };
     const noteTrailingTurnActivity = (sessionId: string) => {
+      // A timer without a pending close cannot return a revived chat to idle.
+      if (!pendingIdleClose.current[sessionId]) return;
       const session = stateRef.current.sessions.find((item) => item.id === sessionId);
       const assistantId = grokAssistantId.current[sessionId];
       const canRevive = Boolean(
@@ -9850,7 +9885,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           turnIdleStopReason.current[sessionId] = "end_turn";
         }
       }
-      if (!pendingIdleClose.current[sessionId] && !canRevive) return;
       armTurnIdle(sessionId, TURN_IDLE_AFTER_TRAILING_MS);
     };
     const raiseBrowserAccess = (sessionId: string, tool: string) => {
@@ -9868,7 +9902,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
     const apply = (event: GrokBridgeEvent) => {
       try {
-      const redirectedId = redirectedAssistant.current[event.sessionId];
+      if (stalePromptEvent(event.type, event.assistantId, grokAssistantId.current[event.sessionId])) return;
+      const redirectedId = event.assistantId ? undefined : redirectedAssistant.current[event.sessionId];
       if (
         shouldIgnoreRedirectedCancel({
           eventType: event.type,
@@ -9886,6 +9921,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const terminal = vendorTerminalAction({
         halted: goalHalted,
         eventType: event.type,
+        eventAssistantId: event.assistantId,
         liveAssistantId: grokAssistantId.current[event.sessionId],
       });
       if (terminal === "ignore") return;
@@ -10679,7 +10715,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             "Agent paused before completing its goal.",
           );
         }
+        const closingId = assistantId;
         const closeTurn = () => {
+        if (stalePromptEvent("done", closingId, grokAssistantId.current[event.sessionId])) return;
         const idleHandle = turnIdleTimer.current[event.sessionId];
         if (idleHandle) window.clearTimeout(idleHandle);
         delete turnIdleTimer.current[event.sessionId];
@@ -10880,7 +10918,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         turnIdleStopReason.current[event.sessionId] = stopReason;
         pendingIdleClose.current[event.sessionId] = closeTurn;
-        armTurnIdle(event.sessionId, TURN_IDLE_AFTER_DONE_MS);
+        // A Grok response can precede a final pipe read. Allow a longer drain
+        // for empty replies only. Answered turns retain the normal short delay.
+        const reply = session?.messages.find(item => item.id === assistantId);
+        if (session?.provider === "grok" && !assistantHasVisibleReply(reply?.text)) {
+          armTurnIdle(event.sessionId, TURN_IDLE_AFTER_TRAILING_MS);
+        } else {
+          armTurnIdle(event.sessionId, TURN_IDLE_AFTER_DONE_MS);
+        }
         return;
       }
       if (event.type === "error") {

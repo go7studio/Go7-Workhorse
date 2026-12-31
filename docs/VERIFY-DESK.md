@@ -56,6 +56,19 @@ state. Recordings can contain private content. Exclude capture and its entire
 20-second interval from measurements. Check the sidebar version and the
 installed package separately.
 
+For a minimized Windows run, launch the installed Dev quietly with
+`WORKHORSE_QUIET=1` and `WORKHORSE_DEV_CAPTURE_DIR` pointing to an empty private
+absolute directory. Use the same authorized Dev probe with `record`, create
+an empty `frame.request` there locally and call `record-frame` within five
+seconds. Compare its PID, window handle and title with the minimized Dev
+window. Move the resulting `frame.png` before requesting another. No file
+path or image is returned by the bridge. Each accepted frame renews the
+20-second wake interval. Send `record-end` in a finally block and check
+that normal throttling resumed. Restoring or focusing the window ends the
+session. Reject blank or frozen footage. These frames show Chromium's
+rendered page, and cannot establish native focus, pointer targeting,
+system dialogs, or delivery to a physical screen.
+
 ### What stays open after the answer
 
 ```powershell

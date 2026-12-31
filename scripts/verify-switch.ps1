@@ -42,7 +42,7 @@ $last=-21000
 $expected=$first
 try{
   for($i=0;$i -lt 2*$Pairs;$i++){
-    if($clock.ElapsedMilliseconds-$last -ge 20000){
+    if($clock.ElapsedMilliseconds-$last -ge 12000){
       $null=Invoke-SwitchCheck @{action='browser-add';name='probe';message='record'}
       $last=$clock.ElapsedMilliseconds
     }
@@ -55,6 +55,9 @@ try{
     $rows.Add(($reply|Select-Object committed,frame,visible,focus,settled))
   }
 }finally{
+  if($last -ge 0) {
+    $null=Invoke-SwitchCheck @{action='browser-add';name='probe';message='record-end'}
+  }
   if($expected -ceq $OtherChat -and (Get-Selection).session -ceq $OtherChat){
     $null=Invoke-SwitchCheck @{action='select-chat';name='fast';chat=$first}
   }

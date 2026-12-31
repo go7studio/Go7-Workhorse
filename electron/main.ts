@@ -11,6 +11,7 @@ import { resolveClaudeModel } from "./claude-launch";
 import { CursorSessionHost, type CursorPromptInput } from "./cursor-host";
 import { CustomSessionHost, type CustomPromptInput } from "./custom-host";
 import { bindDefaultComputerIo, cancelComputerWaits, deskComputerAnswer, disposeComputerHost } from "./computer-host";
+import { devRecording } from "./dev-recording";
 import { observedMcpServer, probeMcpServer } from "./mcp-tool-bridge";
 import { mcpInventorySnapshot } from "./mcp-inventory";
 import { applyCursorMcpHandoff, loadCursorMcpHandoff, type HandoffVendor } from "./mcp-foreign-load";
@@ -259,6 +260,11 @@ const runtimeIdentity = workhorseRuntimeIdentity(
   installedWorkhorseBuildChannel(packagedBuildChannel(), process.execPath),
 );
 app.setName(runtimeIdentity.name);
+const devCaptureDir = process.platform === "win32" && isInstalledDevExe() &&
+  runtimeIdentity.install === "development" && process.env.WORKHORSE_QUIET === "1"
+  ? process.env.WORKHORSE_DEV_CAPTURE_DIR : undefined;
+delete process.env.WORKHORSE_DEV_CAPTURE_DIR;
+let recording: ReturnType<typeof devRecording> | undefined;
 const windowsAppUserModelId =
   runtimeIdentity.userDataDirectory === WORKHORSE_DEV_USER_DATA_DIR ? WORKHORSE_DEV_APP_ID : WORKHORSE_APP_ID;
 if (process.platform === "win32") app.setAppUserModelId(windowsAppUserModelId);
@@ -1114,10 +1120,18 @@ function createWindow() {
     event.preventDefault();
   });
   win.once("ready-to-show", () => {
-    if (development && process.env.WORKHORSE_QUIET === "1") win.showInactive();
+    if (devCaptureDir) win.minimize();
+    else if (development && process.env.WORKHORSE_QUIET === "1") win.showInactive();
     else win.show();
     syncPerfBackgrounded();
   });
+  if (development && runtimeIdentity.install === "development") {
+    const session = devRecording(win, devCaptureDir);
+    recording = session;
+    win.on("focus", session.end);
+    win.on("restore", session.end);
+    win.once("closed", session.end);
+  }
   win.on("focus", syncPerfBackgrounded);
   win.on("blur", syncPerfBackgrounded);
   win.on("show", syncPerfBackgrounded);
@@ -1465,16 +1479,20 @@ app.whenReady().then(async () => {
     // a successful tab check. Allow a short capture on the installed Dev desk.
     // Ordinary measurements must keep the normal background policy.
     if (ask.mode === "bots" && ask.action === "browser-add" && ask.name === "probe" &&
-        ask.message === "record" && isInstalledDevExe() && runtimeIdentity.install === "development") {
-      const contents = win.webContents;
-      if (win.isMinimized()) return { error: "The Dev window is minimized." };
-      if (contents.getBackgroundThrottling()) {
-        contents.setBackgroundThrottling(false);
-        setTimeout(() => {
-          if (!contents.isDestroyed()) contents.setBackgroundThrottling(true);
-        }, 20_000).unref();
+        recording && isInstalledDevExe() && runtimeIdentity.install === "development") {
+      if (ask.message === "record-frame") {
+        try {
+          const frame = await recording.frame();
+          return { text: JSON.stringify({ ok: true, ...frame }) };
+        } catch {
+          return { error: "No verified background frame available." };
+        }
       }
-      return { text: JSON.stringify({ ok: true }) };
+      if (ask.message === "record" || ask.message === "record-end") {
+        if (ask.message === "record") recording.begin();
+        else recording.end();
+        return { text: JSON.stringify({ ok: true, throttled: win.webContents.getBackgroundThrottling() }) };
+      }
     }
     if (ask.action === "viewer") return viewerHost.handle(ask);
     if (ask.action === "open-media") {

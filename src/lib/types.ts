@@ -177,6 +177,8 @@ export type ChatMessage = {
   /** When this tool row started. Later updates keep it and refresh createdAt. */
   startedAt?: number;
   workedMs?: number;
+  /** The provider failed before this reply completed. Its partial text stays readable. */
+  turnFailed?: boolean;
   subagentSessionId?: string;
   provider?: ProviderId;
   model?: string;

@@ -1,3 +1,4 @@
+import { useDeskCheck } from "../lib/desk-check";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { commandsForSession, composerEnterAction, filterPalette, highlightedSlashCommand, insertSlashCommand, logicalSlashDraft, presentSlashDraft, SLASH_MARK, slashBubbleCommand, slashBubbleLabel, slashDraftParts, slashFillSuffix, slashTokenAtCaret, spaceAroundSlashBubbles } from "../lib/commands";
 import { takeComposerDrive, subscribeComposerDrive } from "../lib/composer-drive";
@@ -528,6 +529,20 @@ export const Composer = memo(function Composer({
   const slashFill = slash && caret === slash.end && slash.end === value.length
     ? slashFillSuffix(slash.query, highlighted ? [highlighted] : [])
     : "";
+  useDeskCheck(command => {
+    const el = field.current;
+    if (!el || images.length || readingFiles) return false;
+    const sample = "Local draft selection";
+    if (command === "history-draft" && (value === "" || value === sample)) { setValue(sample); return true; }
+    if (value !== sample) return false;
+    if (command === "history-clear") { setValue(""); return true; }
+    if (command === "history-select") {
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(6, 11, "backward");
+      return true;
+    }
+    return false;
+  });
   const canSend = !readingFiles && Boolean(value.trim() || images.length);
   const spaced = spaceAroundSlashBubbles(value, extras);
   const shown = presentSlashDraft(value, extras);
@@ -589,12 +604,10 @@ export const Composer = memo(function Composer({
     return () => window.removeEventListener("workhorse-media-note", onNote);
   }, []);
 
-  useEffect(() => {
-    if (!sessionId) return;
-    const timer = window.setTimeout(() => {
-      setComposerDraft(sessionId, value, images);
-    }, 120);
-    return () => window.clearTimeout(timer);
+  // Update the lightweight sidecar before a second navigation event can
+  // reuse this still-empty chat. The store debounces the actual disk write.
+  useLayoutEffect(() => {
+    if (sessionId) setComposerDraft(sessionId, value, images);
   }, [sessionId, value, images, setComposerDraft]);
 
   useEffect(() => {

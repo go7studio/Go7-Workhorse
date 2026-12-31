@@ -66,6 +66,8 @@ export function tabProbe(message: string, session: string | null | undefined, co
     addressVisible: Boolean(address?.getClientRects().length),
     commitMs: performance.now() - started,
     nodes: document.getElementsByTagName("*").length,
+    heapBytes: (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize,
+    dpr: window.devicePixelRatio, width: window.innerWidth, height: window.innerHeight,
   };
 }
 
@@ -132,7 +134,7 @@ export function inspectDesk(state: import("../lib/types").AppState) {
     nestedHit: Boolean(target?.hasAttribute("data-step-id")),
     jump: Boolean(document.querySelector(".transcript-jump button")),
     following: transcript?.classList.contains("follow-latest"),
-    selection: field ? [field.selectionStart, field.selectionEnd] : undefined,
+    selection: field ? [field.selectionStart, field.selectionEnd, field.selectionDirection] : undefined,
     context: document.querySelector("[data-context-state]")?.getAttribute("data-context-state"),
     contextPick: document.querySelector(".setup-context [aria-selected=true]")?.textContent,
     request: Boolean(document.querySelector("[data-request-model]")),

@@ -1157,6 +1157,8 @@ export async function streamCustomHttp(
     maxTokens?: number;
     signal?: AbortSignal;
     idleTimeoutMs?: number;
+    /** Comments and transport heartbeats do not extend this limit. Zero disables it. */
+    progressTimeoutMs?: number;
     tools?: CustomHttpTool[];
     role?: import("../src/lib/workhorse-rules").DeskRole;
     sessionUser?: string;
@@ -1220,6 +1222,7 @@ export async function streamCustomHttp(
   };
 
   const idleTimeoutMs = input.idleTimeoutMs ?? defaultStreamIdleTimeoutMs(baseUrl);
+  const progressTimeoutMs = input.progressTimeoutMs ?? (idleTimeoutMs > 0 ? Math.max(idleTimeoutMs, 180_000) : 0);
 
   const run = async (
     payload: Record<string, unknown>,
@@ -1239,6 +1242,22 @@ export async function streamCustomHttp(
     }
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    let progress: ReturnType<typeof setTimeout> | undefined;
+    let received = false;
+    const resetProgress = (meaningful: boolean) => {
+      if (!(progressTimeoutMs > 0 && Number.isFinite(progressTimeoutMs))) return;
+      received ||= meaningful;
+      if (progress) { progress.refresh(); return; }
+      progress = setTimeout(() => {
+        const label = formatTimeoutLabel(progressTimeoutMs);
+        const err = new Error(received
+          ? `No new model output for ${label}. The connection was closed. Check any partial work before retrying.`
+          : `No model output after ${label}. The connection was closed. Check the model server before retrying.`);
+        err.name = "ProgressTimeoutError";
+        attemptController.abort(err);
+        void activeReader?.cancel().catch(() => undefined);
+      }, progressTimeoutMs);
+    };
     const clearIdle = () => {
       if (idleTimer !== undefined) {
         clearTimeout(idleTimer);
@@ -1344,6 +1363,7 @@ export async function streamCustomHttp(
       const reader = response.body.getReader();
       activeReader = reader;
       resetIdle();
+      resetProgress(false);
       const decoder = new TextDecoder();
       let rest = "";
       let raw = "";
@@ -1359,14 +1379,17 @@ export async function streamCustomHttp(
         if (!tool) return;
         if (toolUses.some((item) => item.id === tool.id && item.name === tool.name)) return;
         toolUses.push(tool);
+        resetProgress(true);
         handlers.onToolUse?.(tool);
       };
       const emitThought = (chunk: string) => {
+        if (chunk) resetProgress(true);
         reasoning += chunk;
         handlers.onThought?.(chunk);
       };
       const sink: CustomHttpHandlers = {
         onChunk: (chunk) => {
+          if (chunk) resetProgress(true);
           raw += chunk;
           const split = peelThinkTags(holdUnfinishedToolcall(raw));
           if (split.thought.startsWith(emittedThought)) {
@@ -1397,10 +1420,17 @@ export async function streamCustomHttp(
         // An error event mid-stream is the host's own words too, and it can quote
         // the key back just as a rejected body does.
         if (failed) throw new Error(redactSecrets(failed));
+        const partialSize = () => {
+          let size = pending.json.length;
+          for (const call of openAiPending.values()) size += call.name.length + call.argumentsJson.length;
+          return size;
+        };
+        const before = partialSize();
         const next =
           api === "openai-completions"
             ? applyOpenAiChunk(parsed, sink, openAiPending)
             : applyAnthropicEvent(parsed, sink, pending);
+        if (partialSize() > before) resetProgress(true);
         if (next.usage) usage = mergeCustomUsageSnapshot(usage, next.usage);
         if (next.tool) remember(next.tool);
         if (next.stopReason) stopReason = next.stopReason;
@@ -1409,6 +1439,7 @@ export async function streamCustomHttp(
       let streamComplete = false;
       readStream: while (true) {
         const { done, value } = await Promise.race([reader.read(), abortedPromise]);
+        if (attemptController.signal.aborted) throw attemptController.signal.reason;
         if (done) break;
         resetIdle();
         rest += decoder.decode(value, { stream: true });
@@ -1481,6 +1512,9 @@ export async function streamCustomHttp(
       };
     } finally {
       clearIdle();
+      clearTimeout(progress);
+      // Do not retain an open socket after an in-band error or user cancellation.
+      void activeReader?.cancel().catch(() => undefined);
       if (onCallerAbort && input.signal) input.signal.removeEventListener("abort", onCallerAbort);
       if (failOnAbort) attemptController.signal.removeEventListener("abort", failOnAbort);
     }

@@ -225,6 +225,7 @@ const AssistantTurn = memo(function AssistantTurn({
   onOpenThread,
   onRevealSpilled,
   onUsePrompt,
+  recover,
 }: {
   sessionId: string;
   search?: ReadingPlace["search"];
@@ -241,6 +242,7 @@ const AssistantTurn = memo(function AssistantTurn({
   onOpenThread: (id: string) => void;
   onRevealSpilled: () => void;
   onUsePrompt?: (text: string) => void;
+  recover?: () => void;
 }) {
   const assistantText = block.assistant.text ?? "";
   const peeled = peelPlanningPreamble(assistantText, live);
@@ -270,6 +272,12 @@ const AssistantTurn = memo(function AssistantTurn({
         onOpenThread={onOpenThread}
         onRevealSpilled={onRevealSpilled}
       />
+      {block.assistant.turnFailed && !live && (
+        <div className="row-meta" role="status">
+          Incomplete reply. Check any partial work.{" "}
+          {recover && <button type="button" className="tiny" onClick={recover}>Add prompt text to draft</button>}
+        </div>
+      )}
       {body ? (
         <div className={`say final${live ? " streaming" : ""}`}>
           <MessageBody text={body} cwd={cwd} vendorSessionId={vendorSessionId} />
@@ -877,6 +885,15 @@ export function SessionPane() {
   useEffect(() => subscribeBrowserAdd((kind) => browserAddRef.current(kind)), []);
 
   if (!session) return null;
+  function recoveryFor(id: string) {
+    const messages = session?.messages;
+    if (!messages) return;
+    for (let i = messages.findIndex(row => row.id === id) - 1; i >= 0; i--) {
+      const row = messages[i];
+      if (row.role === "user") return row.text.trim() ? () => sendMarksToChat(row.text) : undefined;
+      if (row.role === "assistant" && !row.kind) return;
+    }
+  }
   const crewNames = crewNamesFromTitles((session.lineup?.rows ?? []).map((row) => row.title));
   const previewInBrowser = browser.host && browser.preview;
   const terminalInBrowser = ownsPane && browser.host && browser.terminal;
@@ -1213,7 +1230,8 @@ export function SessionPane() {
               onOpenFile={openReceiptFile}
               onOpenThread={desk.selectSession}
               onRevealSpilled={revealSpilled}
-              onUsePrompt={index === suggestIndex ? sendMarksToChat : undefined}
+              onUsePrompt={!block.assistant.turnFailed && index === suggestIndex ? sendMarksToChat : undefined}
+              recover={block.assistant.turnFailed && !working ? recoveryFor(block.assistant.id) : undefined}
             />
           );
         })}

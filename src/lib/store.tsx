@@ -55,7 +55,7 @@ import {
   deleteChat,
   deletedLiveSessions,
   vendorTurnIsLive,
-  dropDrafts,
+  withComposerDrafts,
   appendUserMessage,
   deleteWorkerChats,
   dropQueuedPrompt,
@@ -2052,7 +2052,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState((current) => ({
       ...current,
       projects: [project, ...current.projects],
-      sessions: dropDrafts(current.sessions),
+      sessions: withComposerDrafts(current.sessions, composerDraftsRef.current),
       activeProjectId: project.id,
       activeSessionId: null,
       panel: null,
@@ -2074,7 +2074,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       panel: null,
       activeProjectId: id,
       activeSessionId: null,
-      sessions: dropDrafts(current.sessions),
+      sessions: withComposerDrafts(current.sessions, composerDraftsRef.current),
       projects: current.projects.map((project) =>
         project.id === id ? { ...project, openedAt: Date.now() } : project,
       ),
@@ -2255,7 +2255,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         mode: seat.mode,
         customBotId,
       };
-      const opened = openDraft(current.sessions, {
+      const opened = openDraft(applyComposerDrafts(current.sessions, composerDraftsRef.current), {
         id: uid("sess"),
         projectId: project?.id ?? null,
         provider: choice.provider,
@@ -2302,7 +2302,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         panel: null,
         activeProjectId: project.id,
         activeSessionId: existing,
-        sessions: dropDrafts(current.sessions, existing),
+        sessions: withComposerDrafts(current.sessions, composerDraftsRef.current, existing),
         projects: current.projects.map((item) =>
           item.id === project.id ? { ...item, openedAt: Date.now() } : item,
         ),
@@ -2329,7 +2329,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       mode: seat.mode,
       customBotId,
     };
-    const opened = openDraft(current.sessions, {
+    const opened = openDraft(applyComposerDrafts(current.sessions, composerDraftsRef.current), {
       id: uid("sess"),
       projectId: project.id,
       provider: choice.provider,
@@ -2637,7 +2637,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         panel: null,
         activeSessionId: id,
         activeProjectId: session?.projectId ?? null,
-        sessions: dropDrafts(current.sessions, id),
+        sessions: withComposerDrafts(current.sessions, composerDraftsRef.current, id),
       };
     });
   }, []);
@@ -2647,9 +2647,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (sameComposerDraft(composerDraftsRef.current[id], snap)) {
       if (!commit) return;
     } else {
+      // Visiting an empty chat alone should not create a draft or schedule I/O.
+      if (!composerDraftsRef.current[id] && !snap.text && !snap.images?.length && !commit) return;
       composerDraftsRef.current[id] = snap;
       if (draftPersistTimer.current) window.clearTimeout(draftPersistTimer.current);
       draftPersistTimer.current = window.setTimeout(() => {
+        draftPersistTimer.current = null;
         void window.workhorse?.saveComposerDrafts?.(composerDraftsRef.current);
       }, 800);
     }
@@ -2665,6 +2668,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ),
       };
     });
+  }, []);
+
+  useEffect(() => {
+    const flush = () => {
+      if (draftPersistTimer.current === null) return;
+      window.clearTimeout(draftPersistTimer.current);
+      draftPersistTimer.current = null;
+      void window.workhorse?.saveComposerDrafts?.(composerDraftsRef.current);
+    };
+    window.addEventListener("beforeunload", flush);
+    return () => window.removeEventListener("beforeunload", flush);
   }, []);
 
   const renameSession = useCallback((id: string, title: string) => {
@@ -3595,7 +3609,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (match?.run === "new") {
         setState((current) => ({
           ...current,
-          sessions: dropDrafts(current.sessions),
+          sessions: withComposerDrafts(current.sessions, composerDraftsRef.current),
           activeSessionId: null,
         }));
         return;
@@ -4765,6 +4779,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                       entry.id === assistantId
                         ? {
                             ...entry,
+                            turnFailed: true,
                             text: entry.text || vendorFailedMessage(session.provider, message),
                           }
                         : entry,
@@ -5643,7 +5658,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             }
             const seat = inboundAccess({ desk: latest.settings.access });
             const id = uid("sess");
-            const opened = openDraft(latest.sessions, {
+            const opened = openDraft(applyComposerDrafts(latest.sessions, composerDraftsRef.current), {
               id,
               projectId: latest.activeProjectId,
               provider: "custom",
@@ -5924,7 +5939,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 const provider = "grok" as const;
                 const model = defaultModel(provider).id;
                 const seat = inboundAccess({ desk: latest.settings.access });
-                const opened = openDraft(latest.sessions, {
+                const opened = openDraft(applyComposerDrafts(latest.sessions, composerDraftsRef.current), {
                   id: uid("sess"),
                   projectId: project.id,
                   provider,
@@ -6084,9 +6099,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 panel: null as null,
                 sheet: null as null,
               };
-              stateRef.current = next;
-              flushSync(() => setState(next));
-              const marks = mode === "fast" ? [40] : [40, 180, 420, 700, 1100];
+              const interactive = window.workhorse?.development && mode === "measure";
+              const started = performance.now();
+              if (interactive) flushSync(() => selectSession(session.id));
+              else {
+                stateRef.current = next;
+                flushSync(() => setState(next));
+              }
+              const committed = performance.now() - started;
+              let frame: number | undefined;
+              if (interactive) {
+                frame = await new Promise<number | undefined>(resolve => {
+                  let handle = requestAnimationFrame(() => {
+                    handle = requestAnimationFrame(() => {
+                      clearTimeout(timer);
+                      resolve(performance.now() - started);
+                    });
+                  });
+                  const timer = window.setTimeout(() => { cancelAnimationFrame(handle); resolve(undefined); }, 1500);
+                });
+              }
+              const marks = mode === "fast" || interactive ? [40] : [40, 180, 420, 700, 1100];
               const samples: Array<Record<string, unknown>> = [];
               let waited = 0;
               for (const mark of marks) {
@@ -6116,6 +6149,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   sessionId: session.id,
                   title: session.title,
                   mode: mode || "plain",
+                  ...(interactive ? { committed, frame, visible: document.visibilityState, focus: document.hasFocus() } : {}),
                   settled,
                   samples,
                 }),
@@ -6312,7 +6346,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               if (kind === "probe" && window.workhorse?.development) {
                 const { tabProbe, streamProbe, inspectDesk } = await import("../ui/tab-probe");
                 const operation = payload.message ?? "";
-                if (/^(history-(seed|search|open|home|latest)|setup-(show|hide)|window-(256|500)|runtime-(read|pin|unpin|release))$/.test(operation)) {
+                if (/^(history-(seed|search|open|home|latest|draft|select|clear)|setup-(show|hide)|window-(256|500)|runtime-(read|pin|unpin|release))$/.test(operation)) {
                   const chat = latest.sessions.find(s => s.id === latest.activeSessionId);
                   const project = latest.projects.find(p => p.id === chat?.projectId);
                   if (!chat || chat.id !== payload.chat || chat.parentId || chat.status !== "idle" ||
@@ -6332,6 +6366,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                       })));
                       ok = stateRef.current.sessions.some(row => row.id === chat.id && row.messages === messages);
                     }
+                  } else if (operation.startsWith("history-") && !(chat.title === "Local reading check" &&
+                      chat.messages.some(item => item.id === "step-26"))) {
+                    ok = false;
                   } else if (operation.startsWith("runtime-")) {
                     const action = operation.slice(8);
                     const snap = await window.workhorse.runtimeSnapshot?.(action === "read");
@@ -7224,7 +7261,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 activeSessionId: null,
                 panel: null,
                 sheet: null,
-                sessions: dropDrafts(current.sessions),
+                sessions: withComposerDrafts(current.sessions, composerDraftsRef.current),
                 projects: current.projects.map((item) =>
                   item.id === project.id ? { ...item, openedAt: Date.now() } : item,
                 ),
@@ -11139,13 +11176,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                           if (isJoinAssistantTurn(session.messages, assistantId ?? "")) return message;
                           return {
                             ...message,
+                            turnFailed: !deskAskedToStop,
                             text: vendorFailedMessage(
                               session.provider,
                               authFailed ? "Authentication required" : event.message,
                             ),
                           };
                         }
-                        return message;
+                        return deskAskedToStop ? message : { ...message, turnFailed: true };
                       }),
                       "failed",
                       event.message,

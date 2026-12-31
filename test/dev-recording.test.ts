@@ -84,3 +84,48 @@ test("wakeups expire and restore only a throttling setting this session changed"
   recorder.end();
   assert.equal(state.throttled, false);
 });
+
+test("retention diagnostic needs a fresh permit, never takes over DevTools, and detaches after errors", async t => {
+  const { win, state, request } = await fixture(t);
+  const directory = path.dirname(request);
+  const permit = path.join(directory, "collect.request");
+  const calls: string[] = [];
+  let attached = false;
+  let fail = false;
+  const diagnostic = devRecording({ ...win, webContents: {
+    ...win.webContents,
+    debugger: {
+      isAttached: () => attached,
+      attach() { attached = true; },
+      detach() { attached = false; },
+      async sendCommand(name: string) {
+        calls.push(name);
+        if (fail) throw Error("closed");
+        return { documents: 1, nodes: 2, jsEventListeners: 3, ignored: "extra" };
+      },
+    },
+  } }, directory);
+  await writeFile(request, "");
+  await assert.rejects(diagnostic.collect());
+  await writeFile(permit, "");
+  attached = true;
+  await assert.rejects(diagnostic.collect());
+  assert.equal(attached, true);
+  attached = false;
+  state.focused = true;
+  await assert.rejects(diagnostic.collect());
+  state.focused = false;
+  diagnostic.begin();
+  await assert.rejects(diagnostic.collect());
+  diagnostic.end();
+  assert.deepEqual(calls, []);
+  const sample = await diagnostic.collect();
+  assert.deepEqual(calls, ["Memory.getDOMCounters", "HeapProfiler.collectGarbage", "Memory.getDOMCounters"]);
+  assert.deepEqual(sample.after, { documents: 1, nodes: 2, jsEventListeners: 3 });
+  assert.equal(attached, false);
+  await assert.rejects(diagnostic.collect());
+  fail = true;
+  await writeFile(permit, "");
+  await assert.rejects(diagnostic.collect(), /closed/);
+  assert.equal(attached, false);
+});

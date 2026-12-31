@@ -4,7 +4,9 @@ import path from "node:path";
 
 type Target = Pick<BrowserWindow, "isMinimized" | "isFocused" | "getNativeWindowHandle" | "getTitle"> & {
   webContents: Pick<BrowserWindow["webContents"], "isDestroyed" | "getBackgroundThrottling" |
-    "setBackgroundThrottling" | "invalidate" | "capturePage">;
+    "setBackgroundThrottling" | "invalidate" | "capturePage"> & {
+      debugger?: Pick<Electron.Debugger, "attach" | "detach" | "sendCommand" | "isAttached">;
+    };
 };
 
 // The caller checks both the executable and the install channel. No path or
@@ -39,6 +41,46 @@ export function devRecording(win: Target, directory?: string, leaseMs = 20_000) 
     return !contents.isDestroyed() && win.isMinimized() && !win.isFocused() && win.getTitle() === "Workhorse DEV";
   }
 
+  async function consume(directory: string, file: "frame.request" | "collect.request") {
+    const request = path.join(directory, file);
+    const root = await lstat(directory);
+    if (!root.isDirectory() || root.isSymbolicLink()) throw new Error("Invalid capture directory");
+    const permit = await lstat(request);
+    if (!permit.isFile() || permit.size || Math.abs(Date.now() - permit.mtimeMs) > 5000) {
+      throw new Error("Expected a fresh local request");
+    }
+    await unlink(request);
+  }
+
+  // Deliberate diagnostic only. Never change the GC schedule while timing
+  // normal use, record a heap snapshot, or accept debugger commands as input.
+  async function collect() {
+    const debug = contents.debugger;
+    if (busy || timer || !debug || debug.isAttached() || !directory ||
+        !path.isAbsolute(directory) || !inBackground()) throw new Error("No idle Dev window");
+    busy = true;
+    try {
+      await consume(directory, "collect.request");
+      if (!inBackground() || timer || debug.isAttached()) throw new Error("Desk changed");
+      debug.attach();
+      try {
+        const read = async () => {
+          const { documents, nodes, jsEventListeners } = await debug.sendCommand("Memory.getDOMCounters");
+          return { documents, nodes, jsEventListeners };
+        };
+        const before = await read();
+        if (!inBackground() || timer) throw new Error("Desk changed");
+        await debug.sendCommand("HeapProfiler.collectGarbage");
+        const after = await read();
+        return { before, after };
+      } finally {
+        if (debug.isAttached()) debug.detach();
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
   async function frame() {
     if (busy || !timer || !directory || !path.isAbsolute(directory) || !inBackground()) {
       throw new Error("No background capture");
@@ -46,14 +88,7 @@ export function devRecording(win: Target, directory?: string, leaseMs = 20_000) 
     busy = true;
     const current = generation;
     try {
-      const request = path.join(directory, "frame.request");
-      const root = await lstat(directory);
-      if (!root.isDirectory() || root.isSymbolicLink()) throw new Error("Invalid capture directory");
-      const permit = await lstat(request);
-      if (!permit.isFile() || permit.size || Math.abs(Date.now() - permit.mtimeMs) > 5000) {
-        throw new Error("Expected a fresh local request");
-      }
-      await unlink(request);
+      await consume(directory, "frame.request");
       if (current !== generation || !inBackground()) throw new Error("Recording ended");
       begin();
       const handle = win.getNativeWindowHandle();
@@ -69,5 +104,5 @@ export function devRecording(win: Target, directory?: string, leaseMs = 20_000) 
     }
   }
 
-  return { begin, end, frame };
+  return { begin, end, frame, collect };
 }

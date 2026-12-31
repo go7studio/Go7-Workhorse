@@ -1531,6 +1531,13 @@ app.whenReady().then(async () => {
     // Ordinary measurements must keep the normal background policy.
     if (ask.mode === "bots" && ask.action === "browser-add" && ask.name === "probe" &&
         recording && isInstalledDevExe() && runtimeIdentity.install === "development") {
+      if (traceSync && devCaptureDir && ask.message === "collect-sample") {
+        try {
+          return { text: JSON.stringify({ ok: true, ...await recording.collect() }) };
+        } catch {
+          return { error: "No verified background memory sample available." };
+        }
+      }
       if (ask.message === "record-frame") {
         try {
           const frame = await recording.frame();

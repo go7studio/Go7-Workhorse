@@ -78,6 +78,28 @@ time, inspect gaps and repeat if a required observation is missing. Polling
 can miss short-lived processes or descendants created and detached between
 samples. On a long run use a wider interval to reduce observer overhead.
 
+### Compare an idle mission with a quiet chat
+
+A completed mission can still be expensive while every worker is idle.
+Use one parent with two completed workers, a second completed mission
+and two ordinary chats. Confirm no runtime is active. Keep the window in
+one visibility state and allow any recording interval to end before timing.
+
+1. Alternate mission A, chat A, mission A, chat B, mission B, chat A.
+   Use the exact IDs and the fast select-chat command. Wait two seconds
+   after each switch and check the current chat and completed worker counts.
+2. Record the renderer's process CPU time over eight seconds on each view.
+   Divide the CPU seconds by actual elapsed seconds to express logical cores.
+   Use process creation times to detect replacement. Keep DOM counts and
+   visibility alongside the samples. A flat DOM can hide a render loop.
+3. Stay on mission A for six minutes. Compare the observer logs with a
+   matching run on the reference build. Include the whole desk, renderer
+   and helpers separately. Confirm worker states and usage stay unchanged.
+4. Repeat with a single mode, stacked crew modes, removing the last chip
+   and returning to a different draft. Check the width transition and
+   keyboard focus. Repeat with the window visible before generalizing
+   a result measured while the page was hidden.
+
 ### Reading a run
 
 - `commitMs` covers the synchronous action and the probe's layout reads.
@@ -180,6 +202,12 @@ and a visible tool row in the expanded work disclosure. It cannot prove
 physical mouse or keyboard activation. Keep the project for restart checks.
 A timeout ends sampling. Check the exact chat before retrying, as a request
 can still be running. The script does not approve any permission prompt.
+
+Use `-Steer` on the Grok text check to start an additional billable turn.
+After visible activity on the first topic, the script redirects that same
+chat through the Steer handler. Verify the new user message appears once,
+the correct answer marker survives and the old marker does not reappear.
+It does not retry a timed-out request.
 
 Use `-RevealWork` to request the work disclosure on the first live thought.
 Check the open thought count, stale activity label and overlap counters.

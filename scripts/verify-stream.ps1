@@ -9,6 +9,7 @@ param(
   [switch] $Mission,
   [ValidateNotNullOrEmpty()][string] $RestoreMission,
   [switch] $RevealWork,
+  [switch] $Steer,
   [switch] $Capture,
   [ValidateRange(20,600)][int] $TimeoutSeconds = 300
 )
@@ -18,6 +19,7 @@ if (!(Test-Path -LiteralPath $Folder -PathType Container) -or (Get-ChildItem -Li
   throw 'Use an empty test directory.'
 }
 if (!$Bot -and $Model -ne 'grok-4.7') { throw 'Name the connected custom bot.' }
+if ($Steer -and ($Mission -or $RestoreMission -or $Bot -or $ReadTool)) { throw 'Steer needs the Grok text check.' }
 if ($Mission -and $RestoreMission) { throw "Choose one mission operation." }
 if (($Mission -or $RestoreMission) -and ($ReadTool -or $RevealWork -or $Bot -or $Model -ne 'grok-4.7')) { throw 'Mission requires Grok 4.7 and no other test.' }
 $exe = "$env:LOCALAPPDATA\Programs\Go7 Workhorse Dev\Go7 Workhorse.exe"
@@ -73,14 +75,45 @@ $timer = [Diagnostics.Stopwatch]::StartNew()
 $ended = $null
 $started = $false
 $revealed = $false
+$redirect = $null
 $lastPaint = -21000
 try {
   if ($Capture) {
     $null = Invoke-StreamCheck @{action='browser-add';name='probe';message='record'}
     $lastPaint = $timer.ElapsedMilliseconds
   }
-  $sent = Invoke-StreamCheck @{action='draft';name='enter';chat=$new.sessionId;message=$prompt}
-  if (!$sent.enter -or $sent.sessionId -cne $new.sessionId) { throw 'Composer was not submitted.' }
+  $first = if ($Steer) {
+    'Text only. No tools or delegation. Give a numbered list of 18 different single-sentence tips about growing herbs. End with HERB-CHECK.'
+  } else { $prompt }
+  if (!$Steer) {
+    $sent = Invoke-StreamCheck @{action='draft';name='enter';chat=$new.sessionId;message=$first}
+    if (!$sent.enter -or $sent.sessionId -cne $new.sessionId) { throw 'Composer was not submitted.' }
+  } else {
+    $initial = Invoke-RestMethod -Uri "$($record.url)/ask" -Method Post -ContentType 'application/json' -TimeoutSec 12 -MaximumRedirection 0 -Headers @{
+      Authorization="Bearer $($record.token)"
+    } -Body (@{toSessionId=$new.sessionId;message=$first;deliver='send'} | ConvertTo-Json -Compress)
+    $sent=$initial.text | ConvertFrom-Json
+    if (!$sent.ok -or $sent.sessionId -cne $new.sessionId) { throw 'Initial turn refused.' }
+    $redirect=[ordered]@{accepted=$false;live=$false}
+    do {
+      Start-Sleep -Milliseconds 180
+      $pre=Get-StreamSample
+      if ($pre.session -cne $new.sessionId -or $pre.status -eq 'needs-input') { throw 'Steer target changed or needs input.' }
+      if ($pre.status -eq 'running' -and $pre.live -and $pre.stop -and ($pre.thoughts -or $pre.streamed)) {
+        $redirect.live=$true
+        break
+      }
+    } while ($timer.Elapsed.TotalSeconds -lt [math]::Min($TimeoutSeconds,60) -and !($pre.status -eq 'idle' -and $pre.count))
+    if (!$redirect.live) { throw 'No suitable live first turn. No redirect sent.' }
+    $redirect.sentMs=$timer.ElapsedMilliseconds
+    $body=@{toSessionId=$new.sessionId;message=$prompt;steer=$true}
+    $ack=Invoke-RestMethod -Uri "$($record.url)/ask" -Method Post -ContentType 'application/json' -TimeoutSec 12 -MaximumRedirection 0 -Headers @{
+      Authorization="Bearer $($record.token)"
+    } -Body ($body | ConvertTo-Json -Compress)
+    $receipt=$ack.text|ConvertFrom-Json
+    $redirect.accepted=($receipt.ok -and $receipt.sessionId -ceq $new.sessionId)
+    if (!$redirect.accepted) { throw 'The live chat refused Steer.' }
+  }
   do {
     if ($Capture -and $timer.ElapsedMilliseconds - $lastPaint -gt 20100) {
       try { $null = Invoke-StreamCheck @{action='browser-add';name='probe';message='record'} } catch { Write-Warning 'Capture interrupted. Continue sampling the desk.'; $Capture=$false }
@@ -121,6 +154,11 @@ try {
     cooldown=($rows[$rows.Count - 1].ms - $ended -ge 6000)
     expected=if ($ReadTool) { $answer.Contains($value) } else { $answer -match '\b47\b' }
   }
+  if ($Steer) {
+    $redirect.exactlyOnce=(@($chat.messages | Where-Object { $_.role -eq 'user' -and $_.text -ceq $prompt }).Count -eq 1)
+    $redirect.cleanAnswer=($answer.Contains('BREAD-CHECK') -and !$answer.Contains('HERB-CHECK'))
+    if (!$redirect.exactlyOnce -or !$redirect.cleanAnswer) { throw 'Duplicate or incorrect replacement turn.' }
+  }
   if ($ReadTool) {
     $opened = Invoke-StreamCheck @{action='select-chat';name='worked';chat=$new.sessionId}
     $shown = Get-StreamSample
@@ -139,6 +177,6 @@ try {
   if ($RevealWork -and !$checks.openThoughtSamples) { Write-Warning 'No expanded live thought sampled. Disclosure check is inconclusive.' }
   if (!$checks.liveAnswerSamples) { Write-Warning 'No streaming answer frame sampled. Live display check is inconclusive.' }
 } finally {
-  [ordered]@{version=$version;model=$Model;endedMs=$ended;proof=$proof;checks=$checks;samples=$rows} |
+  [ordered]@{version=$version;model=$Model;endedMs=$ended;proof=$proof;redirect=$redirect;checks=$checks;samples=$rows} |
     ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $OutputPath -Encoding utf8
 }

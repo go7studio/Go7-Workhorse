@@ -103,7 +103,8 @@ test("the block installs, removes, and updates through the workshop bridge", () 
   assert.match(block, /dropWorkshopPackFromChats/);
   assert.match(block, /Add a Local Compute host under Settings → LLMs first\./);
   // Confirm needs a host and at least one checked source.
-  assert.match(block, /disabled=\{busy \|\| !hostId \|\| checked\.length === 0\}/);
+  assert.match(block, /!hosts\.some\(host => host\.id === hostId\) \|\| checked\.length === 0/);
+  assert.match(block, /checked\.some\(id => !pack\.sources\.some\(source => source\.id === id\)\)/);
 });
 
 test("the block persists through updateWorkshop with sources, and Detach never opens on confirm", () => {

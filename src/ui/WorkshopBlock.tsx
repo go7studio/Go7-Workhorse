@@ -261,6 +261,7 @@ export function WorkshopBlock({
     void run().then(setPacks);
   }, []);
 
+  const { dropWorkshopPackFromChats, updateWorkshop } = store;
   const reloadCatalog = useCallback(() => {
     const run = window.workhorse?.workshopCatalog;
     if (!run) {
@@ -283,8 +284,8 @@ export function WorkshopBlock({
       if (view.yankedForceOffIds?.length) {
         const listing = await window.workhorse?.workshopList?.();
         if (listing) {
-          for (const id of view.yankedForceOffIds) store.dropWorkshopPackFromChats(id);
-          await store.updateWorkshop({ packs: nextPacksOff(listing, view.yankedForceOffIds) });
+          for (const id of view.yankedForceOffIds) dropWorkshopPackFromChats(id);
+          await updateWorkshop({ packs: nextPacksOff(listing, view.yankedForceOffIds) });
           setPacks(listing.map((pack) =>
             view.yankedForceOffIds!.includes(pack.id)
               ? { ...pack, on: false, granted: [], sourceFingerprints: undefined }
@@ -294,12 +295,12 @@ export function WorkshopBlock({
         }
       }
     });
-  }, [store]);
+  }, [dropWorkshopPackFromChats, updateWorkshop]);
 
   useEffect(() => {
     reload();
-    reloadCatalog();
-  }, [reload, reloadCatalog, store.settings.workshop]);
+  }, [reload, store.settings.workshop]);
+  useEffect(() => { reloadCatalog(); }, [reloadCatalog]);
 
   // Main broadcasts workshop:changed after liveSettings.workshop saves — keep the
   // pack list in sync so a row cannot paint stale On after another turns off.
@@ -406,7 +407,7 @@ export function WorkshopBlock({
 
   const turnOn = (pack: PackListing) => turnOnWith(pack, hostId, checked);
 
-  /** Collapsed Turn on: grant now when a host is ready. Name a missing host — never a silent no-op. */
+  /** Existing grants can be used immediately. Show every new grant before writing it. */
   const beginTurnOn = (pack: PackListing) => {
     if (pack.refused) return;
     if (pack.on && sessionId) {
@@ -431,7 +432,7 @@ export function WorkshopBlock({
       return;
     }
     setGrantRefuseId(null);
-    void turnOnWith(pack, chosenHost, chosenSources);
+    openConfirm(pack);
   };
 
   const turnOff = (id: string) =>
@@ -815,14 +816,9 @@ export function WorkshopBlock({
                     </span>
                   </button>
                   <span className="workshop-row-action-slot">
-                    {enableHere && !expanded && !pack.refused && grantRefuseId !== pack.id ? (
+                    {!expanded && !pack.refused && (grantRefuseId !== pack.id || !missingHostCopy) ? (
                       <button className="tiny primary" type="button" disabled={busy} onClick={() => beginTurnOn(pack)}>
                         Turn on
-                      </button>
-                    ) : null}
-                    {!enableHere ? (
-                      <button className="tiny primary" type="button" disabled={busy} onClick={() => void remove(pack.id)}>
-                        Uninstall
                       </button>
                     ) : null}
                   </span>
@@ -856,7 +852,7 @@ export function WorkshopBlock({
                     {one.full}
                   </span>
                 ) : null}
-                {enableHere && grantRefuseId === pack.id && missingHostCopy ? (
+                {grantRefuseId === pack.id && missingHostCopy ? (
                   <div className="workshop-grant-refuse">
                     <p className="row-meta">{missingHostCopy}</p>
                     <button
@@ -879,17 +875,18 @@ export function WorkshopBlock({
                     {update && !update.reason && !update.note && !latest ? (
                       <span className="row-meta">Up to date · {vLabel(update.current)}</span>
                     ) : null}
-                    {enableHere && confirming ? confirmPanel(pack) : null}
+                    {confirming ? confirmPanel(pack) : null}
                     <span className="pack-row-side workshop-row-actions">
                       {pack.refused ? (
                         <span className="row-meta">Refused</span>
-                      ) : enableHere && confirming ? (
+                      ) : confirming ? (
                         <>
                           {hosts.length > 0 ? (
                             <button
                               className="tiny primary"
                               type="button"
-                              disabled={busy || !hostId || checked.length === 0}
+                              disabled={busy || !hosts.some(host => host.id === hostId) || checked.length === 0 ||
+                                checked.some(id => !pack.sources.some(source => source.id === id))}
                               onClick={() => void turnOn(pack)}
                             >
                               Confirm
@@ -899,7 +896,7 @@ export function WorkshopBlock({
                             Cancel
                           </button>
                         </>
-                      ) : !enableHere || grantRefuseId === pack.id ? null : hosts.length === 0 ? (
+                      ) : grantRefuseId === pack.id && missingHostCopy ? null : hosts.length === 0 ? (
                         missingHostCopy ? (
                           <button className="tiny" type="button" onClick={() => store.openSettings("llms")}>
                             Open LLMs
@@ -940,7 +937,7 @@ export function WorkshopBlock({
                             setRemoveConfirmId(pack.id);
                           }}
                         >
-                          Remove
+                          Uninstall
                         </button>
                       ) : null}
                     </span>

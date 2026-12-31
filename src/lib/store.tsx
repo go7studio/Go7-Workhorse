@@ -6311,6 +6311,52 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const kind = (payload.name || "").trim();
               if (kind === "probe" && window.workhorse?.development) {
                 const { tabProbe, streamProbe, inspectDesk } = await import("../ui/tab-probe");
+                const operation = payload.message ?? "";
+                if (/^(history-(seed|search|open|home|latest)|setup-(show|hide)|window-(256|500)|runtime-(read|pin|unpin|release))$/.test(operation)) {
+                  const chat = latest.sessions.find(s => s.id === latest.activeSessionId);
+                  const project = latest.projects.find(p => p.id === chat?.projectId);
+                  if (!chat || chat.id !== payload.chat || chat.parentId || chat.status !== "idle" ||
+                      !project || !/^Desk check [a-f0-9]{8}$/i.test(project.name)) {
+                    await replyAsk({ error: "Select the named idle check chat first." });
+                    return;
+                  }
+                  const { readingFixture, runDeskCheck } = await import("./desk-check");
+                  let ok = false;
+                  if (operation === "history-seed") {
+                    if (!chat.messages.length && !chat.composerDraft && !chat.composerImages?.length &&
+                        chat.title === "Stream check" && primaryFolder(project, folderExists)?.path.replaceAll("\\", "/").endsWith("/reading-check")) {
+                      const messages = readingFixture(Date.now() - 1000);
+                      flushSync(() => setState(current => ({
+                        ...current, sessions: current.sessions.map(row => row === chat ?
+                          { ...row, title: "Local reading check", messages } : row),
+                      })));
+                      ok = stateRef.current.sessions.some(row => row.id === chat.id && row.messages === messages);
+                    }
+                  } else if (operation.startsWith("runtime-")) {
+                    const action = operation.slice(8);
+                    const snap = await window.workhorse.runtimeSnapshot?.(action === "read");
+                    const owner = snap?.rows.find(row => row.sessionId === chat.id && row.owner === chat.provider);
+                    if (action === "read") ok = Boolean(snap);
+                    else if (owner && (action === "pin" || action === "unpin" || action === "release")) {
+                      ok = Boolean((await window.workhorse.runtimeAction?.(owner.id, action))?.ok);
+                    }
+                    const fresh = action === "read" ? snap : await window.workhorse.runtimeSnapshot?.();
+                    const row = fresh?.rows.find(item => item.sessionId === chat.id && item.owner === chat.provider);
+                    await replyAsk({ text: JSON.stringify({ ok, active: Boolean(row), status: row?.status,
+                      pinned: row?.pinned, releasable: row?.canRelease, processes: row?.processCount,
+                      resident: row?.residentBytes, limit: fresh?.limit, total: fresh?.rows.length,
+                      reason: fresh?.recent.find(r => r.sessionId === chat.id)?.reason }) });
+                    return;
+                  } else if (operation.startsWith("window-") && chat.provider === "grok") {
+                    const tokens = operation === "window-256" ? 256000 : 500000;
+                    await setSessionContextWindow(tokens);
+                    ok = receipts.read(chat.id).window?.requested === tokens;
+                  } else {
+                    flushSync(() => { ok = runDeskCheck(operation); });
+                  }
+                  await replyAsk({ text: JSON.stringify({ ok }) });
+                  return;
+                }
                 if (payload.message === "attach-check") {
                   const active = latest.sessions.find(item => item.id === latest.activeSessionId);
                   const project = latest.projects.find(item => item.id === active?.projectId);

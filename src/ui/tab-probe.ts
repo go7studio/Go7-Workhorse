@@ -1,3 +1,4 @@
+import { receipts } from "../lib/turn-receipts";
 import { flushSync } from "react-dom";
 import { keepsComposerKey } from "./Composer";
 import { browserDebugSnap, closeBrowser, closeBrowserPage, isBrowserStart, openNewBrowserTab, pressHeaderBrowser,
@@ -82,6 +83,13 @@ export function streamProbe(chat?: import("../lib/types").Session) {
   const thoughts = chat.messages.filter(message => message.kind === "thought");
   return {
     ok: true, session: chat.id, status: chat.status, model: chat.model, count: chat.messages.length,
+    headline: document.querySelector("[data-turn-phase]")?.textContent,
+    phase: receipts.read(chat.id).phase, ignored: receipts.ignored,
+    dispatch: receipts.read(chat.id).dispatch?.model,
+    servers: receipts.read(chat.id).dispatch?.servers,
+    effort: receipts.read(chat.id).dispatch?.effort,
+    sandbox: receipts.read(chat.id).dispatch?.sandbox,
+    context: receipts.read(chat.id).window?.status,
     at: Date.now(), visible: document.visibilityState, stop: Boolean(document.querySelector(".send.stop")),
     live: Boolean(reply?.classList.contains("live")), state: work?.getAttribute("data-state"),
     working: work?.querySelector(".work-summary-text")?.textContent?.startsWith("Working") ?? false,
@@ -104,11 +112,33 @@ export function streamProbe(chat?: import("../lib/types").Session) {
 export function inspectDesk(state: import("../lib/types").AppState) {
   const chat = state.sessions.find(item => item.id === state.activeSessionId);
   const settings = document.querySelector(".settings-full");
+  const transcript = document.querySelector(".transcript");
+  const turns = [...document.querySelectorAll<HTMLElement>("[data-turn-id]")];
+  const target = document.querySelector<HTMLElement>("[data-search-hit]");
+  const top = transcript?.getBoundingClientRect().top ?? 0;
+  const bottom = transcript?.getBoundingClientRect().bottom ?? 0;
+  const current = turns.find(turn => turn.getBoundingClientRect().bottom > top + 2);
+  const hit = target?.getBoundingClientRect();
+  const search = document.querySelector(".global-results");
   const tabs = [...(settings?.querySelectorAll("[role=tablist][aria-label=Settings] [role=tab]") ?? [])];
   const chip = document.querySelector(".crew-mission");
   const field = document.querySelector<HTMLTextAreaElement>("[data-composer-field]");
   return {
     ok: true, session: chat?.id, panel: state.panel, section: state.settingsSection,
+    search: search?.getAttribute("data-search"), results: search?.querySelectorAll("button").length,
+    turns: turns.length, visibleIndex: current ? chat?.messages.findIndex(m => m.id === current.dataset.turnId) : undefined,
+    offset: current ? Math.round(current.getBoundingClientRect().top - top) : undefined,
+    hit: Boolean(hit && hit.height && hit.top < bottom && hit.bottom > top),
+    nestedHit: Boolean(target?.hasAttribute("data-step-id")),
+    jump: Boolean(document.querySelector(".transcript-jump button")),
+    following: transcript?.classList.contains("follow-latest"),
+    selection: field ? [field.selectionStart, field.selectionEnd] : undefined,
+    context: document.querySelector("[data-context-state]")?.getAttribute("data-context-state"),
+    contextPick: document.querySelector(".setup-context [aria-selected=true]")?.textContent,
+    request: Boolean(document.querySelector("[data-request-model]")),
+    runtimePanel: Boolean(document.querySelector("[data-runtime-panel]")),
+    runtimeRows: document.querySelectorAll("[data-runtime-id]").length,
+    folderLabelsDistinct: new Set([...document.querySelectorAll(".composer-thumb.folder .composer-file")].map(el => el.firstChild?.textContent)).size,
     tabs: tabs.length, selected: tabs.findIndex(el => el.getAttribute("aria-selected") === "true"),
     content: settings ? [...settings.children].filter(el => !el.classList.contains("settings-bar") &&
       el.getClientRects().length > 0).length : 0,

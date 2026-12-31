@@ -1,3 +1,4 @@
+import { LOOKUP, useDeskCheck } from "../lib/desk-check";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { HistorySearch } from "../lib/history-search";
 import { requestSearchLanding } from "../lib/search-landing";
@@ -71,6 +72,16 @@ export const ChatSearch = memo(function ChatSearch() {
     store.selectSession(chat.id);
     clear();
   }, [read, clear]);
+
+  useDeskCheck(command => {
+    if (command === "history-search" && !value) { setValue(LOOKUP); return true; }
+    if (command === "history-open" && current?.query === LOOKUP) {
+      const store = read();
+      const hit = current.rows.find(row => row.sessionId === store.activeSessionId && row.messageId === "step-26");
+      if (hit) { choose(hit); return true; }
+    }
+    return false;
+  });
 
   return (
     <>

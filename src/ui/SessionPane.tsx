@@ -1,3 +1,4 @@
+import { useDeskCheck } from "../lib/desk-check";
 import { turnHeadline, useReceipt } from "../lib/turn-receipts";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -524,6 +525,19 @@ export function SessionPane() {
     pinLatest.request();
     repaint();
   };
+  const firstTurn = (element: HTMLElement) => {
+    pauseFollowing(element);
+    place.range = windowAtTurn(blocks.length, 0);
+    place.anchor = { id: turnId(blocks[0]), top: 28 };
+    repaint();
+  };
+  useDeskCheck(command => {
+    if (command === "setup-show" || command === "setup-hide") { setSetupOpen(command === "setup-show"); return true; }
+    if (!scroller.current || !blocks.length) return false;
+    if (command === "history-home") { firstTurn(scroller.current); return true; }
+    if (command === "history-latest") { resumeFollowing(); return true; }
+    return false;
+  });
   const noteScrollIntent = () => {
     userMoved.current = true;
     window.clearTimeout(scrollTimer.current);
@@ -1127,10 +1141,7 @@ export function SessionPane() {
             }
             if (event.key === "Home" && paintFrom > 0) {
               event.preventDefault();
-              pauseFollowing(event.currentTarget);
-              place.range = windowAtTurn(blocks.length, 0);
-              place.anchor = { id: turnId(blocks[0]), top: 28 };
-              repaint();
+              firstTurn(event.currentTarget);
               return;
             }
           }

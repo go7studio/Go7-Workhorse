@@ -7,6 +7,7 @@ param(
   [string] $Bot = '',
   [switch] $ReadTool,
   [switch] $Mission,
+  [switch] $RevealWork,
   [switch] $Capture,
   [ValidateRange(20,600)][int] $TimeoutSeconds = 300
 )
@@ -16,7 +17,7 @@ if (!(Test-Path -LiteralPath $Folder -PathType Container) -or (Get-ChildItem -Li
   throw 'Use an empty test directory.'
 }
 if (!$Bot -and $Model -ne 'grok-4.7') { throw 'Name the connected custom bot.' }
-if ($Mission -and ($ReadTool -or $Bot -or $Model -ne 'grok-4.7')) { throw 'Mission requires Grok 4.7 and no other test.' }
+if ($Mission -and ($ReadTool -or $RevealWork -or $Bot -or $Model -ne 'grok-4.7')) { throw 'Mission requires Grok 4.7 and no other test.' }
 $exe = "$env:LOCALAPPDATA\Programs\Go7 Workhorse Dev\Go7 Workhorse.exe"
 $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
 $record = Get-Content -Raw -LiteralPath "$env:APPDATA\Go7 Workhorse Dev\workhorse-bridge.json" | ConvertFrom-Json
@@ -64,6 +65,7 @@ $rows = [Collections.Generic.List[object]]::new()
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $ended = $null
 $started = $false
+$revealed = $false
 $lastPaint = -21000
 try {
   if ($Capture) {
@@ -82,6 +84,11 @@ try {
     $row = $state | Select-Object -Property * -ExcludeProperty session
     $row | Add-Member -NotePropertyName ms -NotePropertyValue $timer.ElapsedMilliseconds
     $rows.Add($row)
+    if ($RevealWork -and !$revealed -and $state.status -eq 'running' -and $state.thoughts -gt 0) {
+      $opened = Invoke-StreamCheck @{action='select-chat';name='worked';chat=$new.sessionId}
+      if ($opened.sessionId -cne $new.sessionId) { throw 'Unexpected work disclosure.' }
+      $revealed = $true
+    }
     if ($state.status -eq 'running' -or $state.count -gt 0) { $started = $true }
     if ($state.status -eq 'needs-input') { throw 'Review the pending request. No approval was granted.' }
     if ($state.status -ne 'running' -and $started -and $null -eq $ended) { $ended=$timer.ElapsedMilliseconds }
@@ -100,6 +107,7 @@ try {
     model=($chat.model -ceq $Model -and $chat.provider -ceq $provider)
     liveAnswerSamples=@($rows | Where-Object { $_.live -and $_.answer }).Count
     staleThinking=@($rows | Where-Object { $_.answer -and $_.thinking }).Count
+    openThoughtSamples=@($rows | Where-Object { $_.live -and $_.openThoughts }).Count
     overlaps=@($rows | Where-Object overlap).Count
     lateChanges=@($after | Where-Object { $_.thoughts -ne $after[0].thoughts -or $_.streamed -ne $after[0].streamed }).Count
     terminal=(!$state.live -and !$state.stop -and !$state.working -and !$state.thinking -and $state.settled)
@@ -121,6 +129,7 @@ try {
       $checks.staleThinking -or $checks.overlaps -or $checks.lateChanges) {
     throw 'Stream or content checks failed. Review the counters.'
   }
+  if ($RevealWork -and !$checks.openThoughtSamples) { Write-Warning 'No expanded live thought sampled. Disclosure check is inconclusive.' }
   if (!$checks.liveAnswerSamples) { Write-Warning 'No streaming answer frame sampled. Live display check is inconclusive.' }
 } finally {
   [ordered]@{version=$version;model=$Model;endedMs=$ended;proof=$proof;checks=$checks;samples=$rows} |

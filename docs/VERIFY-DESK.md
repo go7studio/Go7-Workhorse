@@ -159,6 +159,11 @@ physical mouse or keyboard activation. Keep the project for restart checks.
 A timeout ends sampling. Check the exact chat before retrying, as a request
 can still be running. The script does not approve any permission prompt.
 
+Use `-RevealWork` to request the work disclosure on the first live thought.
+Check the open thought count, stale activity label and overlap counters.
+A missing expanded frame is inconclusive. A rectangle intersection is a
+reason to examine the recording for clipping and occlusion.
+
 Use `-Capture` only during a separate window recording. It requests a brief
 unthrottled paint on the installed Dev desk. Record the visibility state,
 note any interruption and inspect the actual clip. A fast completed response

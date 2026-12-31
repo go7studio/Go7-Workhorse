@@ -49,7 +49,8 @@ export function streamProbe(chat?: import("../lib/types").Session) {
   const answer = reply?.querySelector(".say.final");
   const thought = reply?.querySelector(".thought-live[open]");
   const a = answer?.getBoundingClientRect();
-  const b = thought?.getBoundingClientRect();
+  const expanded = [...(work?.querySelectorAll(".work-fold[open] .thought") ?? [])]
+    .map(el => el.getBoundingClientRect()).filter(box => box.width > 0 && box.height > 0);
   const last = [...chat.messages].reverse().find(message => message.role === "assistant" && !message.kind);
   const thoughts = chat.messages.filter(message => message.kind === "thought");
   return {
@@ -63,7 +64,9 @@ export function streamProbe(chat?: import("../lib/types").Session) {
     answer: answer?.textContent?.length ?? 0, streamed: last?.text.length ?? 0,
     thoughts: thoughts.reduce((n, m) => n + m.text.length, last?.thought?.length ?? 0),
     complete: Boolean(answer?.textContent?.includes("BREAD-CHECK")),
-    overlap: Boolean(a && b && a.top < b.bottom && a.bottom > b.top),
+    openThoughts: expanded.length,
+    overlap: Boolean(a && a.height && a.width && expanded.some(b =>
+      a.top < b.bottom && a.bottom > b.top && a.left < b.right && a.right > b.left)),
     renderedTools: [...(work?.querySelectorAll(".tool-line.done") ?? [])].filter(el => el.getClientRects().length).length,
     finishedTools: chat.messages.filter(m => m.kind === "tool" && m.toolStatus === "completed").length,
     tools: chat.messages.filter(m => m.kind === "tool").length, settled: last?.workedMs != null,

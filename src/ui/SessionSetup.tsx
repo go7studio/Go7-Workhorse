@@ -131,7 +131,16 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
   const receipt = useReceipt(session?.id ?? "");
   if (!session) return null;
   const changingTurn = session.status === "running" || session.status === "needs-input";
-  const dispatched = receipt.dispatch;
+  let dispatched = receipt.dispatch;
+  if (changingTurn && dispatched) {
+    let assistantId: string | undefined;
+    for (let i = session.messages.length - 1; i >= 0; i--) {
+      const message = session.messages[i];
+      if (message.role === "user") break;
+      if (message.role === "assistant" && !message.kind) { assistantId = message.id; break; }
+    }
+    if (assistantId !== dispatched.assistantId) dispatched = undefined;
+  }
   const windowAck = receipt.window?.model === session.model && session.provider === "grok" ? receipt.window : undefined;
   const bot = session.customBotId
     ? settings.customBots.find((item) => item.id === session.customBotId)
@@ -257,7 +266,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                 className={session.routingMode === "auto" ? "on" : undefined}
                 type="button"
                 aria-selected={session.routingMode === "auto"}
-                onClick={() => setSessionRoutingMode("auto")}
+                disabled={changingTurn} onClick={() => setSessionRoutingMode("auto")}
               >
                 <span className="setup-provider-dot" aria-hidden="true" />
                 Auto
@@ -416,7 +425,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
               {dispatched.contextWindow ? " · " + formatWindow(dispatched.contextWindow) + " requested" : ""}
             </span> : <span className="row-meta">No request recorded in this window yet.</span>}
             <span className="row-meta">{changingTurn
-              ? "Finish or stop this turn before switching models or speed. Changing access or Blender stops this turn."
+              ? "Finish or stop this turn before switching models, speed or effort. Changing access or Blender stops this turn."
               : "The next request uses your selected model, effort and access settings."}</span>
           </section>
           <section className="setup-card setup-environment-card">
@@ -520,7 +529,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                       type="button"
                       className={item.id === shownEffort ? "on" : undefined}
                       aria-selected={item.id === shownEffort}
-                      onClick={() => setSessionEffort(item.id as EffortLevel)}
+                      disabled={changingTurn} onClick={() => setSessionEffort(item.id as EffortLevel)}
                     >
                       {item.label}
                     </button>

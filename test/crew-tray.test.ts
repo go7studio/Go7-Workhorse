@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { missionRowLook } from "../src/lib/lineup";
 import { crewActivity, crewIsLive, crewWorkers, missionProgress } from "../src/lib/crew-tray";
 import type { Session } from "../src/lib/types";
 
@@ -83,5 +84,10 @@ test("mission badge follows the current pass, including interruptions and delaye
   assert.equal(read("cancelled")?.detail, "0 of 1 complete · Cancelled");
   assert.equal(read("interrupted")?.detail, "0 of 1 complete · Interrupted");
   assert.equal(read("completed")?.detail, "1 of 1 complete");
+  lineup.rows[0].status = "failed";
+  const waiting = [worker("new", { status: "needs-input" })];
+  assert.equal(missionProgress(lineup, waiting)?.detail, "0 of 1 complete · Needs you");
+  assert.equal(missionRowLook({ lineup }, waiting)?.word, "Needs you");
+  assert.equal(missionRowLook({ lineup }, [worker("new", { status: "idle" })])?.word, undefined);
   assert.equal(missionProgress(undefined, []), undefined);
 });

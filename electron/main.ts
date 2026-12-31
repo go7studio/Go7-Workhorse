@@ -123,7 +123,7 @@ import { createHotDeskMemory, mergeDeskSave, prepareDeskSaveText, type HotDeskMe
 import { appendTeamEvents, readTeamJournal, readTeamPresence, teamDeviceId, writeTeamPresence } from "./team-journal";
 import { uid } from "../src/lib/id";
 import { applyComposerDrafts, type ComposerDraftSnap } from "../src/lib/chats";
-import { createSaveQueue, dueByInterval, migrateState, readComposerDraftFile, readStringMapFile, readVersionedState, sameJsonValue, STATE_BACKUP_INTERVAL_MS, STATE_FSYNC_INTERVAL_MS, syncFileInPlace, worktreeKeepSet,
+import { checkpointSessions, createSaveQueue, dueByInterval, migrateState, readComposerDraftFile, readStringMapFile, readVersionedState, sameJsonValue, STATE_BACKUP_INTERVAL_MS, STATE_FSYNC_INTERVAL_MS, syncFileInPlace, worktreeKeepSet,
   worktreeResumableSet, worktreePruneDecision, writeComposerDraftFile, writeStringMapFile, writeVersionedState, writeVersionedStateAsync } from "./state-persistence";
 import { createDebouncedWrite, setAsideNewerState } from "./state-persistence";
 import { boundInstances } from "../src/lib/file-instances";
@@ -2428,7 +2428,7 @@ app.whenReady().then(async () => {
       console.info(`Workhorse skipped the worktree sweep: ${decision.reason}.`);
       mainLog.record("prune:skip", decision.reason);
     } else {
-      scheduleHousekeeping(sessions);
+      scheduleHousekeeping(checkpointSessions(sessions));
     }
 
     /*
@@ -2479,7 +2479,8 @@ app.whenReady().then(async () => {
     state = merged.state;
     sweepGuard.cancel();
     residentDesk = state;
-    const saved = (state as { sessions?: unknown }).sessions;
+    const pending = (state as { sessions?: unknown }).sessions;
+    const saved = Array.isArray(pending) ? checkpointSessions(pending) : undefined;
     // A slow write submitted mid-turn must never certify a later completion.
     const submittedAt = performance.now();
     if ("settings" in state) {
@@ -2504,7 +2505,7 @@ app.whenReady().then(async () => {
     // being empty, or superseded before it landed, never becomes its keep list.
     return stateSaves.enqueue(state).then((result) => {
       if (result?.written && Array.isArray(saved)) latestSavedSessions = saved;
-      if (result?.written && saved === latestSavedSessions) lastRuntimeSaveAt = submittedAt;
+      if (result?.written && saved && saved === latestSavedSessions) lastRuntimeSaveAt = submittedAt;
       return result;
     });
   });

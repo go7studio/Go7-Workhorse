@@ -270,7 +270,7 @@ test("startup hygiene runs only once this process holds the single-instance lock
     lock < sweep,
     "sweeping first lets a second launch delete the first desk's in-flight replacement file",
   );
-  assert.match(main, /if \(isPrimaryInstance && !isMcpHelper\) \{\s*\n\s*try \{\s*\n\s*const swept = sweepStaleUserData/);
+  assert.match(main, /if \(isPrimaryInstance && !isMcpHelper\) \{\s*\n\s*try \{\s*\n\s*const swept = bootStep\("cache", \(\) => sweepStaleUserData/);
 });
 
 /* ----------------------------------------------------------------- item 10 */

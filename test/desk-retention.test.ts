@@ -1,3 +1,5 @@
+import { checkpointSessions, worktreeKeepSet, worktreeResumableSet } from "../electron/state-persistence";
+import { isTerminalWorker } from "../electron/transcript-store";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createImageTextCache } from "../electron/image-text";
@@ -82,4 +84,30 @@ test("a late, incomplete or foreign transcript cannot replace an open chat", () 
   assert.equal(matchesTranscript(worker("second"), file), false);
   assert.equal(matchesTranscript(original, null), false);
   assert.equal(matchesTranscript(original, { ...file, rows: [] }), false);
+});
+
+test("confirmed checkpoints preserve folder and resume guards without retaining payloads", () => {
+  const privateText = "not checkpoint metadata";
+  const worker = {
+    id: "hidden", hidden: true, transcriptSidecar: "side.json",
+    agentRun: { status: "completed", finishedAt: 1000, prompt: privateText },
+    composerDraft: privateText, composerImages: [{ data: privateText }],
+  };
+  const chat = { id: "chat", provider: "grok", vendorProvider: "grok", vendorSessionId: "resume", status: "idle" };
+  const rows = [
+    { ...chat, messages: [{ text: privateText }] },
+    { ...worker, id: "retired", messages: [] },
+    { ...worker, id: "partial", messages: [{ text: privateText }] },
+    { ...worker, id: "stopped", agentRun: { status: "interrupted", startedAt: 99 } },
+    { ...worker, id: "unknown" }, null, 42,
+  ];
+  const saved = checkpointSessions(rows);
+  assert.equal(JSON.stringify(saved).includes(privateText), false);
+  for (const now of [1200, 100_000]) {
+    const opts = { now, keepMs: 500 };
+    assert.deepEqual(worktreeKeepSet(saved, opts), worktreeKeepSet(rows, opts));
+  }
+  assert.deepEqual(worktreeResumableSet(saved), ["stopped"]);
+  assert.deepEqual(saved.map(isTerminalWorker), rows.map(isTerminalWorker));
+  for (const [key, value] of Object.entries(chat)) assert.equal((saved[0] as Record<string, unknown>)[key], value);
 });

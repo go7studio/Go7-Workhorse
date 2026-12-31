@@ -173,7 +173,7 @@ import {
   supportsFastMode,
   withEffort,
 } from "./models";
-import { applyStreamQueues, createStreamCommitScheduler, mergeStreamChunk } from "./stream-commit";
+import { applyStreamQueues, createStreamCommitScheduler, mergeStreamChunk, takeTurnTail } from "./stream-commit";
 import { APP_VERSION } from "./app-info";
 import type { AppUpdateCheckResult, AppUpdateOffer } from "./app-update";
 import type { GrokBotWakeInput, GrokBotWakeStatus } from "./grok-bot-wake";
@@ -325,7 +325,6 @@ import {
   mergeThoughtText,
   toolIsFinished,
   upsertCompactMessage,
-  upsertThoughtMessage,
   upsertToolMessage,
 } from "./grok-events";
 import { catalogSessions, chatPreview, formatPeerPrompt, matchListedChat, sameSessionCrew } from "./session-bridge";
@@ -4319,6 +4318,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (previousAssistantId && (options?.steer || options?.replaceUserId)) {
         redirectedAssistant.current[session.id] = previousAssistantId;
       }
+      const previousText = grokChunkQueue.current[session.id] ?? "";
+      const finishPrevious = takeTurnTail(session.id, previousAssistantId, {
+        chunkQueue: grokChunkQueue.current, chunkTextModes: grokChunkTextModes.current,
+        thoughtQueue: grokThoughtQueue.current, thoughtTextModes: grokThoughtTextModes.current,
+      });
       grokAssistantId.current[session.id] = assistantId;
       receipts.prepare(session.id, assistantId);
       liveTurnPending.current.add(session.id);
@@ -4339,7 +4343,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           estimate: estimateFromSessionTurn({
             messages: session.messages,
             assistantId: previousAssistantId,
-            queuedText: grokChunkQueue.current[session.id] ?? "",
+            queuedText: previousText,
           }),
         });
         if (leftoverSettled && usageHasBilledTokens(leftoverSettled)) {
@@ -4377,15 +4381,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
       const cwd = callerExecutionFolder(session, primaryFolder(project, folderExists)?.path ?? "");
       setState((latest) => {
-        const queued = grokChunkQueue.current[session.id] ?? "";
-        delete grokChunkQueue.current[session.id];
-        delete grokChunkTextModes.current[session.id];
-        const thoughtQueued = grokThoughtQueue.current[session.id] ?? "";
-        delete grokThoughtQueue.current[session.id];
-        const thoughtTextMode = grokThoughtTextModes.current[session.id];
-        delete grokThoughtTextModes.current[session.id];
         const live = latest.sessions.find((item) => item.id === session.id);
-        const base = options?.replaceUserId ? working : (live?.messages ?? working);
+        const base = options?.replaceUserId || !live ? working : finishPrevious(live);
         return {
           ...latest,
           sessions: latest.sessions.map((item) =>
@@ -4403,36 +4400,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                     source: hideUser ? "goal" : "human",
                     at: userMessageCreatedAt,
                   }),
-                  messages: upsertThoughtMessage(
-                    [
-                      ...base,
-                      ...(options?.replaceUserId || hideUser
-                        ? []
-                        : [
-                            {
-                              id: userMessageId!,
-                              role: "user" as const,
-                              text: originalText,
-                              ...(images.length > 0 ? { images } : {}),
-                              createdAt: userMessageCreatedAt,
-                              correlationId: turnCorrelationId,
-                              ...brainStamp(session),
-                            },
-                          ]),
-                      {
-                        id: assistantId,
-                        role: "assistant",
-                        text: queued,
-                        ...(suppliedVendor.startsWith("Reply with one JSON object") ? { diagram: true } : {}),
-                        createdAt: Date.now(),
-                        correlationId: turnCorrelationId,
-                        ...brainStamp(session),
-                      },
-                    ],
-                    thoughtQueued,
-                    Date.now(),
-                    thoughtTextMode,
-                  ),
+                  messages: [
+                    ...base,
+                    ...(options?.replaceUserId || hideUser
+                      ? []
+                      : [
+                          {
+                            id: userMessageId!,
+                            role: "user" as const,
+                            text: originalText,
+                            ...(images.length > 0 ? { images } : {}),
+                            createdAt: userMessageCreatedAt,
+                            correlationId: turnCorrelationId,
+                            ...brainStamp(session),
+                          },
+                        ]),
+                    {
+                      id: assistantId,
+                      role: "assistant",
+                      text: "",
+                      ...(suppliedVendor.startsWith("Reply with one JSON object") ? { diagram: true } : {}),
+                      createdAt: Date.now(),
+                      correlationId: turnCorrelationId,
+                      ...brainStamp(session),
+                    },
+                  ],
                 }
               : item,
           ),

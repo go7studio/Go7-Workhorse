@@ -309,3 +309,37 @@ test("Grok rewinding before the opening turn creates fresh context, while later 
     host.disposeAll();
   }
 });
+
+test("Grok separates tool narration from the reply without changing ordinary deltas", async () => {
+  for (const [label, prefix, answer, separator] of [
+    ["Grok", "I'll check.", "c13", "\n\n"],
+    ["Grok", "Result: ", "c13", ""],
+    ["Grok", "Done.", "\n\nNext", ""],
+    ["Grok", "src/lib/", "entry", ""],
+    ["Grok", "", "Ready", ""],
+    ["Claude", "Done.", "Next", ""],
+  ]) {
+    const vendor = fakeAcpVendor((m, pipe) => {
+      if (m.method !== "session/prompt") return;
+      const update = (body: object) => pipe.send({ method: "session/update", params: { update: body } });
+      const text = (part: string) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: part } });
+      if (prefix) text(prefix);
+      update({ sessionUpdate: "tool_call", toolCallId: "read", title: "Read" });
+      update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Ready." } });
+      text(answer);
+      text(".");
+      update({ sessionUpdate: "tool_call_update", toolCallId: "read", status: "completed" });
+      text("txt");
+    });
+    const agent = new GrokAgent(spec(label), () => vendor.child);
+    try {
+      await agent.start();
+      const chunks: string[] = [];
+      const result = await agent.prompt("fixture", { onChunk: chunk => chunks.push(chunk) });
+      assert.equal(chunks.join(""), prefix + separator + answer + ".txt");
+      assert.equal(result.text, chunks.join(""));
+    } finally {
+      await agent.dispose();
+    }
+  }
+});

@@ -1875,11 +1875,24 @@ export class GrokAgent {
     let thoughts = "";
     let merged: GrokUsageDraft | undefined;
     let result: Record<string, unknown> = {};
+    const seenTools = new Set<string>();
+    let afterNarration = false;
     const prevChunk = handlers.onChunk;
     const prevThought = handlers.onThought;
     this.handlers = {
       ...handlers,
+      onTool: (tool) => {
+        // Grok sometimes starts the next paragraph without a separator.
+        // A delayed progress update must never split a streaming word.
+        if (this.isGrok && !seenTools.has(tool.toolCallId)) {
+          seenTools.add(tool.toolCallId);
+          afterNarration = /[.!?。！？]$/u.test(collected);
+        }
+        handlers.onTool?.(tool);
+      },
       onChunk: (chunk) => {
+        if (afterNarration && /^\S/u.test(chunk) && !chunk.startsWith(collected)) chunk = "\n\n" + chunk;
+        afterNarration = false;
         if (this.toolRefusal) this.spokeAfterRefusal = true;
         collected += chunk;
         prevChunk?.(chunk);

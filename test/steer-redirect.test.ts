@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { addLineupRow, applyChildIdleSync, emptyLineup, LINEUP_FINISHED_NOTICE, lineupJoinHasActionableRow, lineupJoinParentIsLive, maybeEnqueueLineupJoin, shouldJoinAfterChildSettle } from "../src/lib/lineup";
-import { applyStreamQueues } from "../src/lib/stream-commit";
+import { applyStreamQueues, takeTurnTail } from "../src/lib/stream-commit";
 import { workPopState } from "../src/lib/turns";
 import type { Session } from "../src/lib/types";
 import { shouldIgnoreRedirectedCancel } from "../src/lib/vendor-send";
@@ -173,4 +173,25 @@ test("cancelling one worker does not join or say the wave finished", () => {
     false,
   );
   assert.ok(!cancelParent?.messages.some((message) => message.text === LINEUP_FINISHED_NOTICE));
+});
+
+test("a redirect between frames finishes the old text and thought without seeding the next prompt", () => {
+  const prior = { id: "chat", messages: [
+    { id: "old", role: "assistant", text: "Start herbs", createdAt: 1 },
+  ] } as Session;
+  const buffers = {
+    chunkQueue: { chat: " in", other: "keep" }, chunkTextModes: { chat: "delta" as const },
+    thoughtQueue: { chat: "old reasoning" }, thoughtTextModes: { chat: "delta" as const },
+  };
+  const finish = takeTurnTail("chat", "old", buffers);
+  assert.deepEqual(buffers, { chunkQueue: { other: "keep" }, chunkTextModes: {}, thoughtQueue: {}, thoughtTextModes: {} });
+  buffers.chunkQueue.chat = "47";
+  const messages = finish(prior);
+  assert.equal(messages[0].text, "Start herbs in");
+  assert.equal(messages.at(-1)?.text, "old reasoning");
+  assert.deepEqual(finish(prior).map(row => row.text), messages.map(row => row.text));
+  const next = { ...prior, messages: [...messages, { id: "new", role: "assistant" as const, text: "", createdAt: 3 }] };
+  const result = applyStreamQueues({ ...buffers, sessions: [next], assistantIdFor: () => "new" });
+  assert.equal(result.sessions[0].messages.at(-1)?.text, "47");
+  assert.deepEqual(result.chunkQueue, { other: "keep" });
 });

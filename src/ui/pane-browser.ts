@@ -37,7 +37,8 @@ export function isBrowserWeb(id: string): boolean {
 
 // Keep draft addresses local to this renderer. Typing never publishes a store update.
 const addresses = new Map<string, string>();
-let undo: { page: BrowserPage; index: number; address: string } | null = null;
+type Undo = { page: BrowserPage; index: number; address: string };
+let undo: Undo | null = null;
 let startSerial = 0;
 
 export function readStartAddress(id: string) {
@@ -177,7 +178,7 @@ export function closeBrowser() {
 // A chat switch releases heavy pages. Keep a small renderer-only list of
 // inert tabs so returning to a draft never navigates or starts a process.
 type StoredTabs = Pick<Snap, "pages" | "hidden" | "activeId"> & {
-  drafts: Map<string, string>; undo: typeof undo; serial: number;
+  drafts: Map<string, string>; undo: Undo | null; serial: number;
 };
 const savedTabs = new Map<string, StoredTabs>();
 

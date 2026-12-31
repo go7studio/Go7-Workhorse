@@ -5,6 +5,26 @@ import { browserDebugSnap, closeBrowser, closeBrowserPage, isBrowserStart, openN
   requestBrowserWidth, selectBrowserPage, setBrowserMenu, undoBrowserClose } from "./pane-browser";
 import { readBrowserWidth } from "./WorkshopRail";
 
+// A hidden window can retain detached elements even when the visible count
+// has settled. Keep only weak samples from the Dev probes. A survivor may
+// simply be waiting for the next collection, so this is a trend, not a leak verdict.
+function elementSamples() {
+  const seen = new WeakSet<Element>();
+  const recent: WeakRef<Element>[] = [];
+  return (element?: Element | null) => {
+    if (element && !seen.has(element)) {
+      seen.add(element);
+      recent.push(new WeakRef(element));
+      if (recent.length > 128) recent.shift();
+    }
+    return recent.filter(ref => ref.deref()?.isConnected === false).length;
+  };
+}
+
+const tabSamples = elementSamples();
+const settingsSamples = elementSamples();
+const transcriptSamples = elementSamples();
+
 /** Dev bridge only. Exercise the same tab actions as the rail and inspect the committed DOM.
  * No arbitrary selectors, input dispatch, chat text, paths or web navigation. */
 export function tabProbe(message: string, session: string | null | undefined, covered: boolean) {
@@ -67,6 +87,8 @@ export function tabProbe(message: string, session: string | null | undefined, co
     addressVisible: Boolean(address?.getClientRects().length),
     commitMs: performance.now() - started,
     nodes: document.getElementsByTagName("*").length,
+    detachedTabs: tabSamples(active), detachedSettings: settingsSamples(),
+    detachedThreads: transcriptSamples(document.querySelector(".transcript")),
     heapBytes: (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize,
     dpr: window.devicePixelRatio, width: window.innerWidth, height: window.innerHeight,
   };
@@ -115,6 +137,7 @@ export function streamProbe(chat?: import("../lib/types").Session) {
 export function inspectDesk(state: import("../lib/types").AppState) {
   const chat = state.sessions.find(item => item.id === state.activeSessionId);
   const settings = document.querySelector(".settings-full");
+  settingsSamples(settings);
   const transcript = document.querySelector(".transcript");
   const turns = [...document.querySelectorAll<HTMLElement>("[data-turn-id]")];
   const target = document.querySelector<HTMLElement>("[data-search-hit]");

@@ -324,6 +324,10 @@ if (traceSync && runtimeIdentity.install === "development" && isInstalledDevExe(
 }
 delete process.env.WORKHORSE_SAMPLE_STARTUP;
 
+// Chromium otherwise rounds the renderer's heap to coarse buckets. Limit
+// precision to the opt-in background test window on the installed Dev app.
+if (traceSync && devCaptureDir) app.commandLine.appendSwitch("enable-precise-memory-info");
+
 function bootStep<T>(name: string, run: () => T): T {
   if (!traceSync) return run();
   const start = performance.now();

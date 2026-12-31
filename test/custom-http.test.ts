@@ -1957,8 +1957,10 @@ test("Custom is wired through Settings store and IPC", () => {
   assert.doesNotMatch(preview, /customPrompt/);
   assert.match(store, /installCustomBot/);
   assert.match(store, /mode === "bots"/);
-  const mcpSave = store.slice(store.indexOf("const setMcpServers"), store.indexOf("const probeMcpServer"));
+  const mcpSave = store.slice(store.indexOf("const saveToolSettings"), store.indexOf("const probeMcpServer"));
   assert.match(mcpSave, /useCallback\(async/);
+  assert.match(mcpSave, /saveToolSettings\("mcpServers", servers\)/);
+  assert.match(mcpSave, /await confirmSettingWrite/);
   assert.match(mcpSave, /clearTimeout\(persistTimer\.current\)/);
   assert.ok(mcpSave.indexOf("clearTimeout(persistTimer.current)") < mcpSave.indexOf("await window.workhorse.saveState"));
   assert.match(mcpSave, /await window\.workhorse\.saveState/);

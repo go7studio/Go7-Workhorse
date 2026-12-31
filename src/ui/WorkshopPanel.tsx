@@ -26,6 +26,7 @@ export function WorkshopPanel({
   const { packs: live } = useWorkshopLive();
   const [installed, setInstalled] = useState<PackListing[]>([]);
   const [listed, setListed] = useState(false);
+  const [notice, setNotice] = useState("");
 
   const reload = useCallback(() => {
     const run = window.workhorse?.workshopList;
@@ -63,9 +64,10 @@ export function WorkshopPanel({
     const packs = settingsWorkshop.packs.map((pack) =>
       pack.id === id ? { ...pack, on: false, sources: [] as string[] } : pack,
     );
+    setNotice("");
     void updateWorkshop({ packs }).then(() => {
       if (!packs.some((pack) => pack.on)) void window.workhorse?.workshopCloseBreakout?.();
-    });
+    }).catch(() => setNotice("Could not confirm the Workshop change. Check Settings."));
   };
 
   const liveById = new Map(live.map((pack) => [pack.id, pack]));
@@ -87,6 +89,7 @@ export function WorkshopPanel({
         </div>
       </div>
       <div className="workshop-panel-body">
+        {notice && <p className="row-meta" role="status">{notice}</p>}
         {shown.map((id) => {
           const pack = liveById.get(id);
           const name = pack?.name ?? nameById.get(id) ?? id;

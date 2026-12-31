@@ -258,7 +258,7 @@ export function WorkshopBlock({
       setNote("Workshop runs in the Workhorse desktop window.");
       return;
     }
-    void run().then(setPacks);
+    void run().then(setPacks).catch(() => setNote("Could not load installed packs. Try again."));
   }, []);
 
   const { dropWorkshopPackFromChats, updateWorkshop } = store;
@@ -294,7 +294,7 @@ export function WorkshopBlock({
           setNote("Yanked from catalog — turned Off.");
         }
       }
-    });
+    }).catch(() => setNote("Workshop could not confirm the catalog update. Try again."));
   }, [dropWorkshopPackFromChats, updateWorkshop]);
 
   useEffect(() => {
@@ -340,6 +340,8 @@ export function WorkshopBlock({
     setBusy(true);
     try {
       await work();
+    } catch {
+      setNote("Workshop could not confirm the change. Check the pack and try again.");
     } finally {
       setBusy(false);
     }

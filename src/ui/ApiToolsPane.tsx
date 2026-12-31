@@ -209,10 +209,24 @@ export function ApiToolsPane() {
       setNote(`${config.name} saved.`);
       setNoteOk(true);
     } catch {
-      setNote("Could not confirm the save. Check your settings and try again.");
+      setEditor(current => current === editor ? { ...current, editingId: config.id } : current);
+      setNote("The change is active here, but saving was not confirmed. Try Save again.");
       setNoteOk(false);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const updateList = async (next: ApiToolConfig[], message: string) => {
+    setNote("");
+    try {
+      await store.setApiTools(next);
+      setConfirmDeleteId(null);
+      setNote(message);
+      setNoteOk(true);
+    } catch {
+      setNote("Could not confirm the tool change. Check the list and try again.");
+      setNoteOk(false);
     }
   };
 
@@ -561,10 +575,11 @@ export function ApiToolsPane() {
                     className="tiny"
                     type="button"
                     onClick={() =>
-                      void store.setApiTools(
+                      void updateList(
                         tools.map((item) =>
                           item.id === tool.id ? { ...item, enabled: item.enabled !== false ? false : true } : item,
                         ),
+                        tool.name + (tool.enabled === false ? " enabled." : " disabled."),
                       )
                     }
                   >
@@ -594,10 +609,7 @@ export function ApiToolsPane() {
                       className="tiny danger"
                       type="button"
                       onClick={() => {
-                        void store.setApiTools(tools.filter((item) => item.id !== tool.id));
-                        setConfirmDeleteId(null);
-                        setNote(`${tool.name} deleted.`);
-                        setNoteOk(true);
+                        void updateList(tools.filter(item => item.id !== tool.id), tool.name + " deleted.");
                       }}
                     >
                       Delete for good

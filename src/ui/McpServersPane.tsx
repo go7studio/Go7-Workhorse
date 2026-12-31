@@ -155,9 +155,22 @@ export function McpServersPane() {
       setEditor(null);
       setNote(`${name} saved.`);
     } catch {
-      setNote("Workhorse could not save this MCP server.");
+      setEditor(current => current === editor ? { ...current, originalName: name } : current);
+      setNote("The change is active here, but saving was not confirmed. Try Save again.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const updateList = async (next: McpServerConfig[], message: string) => {
+    leaveProbe();
+    setNote("");
+    try {
+      await store.setMcpServers(next);
+      setConfirmDelete(null);
+      setNote(message);
+    } catch {
+      setNote("Could not confirm the server change. Check the list and try again.");
     }
   };
 
@@ -316,13 +329,18 @@ export function McpServersPane() {
                   <span className="row-meta">{server.enabled === false ? "Off" : "On"} · {target} · {tools}</span>
                 </div>
                 <div className="actions">
-                  <button className="tiny" type="button" onClick={() => { leaveProbe(); void store.setMcpServers(servers.map((item) => item.name === server.name ? { ...item, enabled: item.enabled !== false ? false : undefined } : item)); }}>
+                  <button className="tiny" type="button" onClick={() => void updateList(
+                    servers.map(item => item.name === server.name ? { ...item, enabled: server.enabled === false ? undefined : false } : item),
+                    server.name + (server.enabled === false ? " enabled." : " disabled."),
+                  )}>
                     {server.enabled === false ? "Enable" : "Disable"}
                   </button>
                   <button className="tiny" type="button" disabled={probing === server.name} onClick={() => void probe(server)}>{probing === server.name ? "Testing…" : "Test"}</button>
                   <button className="tiny" type="button" onClick={() => { leaveProbe(); setEditor(editorFor(server)); setNote(""); }}>Edit</button>
                   {confirmDelete === server.name ? (
-                    <button className="tiny danger" type="button" onClick={() => { leaveProbe(); void store.setMcpServers(servers.filter((item) => item.name !== server.name)); setConfirmDelete(null); setNote(`${server.name} deleted.`); }}>Delete for good</button>
+                    <button className="tiny danger" type="button" onClick={() =>
+                      void updateList(servers.filter(item => item.name !== server.name), server.name + " deleted.")
+                    }>Delete for good</button>
                   ) : (
                     <button className="tiny" type="button" onClick={() => { leaveProbe(); setConfirmDelete(server.name); }}>Delete</button>
                   )}

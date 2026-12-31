@@ -509,6 +509,34 @@ await scenario(async () => {
   desk.settings.localCompute.hosts = [];
 });
 
+await scenario(async () => {
+  const view = form(McpServersPane);
+  desk.settings.mcpServers = [];
+  let accepted = false;
+  desk.setMcpServers = async servers => {
+    desk.settings.mcpServers = servers;
+    if (!accepted) throw Error("save refused");
+  };
+  openForm(view(), "Add server", view, "Save");
+  edit(view, v => field(v, "codebase-memory"), "retry");
+  edit(view, v => field(v, "codebase-memory-mcp"), "fixture-command");
+  edit(view, v => checksIn(v)[1], true);
+  const save = text(view(), "Save");
+  save.props.onClick();
+  await tick();
+  check(save, "keeps input and distinguishes an unconfirmed save", () => {
+    assert.match(view().html, /saving was not confirmed/i);
+    assert.equal(field(view(), "codebase-memory").props.value, "retry");
+  });
+  accepted = true;
+  text(view(), "Save").props.onClick();
+  await tick();
+  check(save, "retry persists exactly one record", () => {
+    assert.match(view().html, /retry saved/);
+    assert.equal(desk.settings.mcpServers.length, 1);
+  });
+  desk.settings.mcpServers = [];
+});
 
 
 

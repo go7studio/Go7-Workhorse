@@ -147,3 +147,18 @@ export function hotSavePayload(input: {
   }
   return { body, sent, sentUsage: input.state.usage, hot };
 }
+
+/**
+ * A replaced snapshot gets a negative acknowledgement even if a newer
+ * snapshot is already in flight. Retry once from the latest desk, only if
+ * it still carries this setting. Never replay the caller's older desk.
+ */
+export async function confirmSettingWrite<T>(
+  expected: T, current: () => T, submit: () => Promise<{ written: boolean } | void>,
+): Promise<void> {
+  for (let attempt = 0; attempt < 2 && current() === expected; attempt++) {
+    const result = await submit();
+    if (result?.written && current() === expected) return;
+  }
+  throw new Error("Settings save not confirmed.");
+}

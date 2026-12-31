@@ -89,7 +89,7 @@ import { userIdsFromMessage } from "./rewind-checkpoint";
 import { settledWorkers, workerJustSettled } from "./worker-settled";
 import { foldersToCount, leftInFolderNote, workerLabel } from "./worker-folders";
 import { createDeleteLane } from "./delete-lane";
-import { deskPersistBodyEqual, hotSavePayload, persistDelayMs } from "./desk-persist";
+import { confirmSettingWrite, deskPersistBodyEqual, hotSavePayload, persistDelayMs } from "./desk-persist";
 import { restoredPanel } from "./restored-panel";
 import { matchesTranscript, releaseTranscripts, viewTranscript, mergeTranscriptRows, normalizeRetentionDays, transcriptFetchPlan, transcriptStillOnDisk, transcriptTailStaysInline } from "./transcript-sidecar";
 import { autoTitleForSend, firstUserText, suggestedTitleForSession, titleAcceptsVendor } from "./titles";
@@ -2965,29 +2965,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
-  const setMcpServers = useCallback(async (servers: McpServerConfig[]) => {
+  const saveToolSettings = useCallback(async <K extends "apiTools" | "mcpServers" | "workshop",>(key: K, value: AppState["settings"][K]) => {
     const current = stateRef.current;
-    const next = {
-      ...current,
-      settings: { ...current.settings, mcpServers: servers },
-    };
+    const next = { ...current, settings: { ...current.settings, [key]: value } };
     stateRef.current = next;
     setState(next);
     if (persistTimer.current) {
       window.clearTimeout(persistTimer.current);
       persistTimer.current = null;
     }
-    if (!window.workhorse?.saveState) return;
-    const saved = storedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
-    await window.workhorse.saveState({
-      ...next,
-      sessions: saved,
-      activeSessionId:
-        next.activeSessionId && saved.some((session) => session.id === next.activeSessionId)
-          ? next.activeSessionId
-          : null,
+    await confirmSettingWrite(next.settings[key], () => stateRef.current.settings[key], async () => {
+      const latest = stateRef.current;
+      const saved = storedChats(applyComposerDrafts(latest.sessions, composerDraftsRef.current));
+      if (!window.workhorse?.saveState) return;
+      const result = await window.workhorse.saveState({
+        ...latest,
+        sessions: saved,
+        activeSessionId: saved.some(row => row.id === latest.activeSessionId) ? latest.activeSessionId : null,
+      });
+      if (result?.reset) {
+        persistSentRefs.current = new Map();
+        persistSentUsageRef.current = undefined;
+      }
+      return result;
     });
   }, []);
+
+  const setMcpServers = useCallback(async (servers: McpServerConfig[]) => {
+    await saveToolSettings("mcpServers", servers);
+  }, [saveToolSettings]);
 
   const probeMcpServer = useCallback(async (serverName: string) => {
     if (!window.workhorse?.probeMcpServer) {
@@ -2997,28 +3003,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setApiTools = useCallback(async (tools: import("./types").ApiToolConfig[]) => {
-    const current = stateRef.current;
-    const next = {
-      ...current,
-      settings: { ...current.settings, apiTools: tools },
-    };
-    stateRef.current = next;
-    setState(next);
-    if (persistTimer.current) {
-      window.clearTimeout(persistTimer.current);
-      persistTimer.current = null;
-    }
-    if (!window.workhorse?.saveState) return;
-    const saved = storedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
-    await window.workhorse.saveState({
-      ...next,
-      sessions: saved,
-      activeSessionId:
-        next.activeSessionId && saved.some((session) => session.id === next.activeSessionId)
-          ? next.activeSessionId
-          : null,
-    });
-  }, []);
+    await saveToolSettings("apiTools", tools);
+  }, [saveToolSettings]);
 
   const testApiTool = useCallback(async (tool: import("./types").ApiToolConfig) => {
     if (!window.workhorse?.testApiTool) {
@@ -12155,31 +12141,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateWorkshop = useCallback(async (settings: WorkshopSettings) => {
-    const current = stateRef.current;
-    const next = {
-      ...current,
-      settings: {
-        ...current.settings,
-        workshop: normalizeWorkshopSettings(settings),
-      },
-    };
-    stateRef.current = next;
-    setState(next);
-    if (persistTimer.current) {
-      window.clearTimeout(persistTimer.current);
-      persistTimer.current = null;
-    }
-    if (!window.workhorse?.saveState) return;
-    const saved = storedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
-    await window.workhorse.saveState({
-      ...next,
-      sessions: saved,
-      activeSessionId:
-        next.activeSessionId && saved.some((session) => session.id === next.activeSessionId)
-          ? next.activeSessionId
-          : null,
-    });
-  }, []);
+    await saveToolSettings("workshop", normalizeWorkshopSettings(settings));
+  }, [saveToolSettings]);
 
   const setSessionWorkshopPacks = useCallback((sessionId: string, packIds: string[]) => {
     const ids = normalizeWorkshopPackIds(packIds) ?? [];

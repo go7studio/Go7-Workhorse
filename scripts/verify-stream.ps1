@@ -7,6 +7,7 @@ param(
   [string] $Bot = '',
   [switch] $ReadTool,
   [switch] $Mission,
+  [ValidateNotNullOrEmpty()][string] $RestoreMission,
   [switch] $RevealWork,
   [switch] $Capture,
   [ValidateRange(20,600)][int] $TimeoutSeconds = 300
@@ -17,7 +18,8 @@ if (!(Test-Path -LiteralPath $Folder -PathType Container) -or (Get-ChildItem -Li
   throw 'Use an empty test directory.'
 }
 if (!$Bot -and $Model -ne 'grok-4.7') { throw 'Name the connected custom bot.' }
-if ($Mission -and ($ReadTool -or $RevealWork -or $Bot -or $Model -ne 'grok-4.7')) { throw 'Mission requires Grok 4.7 and no other test.' }
+if ($Mission -and $RestoreMission) { throw "Choose one mission operation." }
+if (($Mission -or $RestoreMission) -and ($ReadTool -or $RevealWork -or $Bot -or $Model -ne 'grok-4.7')) { throw 'Mission requires Grok 4.7 and no other test.' }
 $exe = "$env:LOCALAPPDATA\Programs\Go7 Workhorse Dev\Go7 Workhorse.exe"
 $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
 $record = Get-Content -Raw -LiteralPath "$env:APPDATA\Go7 Workhorse Dev\workhorse-bridge.json" | ConvertFrom-Json
@@ -40,6 +42,11 @@ function Get-StreamSample {
 }
 $old = Invoke-StreamCheck @{action='browser-add';name='probe';message='read'}
 if ($old.pages.Count -or !$old.session -or (Get-StreamSample).status -ne 'idle') { throw 'Start on an idle, empty pane.' }
+if ($RestoreMission) {
+  . (Join-Path $PSScriptRoot 'verify-mission.ps1')
+  Test-MissionRestore $RestoreMission
+  return
+}
 $provider = if ($Bot) { 'custom' } else { 'grok' }
 $name = 'Desk check ' + [guid]::NewGuid().ToString('N').Substring(0,8)
 $project = Invoke-StreamCheck @{action='create-project'; name=$name; folder=(Resolve-Path -LiteralPath $Folder).Path}

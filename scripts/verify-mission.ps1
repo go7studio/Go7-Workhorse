@@ -10,6 +10,7 @@ function Invoke-MissionCheck([Parameter(Mandatory)][string] $ParentId) {
   }
   $inspector = @{action='browser-add'; name='probe'; message='inspect'}
   $passed = $false
+  $fingerprint=$null
   $lastPaint = -21000
   try {
     $null = Invoke-StreamCheck @{action='browser-add';name='probe';message='mission-on';chat=$ParentId}
@@ -96,9 +97,55 @@ function Invoke-MissionCheck([Parameter(Mandatory)][string] $ParentId) {
       if (!$pass.meterMatches) { throw 'Expected one Grok turn and matching worker usage.' }
       $previous=$receipt.childSessionId
     }
+    $fingerprint=Get-MissionFingerprint $state $parent
     $passed=$true
   } finally {
-    [ordered]@{version=$version;model=$Model;passed=$passed;passes=$passes} |
+    [ordered]@{version=$version;model=$Model;passed=$passed;passes=$passes;fingerprint=$fingerprint;started=$main.StartTime.ToUniversalTime().Ticks.ToString()} |
       ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $OutputPath -Encoding utf8
   }
+}
+
+# Compare opaque fingerprints of the exact parent, mission, workers and usage receipts.
+function Get-MissionFingerprint($State, $Parent) {
+  $workers=@($State.sessions | Where-Object parentId -CEQ $Parent.id | Sort-Object id)
+  $bills=@($State.usage | Where-Object { $_.sessionId -cin @($Parent.id)+@($workers.id) } | Sort-Object id)
+  $keys=@($Parent.id, $Parent.lineup.mission.id) + @($workers.id) + @($bills.id)
+  return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($keys -join '|'))))
+}
+
+function Test-MissionRestore([string] $Report) {
+  $before=Get-Content -Raw -LiteralPath $Report | ConvertFrom-Json
+  $started=$main.StartTime.ToUniversalTime().Ticks.ToString()
+  if (!$before.passed -or !$before.fingerprint -or $before.started -eq $started) {
+    throw 'Use a successful mission report from before an ordinary Dev restart.'
+  }
+  $state=Get-Content -LiteralPath "$env:APPDATA\Go7 Workhorse Dev\workhorse-state.json" -Raw | ConvertFrom-Json -Depth 100
+  $path=(Resolve-Path -LiteralPath $Folder).Path
+  $projects=@($state.projects | Where-Object { $_.name -match '^Desk check [0-9a-f]{8}$' -and $_.folders.path -contains $path })
+  $parents=@($state.sessions | Where-Object { $_.projectId -ceq $projects[0].id -and !$_.parentId })
+  if ($projects.Count -ne 1 -or $parents.Count -ne 1) { throw 'Expected one check project and a stored parent.' }
+  $parent=$parents[0]
+  if ((Get-MissionFingerprint $state $parent) -cne $before.fingerprint) { throw 'A parent, worker or receipt changed.' }
+  $workers=@($state.sessions | Where-Object parentId -CEQ $parent.id | Sort-Object { $_.agentRun.mission.iteration })
+  $selected=Invoke-StreamCheck @{action='select-chat';name='fast';chat=$parent.id}
+  $until=[datetime]::UtcNow.AddSeconds(5)
+  do {
+    $desk=Invoke-StreamCheck @{action='browser-add';name='probe';message='inspect'}
+    if ($desk.session -cne $parent.id) { throw 'Wrong active chat.' }
+    if ($desk.progressVisible) { break }
+    Start-Sleep -Milliseconds 180
+  } while ([datetime]::UtcNow -lt $until)
+  $checks=[ordered]@{
+    sameRecords=$true
+    noDraft=(!$parent.composerDraft -and !($parent.messages | Where-Object role -eq 'user'))
+    linked=($workers.Count -eq 2 -and $workers[0].agentRun.mission.iteration -eq 1 -and
+      $workers[1].agentRun.mission.iteration -eq 2 -and $workers[1].agentRun.mission.previousWorkerIds -ccontains $workers[0].id)
+    completed=($desk.workers.Count -eq 2 -and !($desk.workers | Where-Object run -ne 'completed'))
+    progress=($selected.sessionId -ceq $parent.id -and $desk.progressVisible -and !$desk.clipped -and
+      $desk.phase -eq 'review' -and $desk.progress -like '*Pass 2 of 2*1 of 1 complete*')
+    mode=($desk.mission -and $desk.chip -and $desk.cap -eq 50000)
+  }
+  $passed=($checks.Values -notcontains $false)
+  [ordered]@{version=$version;passed=$passed;checks=$checks} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $OutputPath -Encoding utf8
+  if (!$passed) { throw 'Restored mission failed a check.' }
 }

@@ -185,8 +185,16 @@ Link. The second pass reviews the first. Use fresh paths.
 Both workers must return the expected result and stay linked to the
 same manifest on disk. Each pass must be visibly active and then complete.
 The script checks that the first pass stays out of the second denominator.
-It does not restart the window. Repeat the persistence check after an
-ordinary restart and verify the same two workers are present exactly once.
+It compares each worker meter with its stored Grok usage row. After an
+ordinary Dev restart, run this check on the same folder and report.
+
+```powershell
+./scripts/verify-stream.ps1 -Model grok-4.7 -Folder $emptyFolder -RestoreMission $mission -OutputPath $restored
+```
+
+The restore check sends no prompt. It compares the exact parent, worker,
+mission and usage record identities via a fingerprint, then reopens the
+parent and checks its progress, cap, mission mode and worker states.
 
 For a manual pass, start from a new test chat. Confirm the Mission chip and both optional
 spending ceilings against the stored settings. Run a bounded, read-only

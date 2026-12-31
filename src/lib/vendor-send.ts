@@ -5,6 +5,7 @@ import {
   applyGoalCommand,
   applyGrokGoalMirror,
   goalVendorPrompt,
+  goalDisplay,
   isWorkhorseGoalControl,
   isWorkhorseGoalIntent,
   parseGoalInput,
@@ -19,6 +20,7 @@ export type VendorSendPrep = {
   haltVendor: boolean;
   applyDeskGoal: boolean;
   skipVendor: boolean;
+  localReply?: string;
   /** Set when the slash names a skill that is not installed. The send stops. */
   error?: string;
 };
@@ -82,11 +84,16 @@ export function prepareVendorSend(input: {
       return { vendorText: text, haltVendor: true, applyDeskGoal: true, skipVendor: true };
     }
     if (deskGoal.action === "view") {
-      return { vendorText: text, haltVendor: false, applyDeskGoal: false, skipVendor: true };
+      const view = goalDisplay(input.goal);
+      const localReply = view
+        ? [view.status === "active" ? view.title + " active" : view.title, view.objective].join(" · ")
+        : "No Workhorse goal or loop is set.";
+      return { vendorText: text, haltVendor: false, applyDeskGoal: false, skipVendor: true, localReply };
     }
     const nextGoal = applyGoalCommand(input.goal, text);
     if (!nextGoal || (deskGoal.action !== "set" && deskGoal.action !== "resume")) {
-      return { vendorText: text, haltVendor: false, applyDeskGoal: true, skipVendor: true };
+      return { vendorText: text, haltVendor: false, applyDeskGoal: false, skipVendor: true,
+        localReply: "No Workhorse goal or loop is set." };
     }
     return {
       vendorText: goalVendorPrompt(nextGoal, deskGoal.action),

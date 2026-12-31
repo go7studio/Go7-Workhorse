@@ -3383,13 +3383,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       goal: liveSession?.goal,
       match,
     });
-    if (prep.error && prep.skipVendor) {
+    // A local status query must not open a vendor turn. Pause and clear
+    // still use the halt path below to stop any active work.
+    if (prep.skipVendor && !prep.haltVendor) {
       const sessionId = liveSession?.id;
       if (!sessionId) return;
-      const note = prep.error;
+      const note = prep.error ?? prep.localReply ?? "Command unavailable.";
       setState((current) => ({
         ...current,
-        sessions: current.sessions.map((item) =>
+        sessions: (prep.localReply ? appendUserMessage(current.sessions, sessionId, originalText) : current.sessions).map((item) =>
           item.id === sessionId
             ? {
                 ...item,

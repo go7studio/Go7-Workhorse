@@ -167,85 +167,64 @@ export function offloadChatImage(image: ChatImage, userData: string): ChatImage 
   }
 }
 
+/** Replace just the rows whose attachments need storage. Keep untouched
+ * arrays by identity so saving one upload cannot clone all chat history. */
+function mapChanged<T>(items: T[], map: (item: T) => T): T[] {
+  let next: T[] | undefined;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    const result = map(item);
+    if (result === item) continue;
+    next ??= items.slice();
+    next[i] = result;
+  }
+  return next ?? items;
+}
+
 function mapSessionImages(session: Record<string, unknown>, userData: string): Record<string, unknown> {
+  const move = (image: unknown) => attachmentMightMove(image, userData)
+    ? offloadChatImage(image as ChatImage, userData)
+    : image;
   const messages = Array.isArray(session.messages)
-    ? session.messages.map((message) => {
-        if (!message || typeof message !== "object" || Array.isArray(message)) return message;
-        const row = message as Record<string, unknown>;
-        if (!Array.isArray(row.images)) return row;
-        return {
-          ...row,
-          images: row.images.map((image) =>
-            image && typeof image === "object" ? offloadChatImage(image as ChatImage, userData) : image,
-          ),
-        };
+    ? mapChanged(session.messages, message => {
+        if (!message || typeof message !== "object" || Array.isArray(message) || !Array.isArray(message.images)) return message;
+        const images = mapChanged(message.images, move);
+        return images === message.images ? message : { ...message, images };
       })
     : session.messages;
   const composerImages = Array.isArray(session.composerImages)
-    ? session.composerImages.map((image) =>
-        image && typeof image === "object" ? offloadChatImage(image as ChatImage, userData) : image,
-      )
+    ? mapChanged(session.composerImages, move)
     : session.composerImages;
+  if (messages === session.messages && composerImages === session.composerImages) return session;
   return { ...session, messages, composerImages };
 }
 
 /** True when offload would copy bytes out and clear or retarget the row. */
 function attachmentMightMove(image: unknown, userData: string): boolean {
   if (!image || typeof image !== "object") return false;
-  const row = image as { kind?: unknown; data?: unknown; sourcePath?: unknown; derivedImages?: unknown };
+  const row = image as { kind?: unknown; directory?: unknown; data?: unknown; sourcePath?: unknown; derivedImages?: unknown };
   if (Array.isArray(row.derivedImages)) {
     for (const derived of row.derivedImages) {
       if (attachmentMightMove(derived, userData)) return true;
     }
   }
   if (typeof row.data === "string" && stripDataUrl(row.data).length > 0) return true;
-  if (row.kind === "file" || row.kind === "video") return false;
+  if (row.directory || row.kind === "file" || row.kind === "video") return false;
   const source = typeof row.sourcePath === "string" ? row.sourcePath.trim() : "";
   return source.length > 0 && !insideDir(attachmentsDir(userData), source);
 }
 
-function snapshotMightOffloadAttachments(state: object, userData: string): boolean {
-  if (!userData.trim()) return false;
-  const sessions = (state as { sessions?: unknown }).sessions;
-  if (!Array.isArray(sessions)) return false;
-  for (const session of sessions) {
-    if (!session || typeof session !== "object" || Array.isArray(session)) continue;
-    const row = session as { messages?: unknown; composerImages?: unknown };
-    if (Array.isArray(row.composerImages)) {
-      for (const image of row.composerImages) {
-        if (attachmentMightMove(image, userData)) return true;
-      }
-    }
-    if (!Array.isArray(row.messages)) continue;
-    for (const message of row.messages) {
-      if (!message || typeof message !== "object" || Array.isArray(message)) continue;
-      const images = (message as { images?: unknown }).images;
-      if (!Array.isArray(images)) continue;
-      for (const image of images) {
-        if (attachmentMightMove(image, userData)) return true;
-      }
-    }
-  }
-  return false;
-}
-
-/**
- * Move inlined attachment bytes into userData/attachments. Fail closed: keep data if the write fails.
- *
- * The clone is the whole snapshot. A chat with thousands of messages and no
- * inline bytes was paying that copy on every save. When nothing would move,
- * the same object comes back.
- */
+/** A failed write leaves the original bytes available for a later retry. */
 export function offloadStateAttachments<T>(state: T, userData: string): T {
-  if (!state || typeof state !== "object") return state;
-  if (!snapshotMightOffloadAttachments(state, userData)) return state;
-  const next = structuredClone(state) as T & { sessions?: unknown };
-  next.sessions = (next.sessions as unknown[]).map((session) =>
+  if (!state || typeof state !== "object" || !userData.trim()) return state;
+  const source = (state as { sessions?: unknown }).sessions;
+  if (!Array.isArray(source)) return state;
+  const sessions = mapChanged(source, session =>
     session && typeof session === "object" && !Array.isArray(session)
       ? mapSessionImages(session as Record<string, unknown>, userData)
       : session,
   );
-  return next;
+  return sessions === source ? state : { ...state, sessions };
 }
 
 /**

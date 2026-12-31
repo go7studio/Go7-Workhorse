@@ -1195,6 +1195,7 @@ function CustomBotDetail({
   const bot = store.settings.customBots.find((item) => item.id === botId);
   const [probeNote, setProbeNote] = useState("");
   const [probing, setProbing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   if (!bot) return null;
   const live = customBotEnabled(bot);
   return (
@@ -1209,12 +1210,14 @@ function CustomBotDetail({
             className="tiny"
             type="button"
             onClick={() => {
+              if (!confirmDelete) { setConfirmDelete(true); return; }
               store.deleteCustomBot(bot.id);
               onGone();
             }}
           >
-            Delete
+            {confirmDelete ? "Delete bot for good" : "Delete"}
           </button>
+          {confirmDelete && <button type="button" className="tiny" onClick={() => setConfirmDelete(false)}>Cancel</button>}
         </div>
       </div>
 
@@ -1280,10 +1283,10 @@ function CustomBotDetail({
           disabled={probing}
           onClick={() => {
             setProbing(true);
-            void store.probeCustomBot(bot.id).then((result) => {
-              setProbeNote(result.message);
-              setProbing(false);
-            });
+            void store.probeCustomBot(bot.id).then(
+              result => setProbeNote(result.message),
+              () => setProbeNote("Could not test the connection. Try again."),
+            ).finally(() => setProbing(false));
           }}
         >
           Test API

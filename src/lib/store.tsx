@@ -148,7 +148,7 @@ import {
   customEndpoint,
   draftReady,
   EMPTY_CUSTOM_DRAFT,
-  normalizeCustomModelList,
+  checkCustomConnection,
 } from "./custom-bots";
 import { customSlotDrops, deskAfterCustomBotDeleted, deskAfterCustomBotEnabled } from "./custom-slot";
 import {
@@ -11541,48 +11541,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const probeCustomDraft = useCallback(async () => {
     const draft = stateRef.current.settings.llms.custom;
     if (!window.workhorse?.probeCustom) return { ok: false, message: "Restart Workhorse to test this API." };
-    const result = await window.workhorse.probeCustom({
-      baseUrl: draft.baseUrl,
-      apiKey: draft.apiKey,
-      model: draft.model,
-      api: draft.api,
+    const current = () => stateRef.current.settings.llms.custom === draft;
+    const { result, discovered } = await checkCustomConnection(draft, current, window.workhorse);
+    if (!current()) return { ok: false, message: "The connection changed. Test the current settings again." };
+    setState(state => {
+      if (state.settings.llms.custom !== draft) return state;
+      const custom = {
+        ...draft,
+        tested: result.ok,
+        contextWindow: result.contextWindow ?? draft.contextWindow,
+        api: result.api ?? draft.api,
+        model: result.model ?? draft.model,
+        ...(discovered ? { discovered } : {}),
+      };
+      return { ...state, settings: { ...state.settings, llms: { ...state.settings.llms, custom } } };
     });
-    // Ask the provider what it serves. Synthetic sells many models behind one
-    // key and one quota, and typing one id by hand made each its own bot —
-    // which draws one leftover ring per bot from a single shared pool.
-    //
-    // This is the offer, not the choice. The owner ticks what they want; a
-    // chat should never reach a model nobody approved. A provider that
-    // publishes no /models simply keeps the id that was typed.
-    const listed = result.ok && window.workhorse?.customModels
-      ? await window.workhorse.customModels({ baseUrl: draft.baseUrl, apiKey: draft.apiKey }).catch(() => [])
-      : [];
-    const discovered = normalizeCustomModelList(listed);
-    setState((current) => ({
-      ...current,
-      settings: {
-        ...current.settings,
-        llms: {
-          ...current.settings.llms,
-          custom: {
-            ...current.settings.llms.custom,
-            tested: result.ok,
-            contextWindow: result.contextWindow ?? current.settings.llms.custom.contextWindow,
-            api: result.api ?? current.settings.llms.custom.api,
-            model: result.model ?? current.settings.llms.custom.model,
-            ...(discovered ? { discovered } : {}),
-          },
-        },
-      },
-    }));
-    const offered = discovered ? discovered.filter((id) => id !== (result.model ?? draft.model)).length : 0;
-    return {
-      ok: result.ok,
-      message:
-        offered > 0
-          ? `${result.message} This key also serves ${offered} other model${offered === 1 ? "" : "s"} — tick the ones you want.`
-          : result.message,
-    };
+    return { ok: result.ok, message: result.message };
   }, []);
 
   const createCustomBot = useCallback(() => {
@@ -11644,7 +11618,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [forgetCustomSlotRecords],
   );
 
-  const updateCustomBot = useCallback((id: string, patch: Partial<CustomBot>) => {
+  const updateCustomBot = useCallback((id: string, patch: Partial<CustomBot>, expected?: CustomBot) => {
     // A new key, host, model list or on-switch on a bot the judge could borrow
     // is the person asking for the reports it gave up on to be tried again. A
     // name or a routing edit, or any edit to another bot, is not. The judge's
@@ -11656,6 +11630,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       (["apiKey", "credentialId", "baseUrl", "models", "model", "enabled"] as const).some((field) => field in patch);
     if (rearmsJudge) rearmJudgeSlots(judgeSlotsRef.current);
     setState((current) => {
+      if (expected && !current.settings.customBots.includes(expected)) return current;
       const customBots = applyUpdateCustomBot(current.settings.customBots, id, patch);
       const bot = customBots.find((item) => item.id === id);
       const repairModel = (model: string) => bot && customBotServes(bot, model) ? model : bot?.model ?? model;
@@ -11681,34 +11656,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const bot = stateRef.current.settings.customBots.find((item) => item.id === id);
     if (!bot) return { ok: false, message: "That bot is gone." };
     if (!window.workhorse?.probeCustom) return { ok: false, message: "Restart Workhorse to test this API." };
-    const result = await window.workhorse.probeCustom({
-      baseUrl: bot.baseUrl,
-      apiKey: bot.apiKey,
-      model: bot.model,
-      api: bot.api,
-    });
-    // Same as a new connection: ask what else this key serves, and cache the
-    // offer so more models can be approved later without testing again.
-    const listed = result.ok && window.workhorse?.customModels
-      ? await window.workhorse.customModels({ baseUrl: bot.baseUrl, apiKey: bot.apiKey }).catch(() => [])
-      : [];
-    const discovered = normalizeCustomModelList(listed);
+    const current = () => stateRef.current.settings.customBots.find(item => item.id === id) === bot;
+    const { result, discovered } = await checkCustomConnection(bot, current, window.workhorse);
+    if (!current()) return { ok: false, message: "The connection changed. Test the current settings again." };
     if (result.ok) {
       updateCustomBot(id, {
         ...(result.contextWindow ? { contextWindow: result.contextWindow } : {}),
         ...(result.api ? { api: result.api } : {}),
         ...(result.model ? { model: result.model } : {}),
         ...(discovered ? { discovered } : {}),
-      });
+      }, bot);
     }
-    const offered = discovered ? discovered.filter((item) => item !== (result.model ?? bot.model)).length : 0;
-    return {
-      ok: result.ok,
-      message:
-        offered > 0
-          ? `${result.message} This key also serves ${offered} other model${offered === 1 ? "" : "s"} — tick the ones you want.`
-          : result.message,
-    };
+    return { ok: result.ok, message: result.message };
   }, [updateCustomBot]);
 
   /**

@@ -498,3 +498,38 @@ export function armedDeleteId(confirmDelete: string | null, bots: ReadonlyArray<
   if (!confirmDelete) return null;
   return bots.some((bot) => bot.id === confirmDelete) ? confirmDelete : null;
 }
+
+type Connection = Pick<CustomLlm, "apiKey" | "baseUrl" | "api" | "model">;
+type ProbeResult = { ok: boolean; message: string; contextWindow?: number; model?: string; api?: Connection["api"] };
+
+export async function checkCustomConnection(
+  connection: Connection,
+  current: () => boolean,
+  bridge: {
+    probeCustom: (connection: Connection) => Promise<ProbeResult>;
+    customModels?: (input: Pick<Connection, "baseUrl" | "apiKey">) => Promise<string[]>;
+  },
+) {
+  const { baseUrl, apiKey, model, api } = connection;
+  const stale = { ok: false, message: "The connection changed. Test the current settings again." };
+  let result: ProbeResult;
+  try {
+    result = await bridge.probeCustom({ baseUrl, apiKey, model, api });
+  } catch {
+    result = { ok: false, message: "Could not test the connection. Try again." };
+  }
+  if (!current()) return { result: stale };
+  // Offer models for approval only. Never approve a model just because the
+  // server advertised it, or apply a previous host's list to the current one.
+  let listed: string[] = [];
+  if (result.ok && bridge.customModels) {
+    try { listed = await bridge.customModels({ baseUrl, apiKey }); } catch { /* optional */ }
+  }
+  if (!current()) return { result: stale };
+  const discovered = normalizeCustomModelList(listed);
+  const offered = discovered?.filter(id => id !== (result.model ?? model)).length ?? 0;
+  const message = offered
+    ? `${result.message} This key also serves ${offered} other model${offered === 1 ? "" : "s"} — tick the ones you want.`
+    : result.message;
+  return { result: { ...result, message }, discovered };
+}

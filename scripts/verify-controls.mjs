@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { check, effectFor, find, fixture, loadControls, render, results, scenario } from "./control-runtime.mjs";
 
-const { SessionSetup, Settings, WorkshopBlock, ApiToolsPane, McpServersPane, LocalComputeBlock, TeamBlock, ChatRow, JoinTeamField, CrewTray, ActivityPanel, ReassignMenu, ChildNeedsPill, ActivityHeaderButton, BackgroundBrowserStrip, VendorTasksStrip, MediaFocus, MediaNoteCard } = await loadControls(["src/ui/SessionSetup.tsx","src/ui/Settings.tsx","src/ui/ComputerSeatCard.tsx","src/ui/SkillsPane.tsx","src/ui/WorkshopBlock.tsx","src/ui/UsagePane.tsx","src/ui/WatchPane.tsx","src/ui/RoutingPane.tsx","src/ui/LearningPane.tsx","src/ui/BotKnowledgePane.tsx","src/ui/RuntimePanel.tsx","src/ui/ApiToolsPane.tsx","src/ui/McpServersPane.tsx","src/ui/LocalComputeBlock.tsx","src/ui/TeamBlock.tsx","src/ui/ChatRow.tsx","src/ui/CrewTray.tsx","src/ui/ActivityPanel.tsx","src/ui/ReassignMenu.tsx","src/ui/BackgroundBrowserStrip.tsx","src/ui/VendorTasksStrip.tsx","src/ui/MediaFocus.tsx"]);
+const { SessionSetup, Settings, WorkshopBlock, ApiToolsPane, McpServersPane, LocalComputeBlock, TeamBlock, ChatRow, JoinTeamField, CrewTray, ActivityPanel, ReassignMenu, ChildNeedsPill, ActivityHeaderButton, BackgroundBrowserStrip, VendorTasksStrip, MediaFocus, MediaNoteCard, BotForm, AddBot } = await loadControls(["src/ui/SessionSetup.tsx","src/ui/Settings.tsx","src/ui/ComputerSeatCard.tsx","src/ui/SkillsPane.tsx","src/ui/WorkshopBlock.tsx","src/ui/UsagePane.tsx","src/ui/WatchPane.tsx","src/ui/RoutingPane.tsx","src/ui/LearningPane.tsx","src/ui/BotKnowledgePane.tsx","src/ui/RuntimePanel.tsx","src/ui/ApiToolsPane.tsx","src/ui/McpServersPane.tsx","src/ui/LocalComputeBlock.tsx","src/ui/TeamBlock.tsx","src/ui/ChatRow.tsx","src/ui/CrewTray.tsx","src/ui/ActivityPanel.tsx","src/ui/ReassignMenu.tsx","src/ui/BackgroundBrowserStrip.tsx","src/ui/VendorTasksStrip.tsx","src/ui/MediaFocus.tsx","src/ui/BotForm.tsx","src/ui/AddBot.tsx"]);
 const { desk, record, calls } = fixture();
 const events = [
   "setUsageRange", "setUsagePlanWindow", "closeUsage", "closeSettings", "setSettingsSection", "setTheme", "updateProfile", "setRetentionDays",
@@ -970,6 +970,112 @@ await scenario(async () => {
   check(audio, "opens track controls", () => assert.equal(text(clip(), "Audio").props["aria-pressed"], true));
   edit(clip, noteInput, "Wait for duration");
   blocked(text(clip(), "Add note"));
+});
+
+const builder = fixture().desk;
+let connection = { name:"", color:"", apiKey:"", baseUrl:"", model:"", models:[], discovered:Array.from({length:32},(_,i) => "desk-test-"+(i+1)), contextWindow:128000 };
+const formRead = () => render(builder, BotForm, { value: connection, onChange: patch=>{connection={...connection,...patch};} });
+const providerBox = view => view.rows.find(row=>row.tag==="select");
+await scenario(async () => {
+  edit(formRead, v => field(v, "Bot name"), "Account");
+  edit(formRead, v => find(v, r => r.props.placeholder === "model-id" && !r.props["aria-label"]), "example");
+  edit(formRead, v => field(v,"https://api.example.com"), "https://example.invalid");
+  edit(formRead, v => find(v,r => r.props.type === "number"), 8192);
+  edit(formRead, v => find(v,r => r.props.type === "password"), "fixture");
+  const more = text(formRead(), "Show all 32");
+  more.props.onClick();
+  check(more, "reveals all models", () => assert.ok(text(formRead(), "Show less")));
+  text(formRead(), "Show less").props.onClick();
+  check(more, "returns to the short list", () => assert.ok(text(formRead(), "Show all 32")));
+  edit(formRead, v => field(v,"Search models"), "desk-test-32");
+  const chip = label(formRead(), "desk-test-32");
+  chip.props.onClick();
+  check(chip, "approves only the selected model", () => assert.deepEqual(connection.models, ["desk-test-32"]));
+  edit(formRead, v => label(v,"Model id"), "another");
+  edit(formRead, v => label(v,"Model address"), "https://elsewhere.invalid");
+  edit(formRead, v => label(v,"Model context"), "16384");
+  const add = text(formRead(), "Add");
+  add.props.onClick();
+  check(add, "retains model-specific address and context", () => {
+    assert.deepEqual(connection.endpoints.another,{baseUrl:"https://elsewhere.invalid",contextWindow:16384});
+    assert.ok(connection.models.includes("another"));
+  });
+  blocked(text(formRead(), "Add"));
+});
+await scenario(async () => {
+  connection = {name:"",color:"",apiKey:"",baseUrl:"",model:"",models:[]};
+  edit(formRead, providerBox, "deepseek");
+  const before = connection.model;
+  const models = v => v.rows.filter(r => r.tag === "select")[1];
+  const offered = models(formRead()).props.children.map(item=>item.props.value).find(id=>id!==before);
+  edit(formRead, models, offered);
+  assert.ok(connection.models.includes(before));
+  edit(formRead, providerBox, "");
+  edit(formRead, v => find(v, r => r.props.placeholder === "model-id" && !r.props["aria-label"]), "local");
+  edit(formRead, v => label(v,"Model id"), "local");
+  blocked(text(formRead(), "Add"));
+});
+
+await scenario(async () => {
+  const read = () => render(builder, AddBot);
+  builder.refreshCustomLogin = record("refreshLogin");
+  builder.closeAddBot = record("closeAdd");
+  dispatch(text(read(), "Back"), "closeAdd");
+  const choice = find(read(), r => r.text.includes("Your own API"));
+  choice.props.onClick();
+  check(choice, "opens the manual connection form", () => assert.ok(text(read(), "Test API")));
+  blocked(text(read(), "Create"));
+  builder.probeCustomDraft = async () => { throw Error("offline"); };
+  const test = text(read(), "Test API");
+  test.props.onClick();
+  blocked(text(read(), "Test API"));
+  await tick();
+  check(test, "rejected API test releases the button", () => {
+    assert.match(read().html, /Could not test the connection/);
+    assert.equal(text(read(), "Test API").props.disabled, false);
+  });
+  Object.assign(builder.settings.llms.custom, {name:"Sample",baseUrl:"https://example.invalid",apiKey:"fixture",model:"demo",tested:true});
+  builder.createCustomBot = record("create", null);
+  dispatch(text(read(), "Create"), "create");
+  builder.createCustomBot = record("create", "new");
+  const create = text(read(), "Create");
+  calls.length = 0;
+  create.props.onClick();
+  check(create, "closes after returning a new id", () => assert.deepEqual(calls,[["create"],["closeAdd"]]));
+  openForm(read(), "Back", read, "Back");
+});
+await scenario(async () => {
+  const read = () => settings("llms");
+  desk.settings.customBots = [{ id:"bot", model:"try-a", models:["try-b"], name:"Demo", baseUrl:"https://example.invalid", enabled:true, color:"#fff" }];
+  desk.updateCustomBot = (id, patch) => {
+    assert.equal(id, "bot");
+    Object.assign(desk.settings.customBots[0], patch);
+  };
+  desk.deleteCustomBot = record("deleteBot");
+  const card = find(read(), r => r.text.startsWith("Demo try-a"));
+  card.props.onClick();
+  check(card, "opens the selected bot", () => assert.ok(text(read(), "Test API")));
+  edit(read, v => label(v, "Routing role"), "test");
+  assert.equal(desk.settings.customBots[0].routingProfile.autoRoute, false);
+  edit(read, v => label(v, "Routing role"), "family");
+  const boxes = checksIn(read());
+  assert.ok(boxes.length >= 5);
+  for (let i = 0; i < 5; i++) {
+    const box = checksIn(read())[i];
+    edit(read, v => checksIn(v)[i], !box.props.checked);
+  }
+  const profile = desk.settings.customBots[0].routingProfile;
+  assert.equal(profile.intelligence, undefined);
+  assert.deepEqual(Object.keys(profile.inputs).sort(), ["audio","documents","images","video"]);
+  desk.probeCustomBot = record("probe", Promise.resolve({ok:false,message:"Try again later"}));
+  const probe = text(read(), "Test API");
+  dispatch(probe, "probe", ["bot"]);
+  await tick();
+  check(probe, "shows API test result", () => assert.match(read().html, /Try again later/));
+  openForm(read(), "Delete", read, "Delete bot for good");
+  openForm(read(), "Cancel", read, "Delete");
+  openForm(read(), "Delete", read, "Delete bot for good");
+  dispatch(text(read(), "Delete bot for good"), "deleteBot", ["bot"]);
 });
 
 process.stdout.write(JSON.stringify(results()) + "\n");

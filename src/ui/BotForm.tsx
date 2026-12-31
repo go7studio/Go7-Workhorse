@@ -145,7 +145,7 @@ function ApprovedModels({
             }
           }}
         />
-        <button className="tiny" type="button" disabled={!manual.trim()} onClick={addManual}>Add</button>
+        <button className="tiny" type="button" disabled={!manual.trim() || manual.trim() === primary} onClick={addManual}>Add</button>
       </div>
       <p className="row-meta">Leave the address empty to use this bot's URL.</p>
       {Object.entries(value.endpoints ?? {}).map(([id, endpoint]) => (
@@ -240,7 +240,8 @@ export function BotForm({
 }) {
   const [wheelOpen, setWheelOpen] = useState(false);
   const customColor = Boolean(value.color) && !BASE_COLORS.has(value.color.toLowerCase());
-  const matched = detectProviderFromUrl(value.baseUrl ?? "") ?? detectProviderFromKey(value.apiKey ?? "");
+  const [customUrl, setCustomUrl] = useState(false);
+  const matched = customUrl ? undefined : detectProviderFromUrl(value.baseUrl ?? "") ?? detectProviderFromKey(value.apiKey ?? "");
   const providerId = matched?.id ?? "";
   const approvedModelIds = [...new Set([
     ...(matched?.models.map((item) => item.id) ?? []),
@@ -260,6 +261,7 @@ export function BotForm({
     });
   };
   const applyProvider = (id: string) => {
+    setCustomUrl(!id);
     if (!id) return;
     const preset = findProvider(id);
     if (!preset) return;
@@ -387,7 +389,7 @@ export function BotForm({
               onChange={(event) => {
                 const apiKey = event.target.value;
                 const preset = detectProviderFromKey(apiKey);
-                if (preset && !(value.baseUrl ?? "").trim()) {
+                if (!customUrl && preset && !(value.baseUrl ?? "").trim()) {
                   onChange(fillEmptyFromProvider({ ...value, apiKey }, preset));
                   return;
                 }

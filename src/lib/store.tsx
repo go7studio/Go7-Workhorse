@@ -1648,6 +1648,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const grokAssistantId = useRef<Record<string, string>>({});
   /** Live vendor turn started, React has not committed `running` yet. */
   const liveTurnPending = useRef(new Set<string>());
+  const flushing = useRef(new Set<string>());
   const grokChunkQueue = useRef<Record<string, string>>({});
   const grokChunkTextModes = useRef<Record<string, "delta" | undefined>>({});
   const grokThoughtQueue = useRef<Record<string, string>>({});
@@ -2751,20 +2752,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const moveSession = useCallback((id: string, projectId: string) => {
-    setState((current) => {
-      if (!current.projects.some((project) => project.id === projectId)) return current;
-      const sessions = moveChat(current.sessions, id, projectId);
-      if (!sessions) return current;
-      return {
-        ...current,
-        sessions,
-        activeProjectId: projectId,
-        activeSessionId: id,
-        panel: null,
-      };
-    });
+  const moveMessage = "Finish or cancel work, approvals and scheduled prompts in this chat and its workers before moving it.";
+  const moveIfIdle = useCallback((current: AppState, id: string, projectId: string) => {
+    if (!current.projects.some(project => project.id === projectId)) return null;
+    // A vendor launch can precede React's running state. A queued prompt
+    // can also be between removal from its queue and dispatch.
+    const pending = new Set([...liveTurnPending.current, ...flushing.current]);
+    for (const approval of current.pending) pending.add(approval.sessionId);
+    if (current.chromeAccessPrompt) pending.add(current.chromeAccessPrompt.sessionId);
+    return moveChat(current.sessions, id, projectId, pending);
   }, []);
+
+  const moveSession = useCallback((id: string, projectId: string) => {
+    const snapshot = stateRef.current;
+    if (snapshot.sessions.find(item => item.id === id)?.projectId === projectId) return;
+    const moved = moveIfIdle(snapshot, id, projectId);
+    if (!moved) {
+      void window.workhorse?.notifyDesktop?.({ title: "Chat stayed in its project", body: moveMessage }).catch(() => undefined);
+      return;
+    }
+    setState(current => {
+      const sessions = current === snapshot ? moved : moveIfIdle(current, id, projectId);
+      if (!sessions) return current;
+      return { ...current, sessions, activeProjectId: projectId, activeSessionId: id, panel: null };
+    });
+  }, [moveIfIdle]);
 
   const setMode = useCallback((mode: PermissionMode) => {
     const session = stateRef.current.sessions.find((item) => item.id === stateRef.current.activeSessionId);
@@ -5074,7 +5086,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const sendRef = useRef(send);
   sendRef.current = send;
-  const flushing = useRef(new Set<string>());
   // Bumped when a queued prompt's notBefore passes. It has to be a dependency
   // of the drainer: re-setting state with the same sessions array re-ran
   // nothing, and a join queued behind an 8s cool-down sat there until a click.
@@ -6690,9 +6701,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 });
                 return;
               }
-              const sessions = moveChat(latest.sessions, session.id, project.id);
+              const sessions = moveIfIdle(latest, session.id, project.id);
               if (!sessions) {
-                await replyAsk({ error: "Could not move that chat." });
+                await replyAsk({ error: moveMessage });
                 return;
               }
               setState((current) => ({
@@ -8611,8 +8622,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
              * hand the vendor a worker with no past and call it continuity. The
              * rows come back first, and only a merge that lines up is used.
              */
-            let priorMessages = priorWorker?.messages;
-            if (priorWorker?.transcriptSidecar) {
+            // A fresh handoff intentionally discards the old history.
+            let priorMessages = spawnSeed === "fresh" ? undefined : priorWorker?.messages;
+            if (spawnSeed !== "fresh" && priorWorker?.transcriptSidecar) {
               const sidecar = await window.workhorse?.loadTranscript?.(priorWorker.id).catch(() => null);
               const merged = matchesTranscript(priorWorker, sidecar ?? null) && sidecar
                 ? mergeTranscriptRows(priorWorker.messages, sidecar) : null;

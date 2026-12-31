@@ -171,13 +171,22 @@ export function archiveChat(sessions: Session[], id: string, archived: boolean, 
   );
 }
 
-export function moveChat(sessions: Session[], id: string, projectId: string): Session[] | null {
+export function moveChat(sessions: Session[], id: string, projectId: string, pending?: ReadonlySet<string>): Session[] | null {
   const session = sessions.find((item) => item.id === id);
   if (!session || !projectId || session.projectId === projectId) return null;
   // The chat's crew moves with it. Left behind, each worker lost its parent in
   // the old project's list and showed there as a chat of its own. A worker
   // bound to some other project by its folder stays bound there.
   const crew = withDescendants(sessions, [id]);
+  // Resetting the runtime while a worker is live would detach it from
+  // the checkout it is still editing. Refuse the move as a unit.
+  if (sessions.some(item =>
+    crew.has(item.id) && item.projectId === session.projectId && (
+      crewTurnInFlight(item) || pending?.has(item.id) || item.queue?.length ||
+      (item.goal?.status === "active" && !item.goal.terminal) ||
+      item.scheduledRuns?.some(run => run.status === "pending" || run.status === "queued" || run.status === "running")
+    )
+  )) return null;
   return sessions.map((item) => {
     if (!crew.has(item.id) || item.projectId !== session.projectId) return item;
     // Only move the association. Leave the original checkout and its files

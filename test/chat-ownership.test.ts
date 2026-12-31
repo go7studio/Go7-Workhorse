@@ -44,3 +44,34 @@ test("moving to another project resets the previous workspace, runtime and remem
   assert.equal(source.environment?.kind, "worktree");
   assert.equal(source.vendorSessionId, "continue-a");
 });
+
+test("moving a chat or its parent never changes the workspace under active work", () => {
+  const pending: Partial<Session>[] = [
+    { status: "running" },
+    { status: "needs-input" },
+    { agentRun: { status: "running", startedAt: 1, isolation: "shared" } },
+    { queue: [{ id: "next", text: "Later", createdAt: 1 }] },
+    { scheduledRuns: [{ id: "job", status: "pending", createdAt: 1, dueAt: 2, prompt: "Later" }] },
+    { goal: { status: "active", objective: "Continue" } },
+  ];
+  for (const state of pending) {
+    const child = { ...source, ...state, parentId: source.id, id: "worker" };
+    const chats = [source, child];
+    assert.equal(moveChat(chats, child.id, "new"), null);
+    assert.equal(moveChat(chats, source.id, "new"), null);
+    assert.equal(child.vendorSessionId, "continue-a");
+    assert.equal(child.environment?.kind, "worktree");
+    assert.equal(child.projectId, "old");
+  }
+});
+
+test("a pending launch blocks only the chats that would move", () => {
+  const child = { ...source, parentId: source.id, id: "worker" };
+  const busy = new Set([child.id]);
+  assert.equal(moveChat([source, child], source.id, "new", busy), null);
+  const other = { ...child, projectId: "elsewhere", status: "running" as const };
+  const moved = moveChat([source, other], source.id, "new", busy)!;
+  assert.equal(moved[0]?.projectId, "new");
+  assert.equal(moved[1], other);
+  assert.ok(moveChat([source, child], source.id, "new", new Set()));
+});

@@ -116,6 +116,7 @@ test("vendorTextForSpawn sends the handoff on fresh and the parent brief on inhe
 
 test("the live spawn path asks the vendor through vendorTextForSpawn", () => {
   const store = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
+  assert.match(store, /if \(spawnSeed !== "fresh" && priorWorker\?\.transcriptSidecar\) \{\s*const sidecar = await/);
   const runChild = store.slice(store.indexOf("const runChild = async"));
   const promptCall = runChild.slice(0, runChild.indexOf("latest.settings.mcpServers"));
   assert.match(promptCall, /vendorTextForSpawn\(/);

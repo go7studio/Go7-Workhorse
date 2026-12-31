@@ -77,6 +77,7 @@ $report = [ordered]@{
   staged = $staged.staged
   projectFolders = $stored.folders.Count
   projectReferences = $stored.references.Count
+  folderLabels = $first.folderLabelsDistinct
   folderChips = $first.folderChips
   allChips = $first.attachmentChips
   notice = $first.attachmentNotice
@@ -92,5 +93,5 @@ $report = [ordered]@{
 }
 $report | ConvertTo-Json | Set-Content -LiteralPath $OutputPath -Encoding utf8NoBOM
 if ($report.staged -ne 5 -or $report.projectFolders -ne 1 -or $report.projectReferences -ne 5 -or
-    $report.folderChips -ne 2 -or $report.allChips -ne 4 -or $report.persisted -ne 24 -or
+    $report.folderLabels -ne 2 -or $report.folderChips -ne 2 -or $report.allChips -ne 4 -or $report.persisted -ne 24 -or
     $report.linked -ne 2 -or ($report.Values -contains $false)) { throw 'Folder check failed. Inspect the output.' }

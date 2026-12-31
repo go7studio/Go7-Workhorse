@@ -179,16 +179,32 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   on one.
 - User and assistant turns use the same clock.
 - A turn's work opens as a timeline. The header is the time
-  (`Working · 19s`). Thoughts stay on the page as their own blocks.
+  (`Working · 19s`). Thoughts and tool details live inside Work. Open it to
+  review a step. A new answer keeps the previous reasoning collapsed unless
+  you chose to expand it.
 - When it ends, the header is the time or the crew
   (`Worked for 38s · Hazel · Piper`). The tools are not stuffed into that line.
 - A burst of calls stays on one tagline
   (`Explored 9 files, 10 searches, ran 1 command`). The tagline dissolves into
   the next count. A single call shows its name, and a thought stays separate.
 - A long turn keeps every hop in that timeline. Nothing rolls into an Earlier
-  fold. A new chat starts with the timeline closed. A chat you left open stays
-  open, and the transcript lands at the bottom. Close the header when you want
+  fold. A new chat starts with the timeline closed. Close the header to read
   the reply alone.
+- The desk follows new replies until you move up. **Jump to latest** returns
+  to the conversation end. Moving between chats restores the reading position
+  and draft selection for recently visited chats in this window. Escape saves
+  the draft and returns focus to the conversation.
+- **Search all chats** checks titles and messages locally. Enter opens the
+  first result. Arrow keys move between results. A message result reveals
+  the corresponding turn or work step. Closing search releases the index.
+- The setup sheet shows the last request sent to the adapter in this window,
+  including the model, effort, access and MCP server count. A live Grok
+  context change displays its acknowledgement or offers a retry. With no
+  running session the choice travels with the next turn.
+- A failed reply keeps partial output and lets you add the prompt text to the
+  draft for review. Attachments need a separate check before resending.
+- Approval cards wait for the original runtime to confirm delivery. An
+  expired request creates no permission grant.
 - A reply that edited files, ran a command, or used workers gets a receipt.
   The bar shows how many files changed, whether checks passed or failed, or
   that no checks ran, and how many workers finished. Receipt opens the list.
@@ -235,7 +251,11 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   - **Documents** pdf, doc, docx, ppt, pptx, xls, xlsx, rtf, odt
   - **Text and code** txt, md, html, css, json, xml, svg, csv, tsv, ts, tsx, js,
     py, rs, go, java, rb, php, c, cpp, cs, sql, yml, toml, sh, and the rest
-  - **Folders** dropped whole, with dotfiles and build output skipped
+  - **Folders** link to the chat with a bounded preview. The desk skips
+    hidden entries, links and build output inside folders. Explicit choices
+    take priority over previews within the 24-item limit. A notice identifies
+    unreadable or path-only entries. Same-name folders show their parent.
+    Send waits for the current selection to finish loading.
 - **Inline file context menu** Right-clicking a file or folder path inside a
   message offers **Attach as context**, **Open in Workhorse** (when supported),
   **Open in default app** (or **Open in browser** for `.html` files), OS reveal

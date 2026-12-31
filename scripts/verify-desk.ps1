@@ -83,6 +83,7 @@ function Test-TabChange($Command, $ExpectedIndex) {
     action=$Command.Split(' ')[0]; cycle=$cycle; count=$owned.Count; nodes=$state.nodes
     roundTripMs=[math]::Round($elapsed,2); settledMs=[math]::Round($clock.Elapsed.TotalMilliseconds-$start,2)
     commitMs=[math]::Round($commit,2); listeners=$state.listeners
+    heapBytes=$state.heapBytes; dpr=$state.dpr; width=$state.width; height=$state.height
     visibility=$state.visibility; focused=$state.focused
     viewportWidth=$state.viewportWidth; activeWidth=$state.activeWidth; activeVisible=$state.activeVisible
   })

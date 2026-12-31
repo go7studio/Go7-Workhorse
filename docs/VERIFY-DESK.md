@@ -294,3 +294,51 @@ Reload and compare the saved paths, actual prompt content and resulting tool
 permissions. Reject a silent drop, cross-chat attachment, duplicate submission
 or any unexpected expansion of access. Repeat with a multi-gigabyte directory
 without loading its contents into the transcript.
+
+## Rechecking navigation and background work
+
+After building, run the bundled history worker and the reference matcher on
+the same generated conversations. The benchmark checks every result, including
+tie order, a missing word and an appended message. It alternates test order.
+Report cold index preparation, warm queries, timer delay and memory separately.
+The Node sample is useful for comparing algorithms. Measure actual window
+responsiveness in the installed build as well.
+
+```powershell
+node --import tsx test/history-benchmark.ts
+node scripts/verify-desk-build.mjs $packagedResources
+./scripts/verify-desk.ps1 -OutputPath (Join-Path $evidence 'workspace.json') -Cycles 1 -Tabs 24 -Workspace
+$folder = New-Item -ItemType Directory -Path (Join-Path $evidence 'reading-check')
+./scripts/verify-reading.ps1 -Folder $folder.FullName -OutputPath (Join-Path $evidence 'reading.json')
+```
+
+The package check opens the archive and verifies the web worker. It runs
+selection, discovery and a maintenance check in a temporary directory. The
+meter check loads its entry without contacting a vendor. The reading check
+adds a synthetic local chat, opens a step inside Work, switches away, checks
+the return offset and changes the context size without sending. Recheck that
+same chat with `-Resume` and the chat ID from the first report. Keep the fixture
+folder empty. Use separate matched runs without `-Workspace` for tab timing.
+
+With permission to use a live model, compare the request shown in chat setup
+with the outbound adapter configuration. A live acknowledgement, the request
+to a provider and that provider's eventual usage are different observations.
+Verify a cold choice on the next request. Reject an unavailable option, then
+try the previous working value. A double permission answer must produce one
+decision. Expired requests and disconnected runtimes must produce no grants.
+
+Open Settings → Watch and verify each idle runtime against its chat and
+process tree. Pin a resumable test chat, fill the two idle slots and leave a
+third idle past the grace period. Check that the pinned chat, active turns,
+pending prompts, in-progress tasks and uncheckpointed sessions remain intact.
+Unpin and release an eligible chat. Confirm descendant exit, then send a
+follow-up and check native continuation and the latest project context.
+A failed stop should allow a retry. Check handles again after a normal quit.
+Never stop an unrelated process based on its name.
+
+For an endurance run record the build, power and visibility state, sample the
+same process identities before and after each burst and compare cooldowns at
+5, 15, 30 and 60 minutes. Track the renderer heap and DOM independently of
+private bytes and GPU memory. Flag growth above 1 MiB/minute after warmup or
+a final increase above 15% for another matched run. Use the longer mixed
+workload and human task trials before publishing broad performance claims.

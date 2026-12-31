@@ -43,7 +43,7 @@ $clock=[Diagnostics.Stopwatch]::StartNew()
 $passed=$false
 function Wait-ReadingCheck([string]$Action,[scriptblock]$Check) {
   $begin=$clock.Elapsed.TotalMilliseconds
-  if ($Action -notin @('setup','restored')) { $null=Read-ReadingView $Action }
+  if ($Action -notin @('setup','restored','draft-restored')) { $null=Read-ReadingView $Action }
   do {
     Start-Sleep -Milliseconds 120
     $view=Read-ReadingView
@@ -54,6 +54,7 @@ function Wait-ReadingCheck([string]$Action,[scriptblock]$Check) {
     action=$Action; ok=$ok; ms=[math]::Round($clock.Elapsed.TotalMilliseconds-$begin,1)
     mounted=$view.turns; first=$view.visibleIndex; offset=$view.offset; mode=$view.search; count=$view.results
     hit=$view.hit; nested=$view.nestedHit; jump=$view.jump; following=$view.following; context=$view.context
+    draft=$view.draftLength; selection=$view.selection
   })
   if (!$ok) { throw "Unconfirmed reading action $Action." }
   return $view
@@ -84,6 +85,13 @@ try {
   Select-ReadingChat $chat
   $null=Wait-ReadingCheck restored {param($v) $v.jump -and $v.visibleIndex -eq $before.visibleIndex -and [math]::Abs($v.offset-$before.offset) -le 4}
   $null=Wait-ReadingCheck history-latest {param($v) !$v.jump -and $v.following -and $v.visibleIndex -gt $opened.visibleIndex}
+  $null=Wait-ReadingCheck history-draft {param($v) $v.draftLength -eq 21}
+  $null=Wait-ReadingCheck history-select {param($v) ($v.selection -join ',') -eq '6,11,backward'}
+  Select-ReadingChat $initial.session
+  Start-Sleep -Milliseconds 250
+  Select-ReadingChat $chat
+  $null=Wait-ReadingCheck draft-restored {param($v) $v.draftLength -eq 21 -and ($v.selection -join ',') -eq '6,11,backward'}
+  $null=Wait-ReadingCheck history-clear {param($v) $v.draftLength -eq 0}
   $null=Wait-ReadingCheck setup-show {param($v) $v.context -eq 'next'}
   $null=Wait-ReadingCheck window-256 {param($v) $v.context -eq 'next' -and $v.contextPick -match '256'}
   $null=Wait-ReadingCheck window-500 {param($v) $v.context -eq 'next' -and $v.contextPick -match '500'}

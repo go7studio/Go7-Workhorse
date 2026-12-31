@@ -126,3 +126,14 @@ test("pending stop ignores late progress, offers retry and ends with the owned a
   assert.equal(desk.read(chat.id).phase, "stopped");
   assert.equal(desk.requestStop(chat.id, "a"), false);
 });
+
+test("custom requests wait for an output event before claiming work", () => {
+  const desk = new Receipts();
+  desk.dispatch({ ...request, provider: "custom" });
+  const label = () => turnHeadline({ status: "running" }, desk.read(chat.id));
+  assert.equal(label(), "Waiting for response");
+  desk.observe(chat.id, "a", "usage");
+  assert.equal(label(), "Waiting for response");
+  desk.observe(chat.id, "a", "chunk");
+  assert.equal(label(), "Answering");
+});

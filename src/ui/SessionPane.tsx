@@ -325,6 +325,17 @@ function TerminalTab({ sessionId, cwd, visible }: { sessionId: string; cwd: stri
   );
 }
 
+/** Tick only this label, and only while waiting for the first model output. */
+function ResponseWait({ since }: { since: number }) {
+  const elapsed = () => Math.max(0, Math.floor((Date.now() - since) / 1000));
+  const [seconds, setSeconds] = useState(elapsed);
+  useEffect(() => {
+    const tick = window.setInterval(() => setSeconds(elapsed()), 1000);
+    return () => window.clearInterval(tick);
+  }, [since]);
+  return seconds >= 5 ? <span aria-hidden="true"> · {seconds}s</span> : null;
+}
+
 export function SessionPane() {
   const desk = useStoreSelector(selectSessionPaneDesk, sameSessionPaneDesk);
   const session = desk.session;
@@ -1111,7 +1122,11 @@ export function SessionPane() {
         <div className="session-header-left">
           <ChatSpend />
           <div className="session-status">
-            {headline && <span className={session.status === "needs-input" ? "live-pill wait" : "live-pill"} data-turn-phase={receipt.phase} role="status">{headline}</span>}
+            {headline && <span className={session.status === "needs-input" ? "live-pill wait" : "live-pill"} data-turn-phase={receipt.phase} role="status">
+              {headline}
+              {receipt.requestedAt && headline === "Waiting for response" &&
+                <ResponseWait key={receipt.requestedAt} since={receipt.requestedAt} />}
+            </span>}
             <ChildNeedsPill onOpenActivity={openActivity} />
             {talking ? <span className="peer-live">{talking}</span> : null}
           </div>

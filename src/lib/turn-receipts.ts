@@ -19,7 +19,7 @@ export type WindowAck = { status: "next" | "accepted" | "rejected"; effective?: 
 type WindowResult = WindowAck & { requested: number; model: string; request: number };
 type LiveWindow = WindowResult | (Omit<WindowResult, "status"> & { status: "pending" });
 type Phase = "stopping" | "unconfirmed" | "starting" | "working" | "approval" | "answering" | "finishing" | "failed" | "stopped" | "done";
-type Receipt = { dispatch?: Dispatch; phase?: Phase; window?: LiveWindow };
+type Receipt = { requestedAt?: number; dispatch?: Dispatch; phase?: Phase; window?: LiveWindow };
 const empty: Receipt = {};
 
 export class Receipts {
@@ -78,7 +78,7 @@ export class Receipts {
 
   dispatch(event: Dispatch) {
     const row = this.read(event.sessionId);
-    this.save(event.sessionId, { ...row, dispatch: event, phase: "starting" });
+    this.save(event.sessionId, { ...row, dispatch: event, phase: "starting", requestedAt: Date.now() });
   }
 
   applied(id: string, model: string, requested: number, effective?: number) {
@@ -129,7 +129,7 @@ export function turnHeadline(session: Pick<Session, "status">, row: Receipt) {
     case "answering": return "Answering";
     case "finishing":
     case "done": return "Finishing";
-    case "starting": return "Starting";
+    case "starting": return row.dispatch?.provider === "custom" ? "Waiting for response" : "Starting";
     case "stopped": return "Stopping";
     default: return "Working";
   }

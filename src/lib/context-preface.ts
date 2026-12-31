@@ -94,7 +94,7 @@ export function buildVendorPreface(input: PrefaceInput): string {
     );
   }
   if (extras.length > 0) {
-    lines.push("Additional linked folders (already on this project — list_dir their absolute path):");
+    lines.push("Additional linked folders (already on this project or chat — list_dir their absolute path):");
     for (const folder of extras) lines.push(`- ${folder}`);
   }
   if (refs.length > 0) {

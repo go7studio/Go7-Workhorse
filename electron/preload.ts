@@ -92,7 +92,7 @@ contextBridge.exposeInMainWorld("workhorse", {
       return "";
     }
   },
-  listDropFiles: (paths: string[]) => ipcRenderer.invoke("drop:list", paths) as Promise<import("./drop-files").ListedDropFile[]>,
+  listDropFiles: (paths: string[]) => ipcRenderer.invoke("drop:list", paths) as Promise<ReturnType<typeof import("./drop-files").listDropBatch>>,
   revealProject: (folder: string) => ipcRenderer.invoke("project:reveal", folder),
   missingFolders: (folders: string[]) => ipcRenderer.invoke("project:missing-folders", folders),
   openExternal: (href: string) => ipcRenderer.invoke("shell:open", href) as Promise<boolean>,

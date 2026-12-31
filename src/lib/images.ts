@@ -592,7 +592,8 @@ async function readDirectory(reader: ReturnType<DropEntry["createReader"]>): Pro
       reader.readEntries(resolve, reject);
     });
     if (batch.length === 0) break;
-    rows.push(...batch);
+    rows.push(...batch.slice(0, 512 - rows.length));
+    if (rows.length >= 512) break;
   }
   return rows;
 }
@@ -603,6 +604,7 @@ function fileWithName(file: File, name: string): File {
 }
 
 export type DroppedFile = {
+  notice?: string;
   file?: File;
   attachment?: ChatImage;
   folder?: string;
@@ -611,7 +613,7 @@ export type DroppedFile = {
 };
 
 export type AttachmentGroup =
-  | { type: "folder"; name: string; files: ChatImage[] }
+  | { type: "folder"; key: string; name: string; files: ChatImage[] }
   | { type: "file"; file: ChatImage };
 
 export function folderNameFromPath(name: string): string | undefined {
@@ -633,7 +635,21 @@ export function droppedFromPickerFile(file: File, sourcePath?: string): DroppedF
 export async function droppedFromDiskPaths(paths: string[]): Promise<DroppedFile[]> {
   const clean = paths.map((item) => item.trim()).filter(Boolean);
   if (clean.length === 0 || !window.workhorse?.listDropFiles) return [];
-  return filesFromListedDrop(await window.workhorse.listDropFiles(clean));
+  const batch = await window.workhorse.listDropFiles(clean);
+  const items = filesFromListedDrop(batch.files);
+  if (batch.notice) items.push({ notice: batch.notice });
+  return items;
+}
+
+/** Keep explicit choices ahead of auto-included folder previews, even across picks. */
+export function mergeAttachments(current: ChatImage[], added: ChatImage[]) {
+  const all = [...current, ...added];
+  const preview = (item: ChatImage) => Boolean(item.folderPath && !item.directory);
+  const limited = all.length > MAX_IMAGES;
+  const items = limited
+    ? [...all.filter(item => !preview(item)), ...all.filter(preview)].slice(0, MAX_IMAGES)
+    : all;
+  return { items, limited };
 }
 
 export function folderChipLabel(files: ChatImage[]): string {
@@ -655,26 +671,28 @@ export function folderPathsFromAttachments(items: ChatImage[]): string[] {
 }
 
 export function groupAttachments(items: ChatImage[]): AttachmentGroup[] {
-  const folders = new Map<string, ChatImage[]>();
+  const folders = new Map<string, { type: "folder"; key: string; name: string; files: ChatImage[] }>();
   const loose: ChatImage[] = [];
   for (const item of items) {
     const folder = item.folder?.trim() || folderNameFromPath(item.name);
     if (folder) {
-      const list = folders.get(folder) ?? [];
-      list.push(item);
-      folders.set(folder, list);
+      const key = item.folderPath || (item.directory && item.sourcePath) || folder;
+      const group = folders.get(key) ?? { type: "folder", key, name: folder, files: [] as ChatImage[] };
+      group.files.push(item);
+      folders.set(key, group);
       continue;
     }
     loose.push(item);
   }
   return [
-    ...[...folders.entries()].map(([name, files]) => ({ type: "folder" as const, name, files })),
+    ...folders.values(),
     ...loose.map((file) => ({ type: "file" as const, file })),
   ];
 }
 
 async function collectDropEntry(entry: DropEntry, prefix: string, folder: string | undefined, into: DroppedFile[]): Promise<void> {
   if (into.length >= MAX_IMAGES) return;
+  if (prefix && shouldSkipDropDir(entry.name)) return;
   if (entry.isFile) {
     const file = await new Promise<File>((resolve, reject) => {
       entry.file(resolve, reject);
@@ -703,7 +721,7 @@ async function collectDropEntry(entry: DropEntry, prefix: string, folder: string
   } catch {
     /* some hosts refuse File from a directory entry */
   }
-  if (folder) return;
+  if (folder || !sourcePath) return;
   if (sourcePath) {
     for (const item of into) {
       if (item.folder === nextFolder && !item.folderPath) item.folderPath = sourcePath;
@@ -730,7 +748,7 @@ export function filesFromDataTransfer(transfer: DataTransfer | null): File[] {
   return [...transfer.files];
 }
 
-function filesFromListedDrop(
+export function filesFromListedDrop(
   rows: {
     name: string;
     mimeType: string;
@@ -767,23 +785,14 @@ function filesFromListedDrop(
       });
       continue;
     }
-    let file: File | null = null;
-    if (row.kind === "image" && row.data) {
-      const binary = atob(row.data);
-      const bytes = new Uint8Array(binary.length);
-      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-      file = new File([bytes], row.name, { type: row.mimeType });
-    } else if (row.text) {
-      file = new File([row.text], row.name, { type: row.mimeType || "text/plain" });
-    }
-    if (file) {
+    if (row.text) {
       files.push({
-        file,
+        file: new File([row.text], row.name, { type: row.mimeType || "text/plain" }),
         ...(folder ? { folder } : {}),
         ...(folderPath ? { folderPath } : {}),
         ...(row.sourcePath ? { sourcePath: row.sourcePath } : {}),
       });
-    } else if (row.sourcePath) {
+    } else if (row.sourcePath || row.data) {
       files.push({
         attachment: {
           id: uid(row.kind),
@@ -805,27 +814,40 @@ function filesFromListedDrop(
   return files;
 }
 
+/** Read native paths during the event. Chromium can clear the file list on the first await. */
 export async function collectDroppedFiles(transfer: DataTransfer | null): Promise<DroppedFile[]> {
   if (!transfer) return [];
+  const listed = filesFromDataTransfer(transfer);
   const entries = entriesFromDataTransfer(transfer);
-  if (entries.length > 0) {
+  const paths = listed.map(file => window.workhorse?.pathForFile?.(file) || "");
+  const disk = paths.filter(Boolean);
+  if (disk.length && window.workhorse?.listDropFiles) {
+    const picked = await droppedFromDiskPaths(disk);
+    // Keep the original File for browser media inspection and extracted frames.
+    for (const row of picked) {
+      if (row.attachment?.kind !== "video" && row.attachment?.kind !== "audio") continue;
+      const index = paths.findIndex(path => path === row.sourcePath);
+      if (index < 0 || !listed[index]?.size) continue;
+      row.file = listed[index];
+      delete row.attachment;
+    }
+    // A paste or mixed drag may include a generated picture without a disk path.
+    listed.forEach((file, index) => { if (!paths[index]) picked.push(droppedFromPickerFile(file)); });
+    return picked;
+  }
+  if (entries.length) {
     const collected: DroppedFile[] = [];
     for (const entry of entries) {
       if (collected.length >= MAX_IMAGES) break;
-      await collectDropEntry(entry, "", entry.isDirectory ? entry.name : undefined, collected);
+      try {
+        await collectDropEntry(entry, "", undefined, collected);
+      } catch {
+        collected.push({ notice: "Could not read a dropped item. Try the attachment picker." });
+      }
     }
-    if (collected.some((item) => (item.file?.size ?? 0) > 0 || item.attachment)) return collected;
+    if (collected.length) return collected;
   }
-  const listed = filesFromDataTransfer(transfer);
-  const disk = window.workhorse?.listDropFiles
-    ? listed.map((file) => window.workhorse?.pathForFile(file) ?? "").filter(Boolean)
-    : [];
-  if (disk.length > 0 && window.workhorse?.listDropFiles) {
-    const rows = await window.workhorse.listDropFiles(disk);
-    const files = filesFromListedDrop(rows);
-    if (files.length > 0) return files;
-  }
-  return listed.map((file) => ({ file, ...(window.workhorse?.pathForFile(file) ? { sourcePath: window.workhorse.pathForFile(file) } : {}) }));
+  return listed.map((file, index) => droppedFromPickerFile(file, paths[index]));
 }
 
 export function dataTransferLooksLikeFiles(transfer: DataTransfer | null): boolean {

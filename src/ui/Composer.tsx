@@ -8,7 +8,6 @@ import {
   droppedFromDiskPaths,
   droppedFromPickerFile,
   filesFromClipboard,
-  folderNameFromPath,
   folderChipLabel,
   folderPathsFromAttachments,
   groupAttachments,
@@ -16,10 +15,12 @@ import {
   isPicture,
   attachmentLabel,
   MAX_IMAGES,
+  mergeAttachments,
   readChatAttachment,
   type DroppedFile,
 } from "../lib/images";
 import { vendorTurnWorking } from "../lib/crew-live";
+import { folderKey } from "../lib/project";
 import { uid } from "../lib/id";
 import { wrapMarkdown } from "../lib/markdown";
 import { deskInk } from "../lib/settings";
@@ -422,6 +423,9 @@ export const Composer = memo(function Composer({
   const sessionId = session?.id;
   const valueRef = useRef(value);
   const imagesRef = useRef(images);
+  const attachmentOwner = useRef(sessionId);
+  attachmentOwner.current = sessionId;
+  const [attachNotice, setAttachNotice] = useState("");
   const caretRef = useRef(caret);
   const paintRef = useRef<HTMLDivElement>(null);
   const slashTipClose = useRef<number | null>(null);
@@ -450,8 +454,12 @@ export const Composer = memo(function Composer({
   }), []);
 
   useEffect(() => {
-    const apply = (drive: { id: number; sessionId: string; text: string; caret: number; enter?: boolean; highlight?: number; tip?: boolean }) => {
+    const apply = (drive: import("../lib/composer-drive").ComposerDrive) => {
       if (drive.sessionId !== sessionId || !takeComposerDrive(drive.id)) return;
+      if (window.workhorse?.development && drive.attachPaths?.length) {
+        void droppedFromDiskPaths(drive.attachPaths).then(addFiles).catch(attachFailed);
+        return;
+      }
       valueRef.current = drive.text;
       caretRef.current = drive.caret;
       setValue(drive.text);
@@ -560,15 +568,7 @@ export const Composer = memo(function Composer({
     }
     const attachPaths = stage.attachPaths?.filter((item) => item.trim());
     if (attachPaths && attachPaths.length > 0) {
-      void droppedFromDiskPaths(attachPaths).then((dropped) => {
-        if (dropped.length > 0) {
-          void addFiles(dropped);
-        } else {
-          const fallback = attachPaths.join("\n");
-          setValue((current) => (current.trim() ? `${current.replace(/\s+$/, "")}\n\n${fallback}` : fallback));
-        }
-        field.current?.focus();
-      });
+      void droppedFromDiskPaths(attachPaths).then(addFiles).catch(attachFailed);
     }
   }, [stage]);
 
@@ -641,24 +641,51 @@ export const Composer = memo(function Composer({
     return () => observer.disconnect();
   }, [sessionId]);
 
+  const stillHere = () => Boolean(field.current && attachmentOwner.current === sessionId);
+  const attachFailed = () => {
+    if (stillHere()) setAttachNotice("Could not attach the selection. Check the path and permissions, then try again.");
+  };
+
   const addFiles = async (files: Array<File | DroppedFile>) => {
-    if (files.length === 0) return;
+    if (!stillHere()) return;
     const next: ChatImage[] = [];
+    const issues = new Set<string>();
+    const disk: string[] = [];
+    const rows: DroppedFile[] = [];
     for (const item of files) {
-      const dropped = item instanceof File
-        ? droppedFromPickerFile(item, window.workhorse?.pathForFile(item) || undefined)
-        : item;
-      const image = dropped.attachment ?? (dropped.file ? await readChatAttachment(dropped.file, dropped.sourcePath) : null);
-      if (!image) continue;
-      next.push({
-        ...image,
-        ...(dropped.folder ? { folder: dropped.folder } : {}),
-        ...(dropped.folderPath ? { folderPath: dropped.folderPath } : {}),
-      });
+      if (!(item instanceof File)) { rows.push(item); continue; }
+      const path = window.workhorse?.pathForFile?.(item) || undefined;
+      if (path && window.workhorse?.listDropFiles && !item.size) disk.push(path);
+      else rows.push(droppedFromPickerFile(item, path));
     }
-    if (next.length === 0) return;
-    for (const folderPath of folderPathsFromAttachments(next)) linkSessionFolder(folderPath);
-    setImages((current) => [...current, ...next].slice(0, MAX_IMAGES));
+    if (disk.length) {
+      try { rows.push(...await droppedFromDiskPaths(disk)); }
+      catch { issues.add("Could not read the selected paths."); }
+    }
+    for (const dropped of rows) {
+      if (!stillHere()) return;
+      if (dropped.notice) { issues.add(dropped.notice); continue; }
+      try {
+        const image = dropped.attachment ?? (dropped.file ? await readChatAttachment(dropped.file, dropped.sourcePath) : null);
+        if (!image) { issues.add("Some files were too large or unsupported."); continue; }
+        next.push({
+          ...image,
+          ...(dropped.folder ? { folder: dropped.folder } : {}),
+          ...(dropped.folderPath ? { folderPath: dropped.folderPath } : {}),
+        });
+      } catch { issues.add("Could not read one or more files. Check file permissions."); }
+    }
+    if (!stillHere()) return;
+    const merged = mergeAttachments(imagesRef.current, next);
+    if (merged.limited) issues.add(`Only ${MAX_IMAGES} items fit. Check the attached names.`);
+    if (next.length) {
+      for (const folderPath of folderPathsFromAttachments(merged.items.filter(item => next.includes(item)))) {
+        linkSessionFolder(folderPath, sessionId);
+      }
+      imagesRef.current = merged.items;
+      setImages(merged.items);
+    } else if (!issues.size) { attachFailed(); return; }
+    setAttachNotice([...issues].join(" "));
   };
 
   const pickCrewMode = (mode: CrewMode) => {
@@ -670,10 +697,11 @@ export const Composer = memo(function Composer({
     setPlusOpen(false);
     const pick = window.workhorse?.pickAttach;
     if (pick) {
-      const paths = await pick();
-      if (paths.length === 0) return;
-      const dropped = await droppedFromDiskPaths(paths);
-      if (dropped.length > 0) void addFiles(dropped);
+      try {
+        const paths = await pick();
+        if (!paths.length || !stillHere()) return;
+        await addFiles(await droppedFromDiskPaths(paths));
+      } catch { attachFailed(); }
       return;
     }
     filePicker.current?.click();
@@ -681,6 +709,7 @@ export const Composer = memo(function Composer({
 
   useEffect(() => {
     micEpoch.current += 1;
+    setAttachNotice("");
     startingMicRef.current = false;
     setPlusOpen(false);
     setSpawnOpen(false);
@@ -786,7 +815,7 @@ export const Composer = memo(function Composer({
       if (!dataTransferLooksLikeFiles(event.dataTransfer)) return;
       event.preventDefault();
       hover(false);
-      void collectDroppedFiles(event.dataTransfer).then((files) => addFiles(files));
+      void collectDroppedFiles(event.dataTransfer).then(addFiles).catch(attachFailed);
     };
     root.addEventListener("dragover", onDragOver);
     root.addEventListener("dragleave", onDragLeave);
@@ -796,7 +825,7 @@ export const Composer = memo(function Composer({
       root.removeEventListener("dragleave", onDragLeave);
       root.removeEventListener("drop", onDrop);
     };
-  }, [dropRoot]);
+  }, [dropRoot, sessionId]);
 
   const editQueuedPrompt = (id: string) => {
     if (!sessionId) return;
@@ -1116,6 +1145,7 @@ export const Composer = memo(function Composer({
     setValue("");
     setCaret(0);
     setImages([]);
+    setAttachNotice("");
     setPreserveVoiceDraft(false);
     if (sessionId) setComposerDraft(sessionId, "", [], true);
   };
@@ -1287,6 +1317,12 @@ export const Composer = memo(function Composer({
             ))}
           </ul>
         )}
+        {attachNotice && (
+          <div className="composer-attach-notice" role="status">
+            <span>{attachNotice}</span>
+            <button type="button" onClick={() => setAttachNotice("")}>Dismiss</button>
+          </div>
+        )}
         {(images.length > 0 || (session?.folders ?? []).length > 0) && (
           <ul className="composer-thumbs">
             {groupAttachments(images).map((group) => {
@@ -1294,9 +1330,9 @@ export const Composer = memo(function Composer({
                 const folderPath =
                   group.files.find((item) => item.directory)?.sourcePath ||
                   group.files.find((item) => item.folderPath)?.folderPath;
-                const linked = folderPath ? session?.folders?.find((folder) => folder.path === folderPath) : undefined;
+                const linked = folderPath ? session?.folders?.find((folder) => folderKey(folder.path) === folderKey(folderPath)) : undefined;
                 return (
-                  <li key={`folder:${group.name}`} className="composer-thumb file folder">
+                  <li key={`folder:${group.key}`} className="composer-thumb file folder">
                     <span className="composer-file" title={folderPath ? `${group.name} · ${folderPath}` : `${group.name} · ${folderChipLabel(group.files)}`}>
                       {group.name}
                       <em>{folderChipLabel(group.files)}</em>
@@ -1307,7 +1343,7 @@ export const Composer = memo(function Composer({
                       onClick={() => {
                         if (linked) unlinkSessionFolder(linked.id);
                         setImages((current) =>
-                          current.filter((item) => (item.folder || folderNameFromPath(item.name)) !== group.name),
+                          current.filter((item) => !group.files.some((file) => file.id === item.id)),
                         );
                       }}
                     >
@@ -1375,7 +1411,7 @@ export const Composer = memo(function Composer({
               );
             })}
             {(session?.folders ?? [])
-              .filter((folder) => !folderPathsFromAttachments(images).includes(folder.path))
+              .filter((folder) => !folderPathsFromAttachments(images).some(path => folderKey(path) === folderKey(folder.path)))
               .map((folder) => (
                 <li key={`linked:${folder.id}`} className="composer-thumb file folder">
                   <span className="composer-file" title={folder.path}>
@@ -1464,7 +1500,7 @@ export const Composer = memo(function Composer({
               setCaret(next.caret);
               window.requestAnimationFrame(() => el.setSelectionRange(next.caret, next.caret));
             }
-            void addFiles(files);
+            void addFiles(files).catch(attachFailed);
           }}
           onScroll={(event) => {
             if (paintRef.current) paintRef.current.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
@@ -1585,6 +1621,7 @@ export const Composer = memo(function Composer({
               caretRef.current = 0;
               setCaret(0);
               setImages([]);
+              setAttachNotice("");
               if (sessionId) setComposerDraft(sessionId, "", [], true);
             }
           }}
@@ -1596,7 +1633,7 @@ export const Composer = memo(function Composer({
           type="file"
           multiple
           onChange={(event) => {
-            void addFiles([...event.target.files ?? []]);
+            void addFiles([...event.target.files ?? []]).catch(attachFailed);
             event.target.value = "";
           }}
         />

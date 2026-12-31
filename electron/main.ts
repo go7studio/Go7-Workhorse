@@ -51,7 +51,7 @@ import { drainInboundJsonl } from "../src/lib/learning-inbound";
 import { learningInboundPath } from "../src/lib/learning-paths";
 import { peerAskTimeoutMs, watchPeerInbox, writeBridgeRecord, type PeerAsk } from "./peer-inbox";
 import { existingPeerReply } from "../src/lib/session-bridge";
-import { listDropFiles } from "./drop-files";
+import { listDropBatch } from "./drop-files";
 import { attachDialogProperties, attachDialogTitle, windowsNeedsAttachChoice } from "./attach-pick";
 import {
   getMicrophoneAccessStatus,
@@ -1908,7 +1908,7 @@ app.whenReady().then(async () => {
     });
   });
 
-  ipcMain.handle("drop:list", (_event, paths: unknown) => withPerfCause("drop:list", () => listDropFiles(paths)));
+  ipcMain.handle("drop:list", (_event, paths: unknown) => withPerfCause("drop:list", () => listDropBatch(paths)));
 
   ipcMain.handle("file:pick", async () => {
     const result = await dialog.showOpenDialog({

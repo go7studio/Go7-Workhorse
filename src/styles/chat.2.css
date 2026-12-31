@@ -1531,6 +1531,20 @@
   font-size: var(--text-13);
 }
 
+.composer-attach-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: var(--text-13);
+  color: var(--text-secondary);
+}
+.composer-attach-notice button {
+  margin-left: auto;
+  color: inherit;
+  text-decoration: underline;
+}
+
 .composer-thumbs {
   display: flex;
   flex-wrap: wrap;

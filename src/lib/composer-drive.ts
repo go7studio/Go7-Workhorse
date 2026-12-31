@@ -9,6 +9,8 @@ export type ComposerDrive = {
   highlight?: number;
   /** Open the description pop on the first finished command bubble. */
   tip?: boolean;
+  /** Dev verification of file references already linked to a check project. */
+  attachPaths?: string[];
 };
 
 let current: ComposerDrive | null = null;

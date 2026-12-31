@@ -183,7 +183,9 @@ import {
   visibleProjectNames,
   emptyProject,
   findProjectByQuery,
-  folderFromPath,
+  appendProjectFolder,
+  chatContextFolders,
+  folderKey,
   normalizeProject,
   primaryFolder,
   projectFolderPaths,
@@ -640,7 +642,7 @@ export type Store = AppState & {
   selectProject: (id: string) => void;
   linkFolder: (path?: string) => Promise<void>;
   unlinkFolder: (folderId: string) => void;
-  linkSessionFolder: (path: string) => void;
+  linkSessionFolder: (path: string, ownerId?: string) => void;
   unlinkSessionFolder: (folderId: string) => void;
   addReference: (kind: ReferenceKind, value: string, label?: string) => void;
   removeReference: (referenceId: string) => void;
@@ -2077,6 +2079,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const linkFolder = useCallback(async (path?: string) => {
+    const projectId = stateRef.current.activeProjectId;
     const picked = path
       ? { path }
       : window.workhorse
@@ -2099,14 +2102,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
     }
     setState((current) => {
-      const projectId = current.activeProjectId;
       if (!projectId) return current;
       return {
         ...current,
         projects: current.projects.map((project) => {
           if (project.id !== projectId) return project;
-          if (project.folders.some((folder) => folder.path === folderPath)) return project;
-          return { ...project, folders: [...project.folders, folderFromPath(folderPath, picked.bookmark)] };
+          const folders = appendProjectFolder(project.folders, folderPath, picked.bookmark);
+          return folders === project.folders ? project : { ...project, folders };
         }),
       };
     });
@@ -2123,18 +2125,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
-  const linkSessionFolder = useCallback((folderPath: string) => {
+  const linkSessionFolder = useCallback((folderPath: string, ownerId?: string) => {
     const next = folderPath.trim();
     if (!next) return;
     setState((current) => {
-      const sessionId = current.activeSessionId;
+      const sessionId = ownerId ?? current.activeSessionId;
       if (!sessionId) return current;
       return {
         ...current,
         sessions: current.sessions.map((session) => {
           if (session.id !== sessionId) return session;
-          if ((session.folders ?? []).some((folder) => folder.path === next)) return session;
-          return { ...session, folders: [...(session.folders ?? []), folderFromPath(next)] };
+          const folders = appendProjectFolder(session.folders ?? [], next);
+          return folders === session.folders ? session : { ...session, folders };
         }),
       };
     });
@@ -2164,6 +2166,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ...current,
       projects: current.projects.map((project) =>
         project.id === current.activeProjectId
+            && !(kind === "file" && project.references.some(item => item.kind === "file" && folderKey(item.value) === folderKey(trimmed)))
           ? { ...project, references: [...project.references, reference] }
           : project,
       ),
@@ -4396,7 +4399,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const prefaceInput: PrefaceInput = {
           sessionId: session.id,
           cwd,
-          folders: projectFolderPaths(project, folderExists),
+          folders: chatContextFolders(project, session, folderExists),
           references: project?.references ?? [],
           mode: session.mode,
           sandbox: session.sandbox,
@@ -5701,7 +5704,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const prefaceInput: PrefaceInput = {
             sessionId: session.id,
             cwd,
-            folders: projectFolderPaths(project, folderExists),
+            folders: chatContextFolders(project, session, folderExists),
             references: project?.references ?? [],
             mode: session.mode,
             sandbox: session.sandbox,
@@ -6293,6 +6296,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const kind = (payload.name || "").trim();
               if (kind === "probe" && window.workhorse?.development) {
                 const { tabProbe, streamProbe, inspectDesk } = await import("../ui/tab-probe");
+                if (payload.message === "attach-check") {
+                  const active = latest.sessions.find(item => item.id === latest.activeSessionId);
+                  const project = latest.projects.find(item => item.id === active?.projectId);
+                  const root = primaryFolder(project, folderExists)?.path.replaceAll("\\", "/");
+                  if (!active || active.id !== payload.chat || active.status !== "idle" || active.parentId ||
+                      active.messages.length || active.composerDraft || active.composerImages?.length || active.folders?.length ||
+                      !project || !/^Desk check [a-f0-9]{8}$/i.test(project.name) ||
+                      !root?.endsWith("/folder-final")) {
+                    await replyAsk({ error: "Expected an empty attachment check chat." });
+                    return;
+                  }
+                  const paths = project.references.filter(item => item.kind === "file" &&
+                    ["one/src", "two/src", "chosen.md", "missing.txt", "empty.md"].some(name =>
+                      item.value.replaceAll("\\", "/") === root + "/" + name)).map(item => item.value);
+                  if (paths.length !== 5) {
+                    await replyAsk({ error: "Missing attachment fixtures." });
+                    return;
+                  }
+                  driveComposer({ sessionId: active.id, text: "", caret: 0, attachPaths: paths });
+                  await replyAsk({ text: JSON.stringify({ ok: true, staged: paths.length }) });
+                  return;
+                }
                 if (payload.message === "inspect" || payload.message === "mission-on") {
                   const active = latest.sessions.find(item => item.id === latest.activeSessionId);
                   if (payload.message === "mission-on") {
@@ -7012,19 +7037,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const from = latest.sessions.find((item) => item.id === payload.fromSessionId);
               const projectQuery = (payload.bot || "").trim().toLowerCase();
               const project =
-                (projectQuery
+                projectQuery
                   ? latest.projects.find(
                       (item) => item.id.toLowerCase() === projectQuery || item.name.toLowerCase() === projectQuery,
                     )
-                  : undefined) ??
-                latest.projects.find((item) => item.id === from?.projectId) ??
-                latest.projects.find((item) => item.id === latest.activeProjectId);
+                  : latest.projects.find((item) => item.id === (from?.projectId ?? latest.activeProjectId));
               if (!project) {
                 await replyAsk({ error: "No project is selected." });
                 return;
               }
               const already = project.references.some(
-                (item) => item.value.trim().toLowerCase() === value.toLowerCase(),
+                (item) => kind === "file" ? item.kind === "file" && folderKey(item.value) === folderKey(value)
+                  : item.value.trim().toLowerCase() === value.toLowerCase(),
               );
               if (already) {
                 await replyAsk({
@@ -7052,13 +7076,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const from = latest.sessions.find((item) => item.id === payload.fromSessionId);
               const projectQuery = (payload.name || "").trim().toLowerCase();
               const project =
-                (projectQuery
+                projectQuery
                   ? latest.projects.find(
                       (item) => item.id.toLowerCase() === projectQuery || item.name.toLowerCase() === projectQuery,
                     )
-                  : undefined) ??
-                latest.projects.find((item) => item.id === from?.projectId) ??
-                latest.projects.find((item) => item.id === latest.activeProjectId);
+                  : latest.projects.find((item) => item.id === (from?.projectId ?? latest.activeProjectId));
               if (!project) {
                 await replyAsk({ error: "No project is selected." });
                 return;

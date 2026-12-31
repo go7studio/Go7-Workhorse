@@ -150,7 +150,9 @@ export function offloadChatImage(image: ChatImage, userData: string): ChatImage 
   }
   // Videos can be up to 60 MB and are never shipped as raw base64 to models;
   // leave the user's disk path intact instead of copying 60 MB into attachments/.
-  if (next.kind === "video") return next;
+  // Folder and file links are prompt metadata. A directory cannot be read as
+  // a blob, and a path-only file may exceed the inline size limit.
+  if (next.directory || next.kind === "file" || next.kind === "video") return next;
   const source = next.sourcePath?.trim();
   if (!source) return next;
   if (insideDir(attachmentsDir(userData), source)) return next;
@@ -197,7 +199,7 @@ function attachmentMightMove(image: unknown, userData: string): boolean {
     }
   }
   if (typeof row.data === "string" && stripDataUrl(row.data).length > 0) return true;
-  if (row.kind === "video") return false;
+  if (row.kind === "file" || row.kind === "video") return false;
   const source = typeof row.sourcePath === "string" ? row.sourcePath.trim() : "";
   return source.length > 0 && !insideDir(attachmentsDir(userData), source);
 }
@@ -260,7 +262,7 @@ export function hydrateChatImage(image: ChatImage): ChatImage {
   const raw = typeof next.data === "string" ? stripDataUrl(next.data) : "";
   if (raw) return raw === next.data ? next : { ...next, data: raw };
   // Never slurp a 60 MB raw video into base64 RAM; derived keyframes carry the pixels.
-  if (next.kind === "video") return next;
+  if (next.directory || next.kind === "file" || next.kind === "video") return next;
   const source = next.sourcePath?.trim();
   if (!source) return next;
   let bytes: Buffer;

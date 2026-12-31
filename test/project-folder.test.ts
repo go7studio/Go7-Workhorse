@@ -152,7 +152,8 @@ test("linking a temporary folder warns instead of refusing", () => {
   assert.match(body, /if \(volatileFolderPath\(folderPath\)\)/, "the warning has to be at the moment of choosing");
   assert.match(body, /notifyDesktop/, "and it has to reach the person, not the console");
   assert.doesNotMatch(body, /volatileFolderPath\(folderPath\)\)\s*return/, "linking must never be refused");
-  assert.match(body, /folders: \[\.\.\.project\.folders, folderFromPath\(folderPath/, "the folder is still linked");
+  assert.match(body, /appendProjectFolder\(project\.folders, folderPath, picked\.bookmark\)/, "the folder is still linked");
+  assert.match(body, /stateRef\.current\.activeProjectId[\s\S]*await window\.workhorse\.pickFolder\(\)/);
 });
 
 test("the missing-folder answer is something React can redraw on", () => {

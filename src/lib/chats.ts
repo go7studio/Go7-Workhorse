@@ -580,6 +580,7 @@ export function withComposerDrafts(
 }
 
 type DraftFields =
+  | "folders"
   | "lineup"
   | "messages"
   | "archivedAt"
@@ -605,7 +606,7 @@ type DraftFields =
 export function isDraftChat(session: Pick<Session, DraftFields>): boolean {
   // A Link mission can start on an empty chat. Its workers need the same
   // parent after restart, even if the parent never sent a user prompt.
-  if (session.linkBridge || session.lineup?.rows.length) return false;
+  if (session.linkBridge || session.lineup?.rows.length || session.folders?.length) return false;
   if (typeof session.archivedAt === "number") return false;
   if (session.parentId || session.hidden || session.agentRun) return false;
   if (session.transcriptSidecar || session.transcriptOffloaded || session.retainedReport) return false;

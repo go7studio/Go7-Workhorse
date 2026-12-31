@@ -152,20 +152,7 @@ type WorkhorseBridge = {
   mediaWave?: (filePath: string) => Promise<Array<{ label: string; peaks: number[] }>>;
   onMediaOpen?: (handler: (filePath: string) => void) => () => void;
   pathForFile: (file: File) => string;
-  listDropFiles: (paths: string[]) => Promise<
-    {
-      name: string;
-      mimeType: string;
-      kind: import("./lib/types").AttachmentKind;
-      text?: string;
-      data?: string;
-      sourcePath?: string;
-      size?: number;
-      folder?: string;
-      folderPath?: string;
-      directory?: boolean;
-    }[]
-  >;
+  listDropFiles: (paths: string[]) => Promise<ReturnType<typeof import("../electron/drop-files").listDropBatch>>;
   revealProject: (folder: string) => Promise<void>;
   missingFolders: (folders: string[]) => Promise<string[]>;
   openExternal?: (href: string) => Promise<boolean>;

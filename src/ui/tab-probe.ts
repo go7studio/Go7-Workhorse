@@ -86,6 +86,11 @@ export function inspectDesk(state: import("../lib/types").AppState) {
     content: settings ? [...settings.children].filter(el => !el.classList.contains("settings-bar") &&
       el.getClientRects().length > 0).length : 0,
     back: Boolean([...(settings?.querySelectorAll("button") ?? [])].some(el => el.textContent?.trim() === "Back")),
+    folders: chat?.folders?.length ?? 0,
+    folderChips: document.querySelectorAll(".composer-thumb.folder").length,
+    attachmentChips: document.querySelectorAll(".composer-thumb").length,
+    attachmentNotice: Boolean(document.querySelector(".composer-attach-notice[role=status]")?.getClientRects().length),
+    dismissNotice: Boolean(document.querySelector(".composer-attach-notice button:enabled")),
     draftLength: field?.value.length, mission: chat?.crewModes?.includes("mission") ?? false,
     cap: chat?.missionCaps?.maxTokens,
     chip: Boolean(document.querySelector(".composer-crew-chip[title='Clear Mission']")?.getClientRects().length),

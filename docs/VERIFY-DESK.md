@@ -255,3 +255,42 @@ the current denominator. Run stopped, interrupted, timed-out, failed and
 successful cases separately. Reopen the chat, inspect history and check that
 no extra worker, billing event or handoff was created. A completed worker
 does not prove that its overall mission has met the acceptance criteria.
+
+## Folder and file intake
+
+Run the transport and folder tests on each platform with an isolated temporary
+directory. Include `folder-intake`, `attachments`, `attachment-store-safety`,
+`attach-pick`, `project-folder` and `folder-access`. Keep the test runner's
+timeout enabled. The fixtures cover read failures, hidden descendants, duplicate
+paths, same-name folders, size limits, an empty root, Unicode and long paths.
+Verify that an ACP turn contains the explicit file and a linked directory.
+Path links must stay out of the binary attachment store. A chat folder adds
+context only to its own prompt. Check that cwd and tool roots do not change.
+
+On Windows the installed Dev bridge can also exercise actual project creation,
+file references, disk intake, the mounted composer and draft persistence. Use
+PowerShell 7 from the checkout, a fresh working directory and an idle test chat
+with no open tabs. Pass a new folder named `folder-final` and a new output path.
+The test creates a retained synthetic project and an unsent draft. It makes
+no model call. Keep the recording and the synthetic folder with the report.
+
+```powershell
+.\scripts\verify-folders.ps1 -Folder (Join-Path $evidence 'folder-final') -OutputPath (Join-Path $evidence 'folders.json')
+```
+
+The probe stages five references from the new project. Two folders share
+the name src, one with forty text files. There is a separate Markdown file,
+an empty file and a missing path. Require a visible warning with a working
+dismiss control, two separate folder chips, two file chips, 24 persisted
+entries, the explicit selection intact and the missing path excluded. Verify
+the previous chat has the same draft length, folder count and attachment count
+on return. Then revisit the test chat. Confirm the same four chips and no send.
+
+Bridge staging bypasses the OS picker. Separately exercise file and directory
+selection in the native dialog, cancel, drag a mixed batch and paste a screenshot.
+Try disconnecting a drive and switching away while a slow selection loads.
+Remove either of two same-name folders. Check the remaining absolute path.
+Reload and compare the saved paths, actual prompt content and resulting tool
+permissions. Reject a silent drop, cross-chat attachment, duplicate submission
+or any unexpected expansion of access. Repeat with a multi-gigabyte directory
+without loading its contents into the transcript.

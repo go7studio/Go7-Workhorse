@@ -1,5 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
+import { stopOwnedTree, type OwnedTree, type StopResult } from "./owned-process";
 import path from "node:path";
 import type { ChildProcess } from "node:child_process";
 import { deskHelperEnv, deskToolEnv } from "./desk-path";
@@ -211,7 +213,86 @@ function hasExited(target: number | ChildProcess | null | undefined): boolean {
 
 let registryDir: string | null = null;
 let registryDeskPid = process.pid;
-const tracked = new Map<number, { child: ChildProcess; sessionId: string; stopWith: StopShape }>();
+export type ProcessOwner = "grok" | "claude" | "cursor" | "codex" | "terminal" | "browser" | "tool";
+type Tracked = OwnedTree & {
+  id: string;
+  sessionId: string;
+  owner: ProcessOwner;
+  startedAt: number;
+  stopWith: StopShape;
+  stopping?: Promise<StopResult>;
+  failure?: string;
+};
+const tracked = new Map<number, Tracked>();
+let closing = false;
+
+export function beginProcessShutdown(): void {
+  closing = true;
+}
+
+/** Never expose ChildProcess handles or accept a pid from the renderer. */
+export function processActivity() {
+  return Array.from(tracked, ([pid, entry]) => ({
+    pid, id: entry.id, sessionId: entry.sessionId, owner: entry.owner, startedAt: entry.startedAt,
+    stopping: Boolean(entry.stopping), failure: entry.failure, exited: hasExited(entry.child),
+  }));
+}
+
+/** Signal delivery is not exit. Keep both the live handle and the boot
+ * record until we can account for the processes we saw at stop time. */
+export function stopOwnedProcess(child: ChildProcess): Promise<StopResult> {
+  const pid = child.pid;
+  if (!pid) return Promise.resolve({ ok: false, message: "Process did not start." });
+  const entry = tracked.get(pid);
+  if (!entry || entry.child !== child) {
+    return Promise.resolve(hasExited(child) ? { ok: true } : { ok: false, message: "Process is no longer owned." });
+  }
+  if (entry.stopping) return entry.stopping;
+  entry.failure = undefined;
+  entry.stopping = stopOwnedTree(entry).then(result => {
+    entry.stopping = undefined;
+    if (result.ok) {
+      if (tracked.get(pid) === entry) forgetProcessGroup(pid);
+    } else {
+      entry.failure = result.message;
+    }
+    return result;
+  });
+  return entry.stopping;
+}
+
+export function retryProcessStop(id: string): Promise<StopResult> {
+  for (const entry of tracked.values()) {
+    if (entry.id === id && entry.failure) return stopOwnedProcess(entry.child);
+  }
+  return Promise.resolve({ ok: false, message: "This process has changed. Refresh and try again." });
+}
+
+/** Reopening must not race an older runtime flushing this same native chat. */
+export async function waitForPreviousStop(owner: ProcessOwner, sessionId: string): Promise<void> {
+  for (const entry of tracked.values()) {
+    if (entry.owner !== owner || entry.sessionId !== sessionId) continue;
+    if (entry.stopping) await entry.stopping;
+    if (entry.failure && !hasExited(entry.child)) throw new Error("Previous runtime still stopping. Retry in Settings → Watch.");
+  }
+  if (closing) throw new Error("Workhorse is closing.");
+}
+
+export async function drainProcessStops(budgetMs: number): Promise<number> {
+  const stops = Array.from(tracked.values(), entry => entry.stopping).filter(Boolean);
+  if (stops.length) {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled(stops),
+        new Promise<void>(resolve => { timer = setTimeout(resolve, budgetMs); }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  return tracked.size;
+}
 
 export function procRegistryDir(userData: string): string {
   return path.join(userData, "procs");
@@ -238,6 +319,7 @@ export function resetProcRegistry(): void {
   registryDir = null;
   registryDeskPid = process.pid;
   tracked.clear();
+  closing = false;
 }
 
 export function procRecordFile(dir: string, deskPid: number, pgid: number): string {
@@ -292,20 +374,25 @@ export function trackProcessGroup<T extends ChildProcess>(
   sessionId = "",
   now = Date.now,
   stopWith: StopShape = "group",
+  owner: ProcessOwner = "tool",
 ): T {
   const pgid = child.pid;
   if (!pgid) return child;
-  tracked.set(pgid, { child, sessionId, stopWith });
+  const entry: Tracked = { child, sessionId, stopWith, owner, startedAt: now(), id: randomUUID() };
+  tracked.set(pgid, entry);
   if (registryDir) {
     writeProcRecord(registryDir, {
       pgid,
       sessionId,
       deskPid: registryDeskPid,
-      startedAt: now(),
+      startedAt: entry.startedAt,
       ...(stopWith === "tree" ? { stopWith } : {}),
     });
   }
-  child.once("exit", () => forgetProcessGroup(pgid));
+  child.once("exit", () => {
+    if (tracked.get(pgid) === entry && !entry.stopping && !entry.failure) forgetProcessGroup(pgid);
+  });
+  if (closing) void stopOwnedProcess(child);
   return child;
 }
 
@@ -320,9 +407,22 @@ export function forgetProcessGroup(pgid: number | undefined): void {
   }
 }
 
-/** Kill the group and drop its record in one move. Every stop path uses this. */
+function managedWindowsChild(
+  target: number | ChildProcess | null | undefined,
+  io: Partial<KillIo>,
+): target is ChildProcess {
+  return process.platform === "win32" && Object.keys(io).length === 0 &&
+    typeof target === "object" && Boolean(target?.pid && tracked.get(target.pid)?.child === target);
+}
+
+/** Existing callers that only need to initiate a stop can retain their
+ * boolean signal result. A tracked Windows tree always uses the verifier. */
 export function stopProcessGroup(target: number | ChildProcess | null | undefined, io: Partial<KillIo> = {}): boolean {
   const pid = typeof target === "number" ? target : target?.pid;
+  if (managedWindowsChild(target, io)) {
+    void stopOwnedProcess(target);
+    return true;
+  }
   const killed = killProcessGroup(target, io);
   forgetProcessGroup(pid);
   return killed;
@@ -336,6 +436,11 @@ export function stopProcessGroup(target: number | ChildProcess | null | undefine
 export function stopTrackedProcessGroups(io: Partial<KillIo> = {}): number {
   let stopped = 0;
   for (const [pgid, entry] of [...tracked.entries()]) {
+    if (!Object.keys(io).length) {
+      void stopOwnedProcess(entry.child);
+      stopped++;
+      continue;
+    }
     // A terminal's jobs sit in groups of their own; everything else is one group.
     const took = entry.stopWith === "tree" ? stopProcessTree(pgid, io) : stopProcessGroup(pgid, io);
     if (took) stopped += 1;
@@ -414,6 +519,10 @@ export function stopProcessTree(
 ): boolean {
   const pid = typeof target === "number" ? target : target?.pid;
   if (!pid || pid <= 0) return false;
+  if (managedWindowsChild(target, io)) {
+    void stopOwnedProcess(target);
+    return true;
+  }
   const resolved = killIo(io);
   if (hasExited(target)) {
     // A dead shell's pid may be someone else's by now, so there is no tree to

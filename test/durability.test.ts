@@ -158,7 +158,10 @@ test("quit waits for the save chain, bounded, and flushes the file", () => {
     /if \(quitDrained\) return;\s*\n\s*quitDrained = true;\s*\n\s*stopMacDictation\(\);\s*\n\s*learningCloser\?\.pause\(\)/,
     "the drain quits again, so every disposal below must be behind the guard",
   );
-  assert.match(main, /void drainStateForQuit\(\)\.finally\(\(\) => app\.quit\(\)\)/);
+  assert.match(main, /if \(draining\) \{\s*event\.preventDefault\(\);\s*return;/);
+  assert.match(main, /void drainStateForQuit\(\)\.finally\(\(\) => \{\s*draining = false;\s*app\.quit\(\);/);
+  assert.match(main, /const processDrain = drainProcessStops\(QUIT_DRAIN_MS\)/);
+  assert.match(main, /await processDrain/);
   assert.match(main, /await Promise\.race\(\[\s*\n\s*stateSaves\.idle\(\)/, "the queue is the thing being waited on");
   assert.match(main, /setTimeout\(resolve, QUIT_DRAIN_MS\)/, "a save that will not finish must not hold the desk open");
   assert.match(main, /await syncFileInPlace\(statePath\(\)\)/, "the last save before a quit is a hot save; nothing else will flush it");

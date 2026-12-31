@@ -1,0 +1,19 @@
+.runtime-panel .settings-row {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.runtime-panel .settings-row-copy {
+  flex-basis: 240px;
+  overflow-wrap: anywhere;
+}
+
+.runtime-panel .settings-control {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.runtime-panel .row-meta {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}

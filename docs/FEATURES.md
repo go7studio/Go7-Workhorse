@@ -296,7 +296,9 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   3D, Blender, Workshop, and Visualize open as tabs there. A web tab takes an http or
   https address and shows that page. Anything else says "Open an http or
   https address."
-- **Terminal** a shell scoped to that chat, in the same directory.
+- **Terminal** runs a shell in the chat’s working directory. **Hide terminal**
+  leaves the shell running. **Stop** waits for the shell and its observed
+  children to exit. A failed check leaves a retry available.
 - **Review**, and the compact **Changes** control beside the composer, open the
   changed files and diffs. Click a row to open the file beside the chat or as
   the project-home pane.
@@ -482,6 +484,16 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
 - A worker gets short rules and only the tools it may call: read and ask chats,
   one bounded helper, raise a block, read skills and references. It creates,
   renames, moves and deletes nothing on the desk.
+- **Settings → Watch → Runtime activity** lists the desk’s tracked processes
+  by chat. **Refresh & measure** samples resident memory across each process
+  tree. Shared pages can count more than once.
+- After a successful save, Workhorse can release idle ACP sessions whose
+  provider supports native resume. It keeps the two most recently used
+  sessions warm, gives other sessions a minute after the last turn, and
+  releases any still idle after ten minutes. The check runs every 15 seconds.
+  **Keep warm** exempts that chat and provider until quit. **Release** frees an
+  eligible runtime immediately. The chat stays saved for the next turn.
+  Active work, approvals, tools, background tasks and terminals are protected.
 - Every vendor CLI leads its own process group, so ending a worker or quitting
   the desk stops what it started. Known limit: a CLI that double-forks with
   `nohup`, `setsid`, launchd or systemd leaves that group.

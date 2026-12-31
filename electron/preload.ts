@@ -132,6 +132,8 @@ contextBridge.exposeInMainWorld("workhorse", {
   terminalStart: (sessionId: string, cwd: string) => ipcRenderer.invoke("terminal:start", { sessionId, cwd }),
   terminalWrite: (sessionId: string, text: string) => ipcRenderer.invoke("terminal:write", { sessionId, text }),
   terminalStop: (sessionId: string) => ipcRenderer.invoke("terminal:stop", sessionId),
+  runtimeSnapshot: (measure?: boolean) => ipcRenderer.invoke("runtime:snapshot", measure),
+  runtimeAction: (id: string, action: import("./runtime-leases").RuntimeAction) => ipcRenderer.invoke("runtime:action", id, action),
   onTerminalEvent: (handler: (event: import("./terminal-host").TerminalEvent) => void) => {
     const listener = (_event: IpcRendererEvent, payload: import("./terminal-host").TerminalEvent) => handler(payload);
     ipcRenderer.on("terminal:event", listener);

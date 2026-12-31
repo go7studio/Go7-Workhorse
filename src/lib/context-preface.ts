@@ -297,5 +297,7 @@ export function composeVendorPrompt(
       .filter((item) => item?.trim())
       .join("\n\n");
   }
-  return live ? `${live}\n\n${hinted}` : hinted;
+  // A native resume restores the conversation. The current folder links,
+  // references and desk controls can have changed while the CLI was cold.
+  return [live, turnContext, hinted].filter(item => item?.trim()).join("\n\n");
 }

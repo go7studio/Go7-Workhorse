@@ -515,7 +515,7 @@ export class BackgroundBrowserHost {
         attachRealProfile: input.attachRealProfile === true,
         realProfileDir: input.realProfileDir,
       });
-      trackProcessGroup(launched.child, sessionId, this.now, "tree");
+      trackProcessGroup(launched.child, sessionId, this.now, "tree", "browser");
       const slot: Slot = {
         session,
         child: launched.child,

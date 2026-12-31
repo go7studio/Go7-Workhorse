@@ -24,6 +24,7 @@ import {
   stopProcessGroup,
   stopProcessTree,
   stopTrackedProcessGroups,
+  drainProcessStops,
   trackProcessGroup,
   trackedProcessGroupCount,
   type ProcRecord,
@@ -328,6 +329,8 @@ test("a worker's end reaps the whole group, and so does the quit hook", { timeou
     const pids = await readPids(stub.report);
     const gone = await until(() => !alive(pids.child) && !alive(pids.grandchild), PROC_KILL_GRACE_MS + 2_000);
     assert.ok(gone, "the worker ended and the shell it started kept running");
+    // Group exit and the asynchronous verifier observing that exit are distinct.
+    assert.equal(await drainProcessStops(3_000), 0);
     // The record goes with the group, so the next boot has nothing to chase.
     assert.equal(trackedProcessGroupCount(), 0);
     assert.equal(stopTrackedProcessGroups(), 0, "the quit hook found a group nothing had cleaned up");
@@ -746,6 +749,7 @@ test("the quit sweep stops a vendor CLI and a custom shell alike", { skip: !POSI
     const shellGone = await until(() => !alive(sleeper), PROC_KILL_GRACE_MS + 1_000);
     assert.ok(vendorGone, "quit left the Claude CLI's shell running");
     assert.ok(shellGone, "quit left the custom bot's shell running");
+    assert.equal(await drainProcessStops(3_000), 0);
     assert.equal(trackedProcessGroupCount(), 0);
   } finally {
     trap(vendor?.pid);
@@ -841,6 +845,7 @@ test("a launch writes one small record, and its stop takes it away", { skip: !PO
     assert.equal(trackedProcessGroupCount(), 1);
     stopProcessGroup(child);
     assert.equal(fs.existsSync(file), false, "a stopped group left its record for the next boot to chase");
+    assert.equal(await drainProcessStops(3_000), 0);
     assert.equal(trackedProcessGroupCount(), 0);
   } finally {
     trap(child?.pid);

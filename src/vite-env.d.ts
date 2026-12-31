@@ -188,9 +188,11 @@ type WorkhorseBridge = {
   folderLeft?: (sessionId: string) => Promise<import("../electron/worktree-host").FolderLeft>;
   worktreesReport?: () => Promise<import("../electron/worktree-host").WorktreeSweepReport | null>;
   revealWorktrees?: () => Promise<void>;
-  terminalStart?: (sessionId: string, cwd: string) => Promise<{ ok: boolean; message?: string }>;
+  terminalStart?: (sessionId: string, cwd: string) => Promise<{ ok: boolean; message?: string; retryStop?: boolean }>;
   terminalWrite?: (sessionId: string, text: string) => Promise<{ ok: boolean; message?: string }>;
-  terminalStop?: (sessionId: string) => Promise<void>;
+  terminalStop?: (sessionId: string) => Promise<import("../electron/owned-process").StopResult>;
+  runtimeSnapshot?: (measure?: boolean) => Promise<import("../electron/runtime-leases").RuntimeSnapshot>;
+  runtimeAction?: (id: string, action: import("../electron/runtime-leases").RuntimeAction) => Promise<import("../electron/owned-process").StopResult>;
   onTerminalEvent?: (handler: (event: import("../electron/terminal-host").TerminalEvent) => void) => () => void;
   backgroundBrowserSetChromeAccess?: (
     sessionId: string,

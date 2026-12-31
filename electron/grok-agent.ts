@@ -1,7 +1,9 @@
 import { spawnCwd } from "./spawn-cwd";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { groupSpawnOptions, sessionIdFromSpec, stopProcessGroup, trackProcessGroup } from "./process-registry";
+import { groupSpawnOptions, sessionIdFromSpec, stopOwnedProcess, trackProcessGroup, waitForPreviousStop, type ProcessOwner } from "./process-registry";
+import type { StopResult } from "./owned-process";
+import { toolIsFinished } from "../src/lib/grok-events";
 import fs from "node:fs";
 import { withDeskToolEnv, withoutWorkhorsePrivateEnv } from "./desk-path";
 import { GROK_CLI_NOT_ON_PATH, resolveGrokCliBinary } from "./grok-login";
@@ -1501,6 +1503,33 @@ export class GrokAgent {
   private closed = false;
   private promptTail: Promise<unknown> = Promise.resolve();
   private promptAccepted = false;
+  private loadSupported = false;
+  private tools = new Set<string>();
+  private tasks = new Map<string, string | undefined>();
+  private lastTurn?: number;
+  private idleSince = Date.now();
+  private closing?: Promise<StopResult>;
+
+  get runtime() {
+    return {
+      pid: this.child?.pid,
+      idleSince: this.idleSince,
+      completedAt: this.lastTurn,
+      resumable: this.loadSupported && Boolean(this.sessionId) && this.canReuse,
+      busy: this.permissionWaiters.size ? "Approval pending"
+        : this.pending.size ? "Request in progress"
+        : this.tasks.size ? "Background task"
+        : this.tools.size ? "Tool running"
+        : undefined,
+    };
+  }
+
+  private noteTool(tool: GrokToolEvent) {
+    this.idleSince = Date.now();
+    if (toolIsFinished(tool.status)) this.tools.delete(tool.toolCallId);
+    else this.tools.add(tool.toolCallId);
+    this.handlers.onTool?.(tool);
+  }
   sessionId = "";
   opened: "session/new" | "session/load" = "session/new";
 
@@ -1547,12 +1576,21 @@ export class GrokAgent {
     await this.applyAdvertisedContextWindow(this.sessionId, this.configOptions, ACP_HANDSHAKE_TIMEOUT_MS);
   }
 
-  async start(options?: { vendorSessionId?: string; handshakeTimeoutMs?: number }): Promise<GrokStartResult> {
+  async start(options?: {
+    vendorSessionId?: string;
+    handshakeTimeoutMs?: number;
+    owner?: ProcessOwner;
+    chatId?: string;
+    onExit?: () => void;
+  }): Promise<GrokStartResult> {
     const handshakeTimeoutMs = options?.handshakeTimeoutMs ?? ACP_HANDSHAKE_TIMEOUT_MS;
     // Written down here rather than in each host's spawn function, so the four
     // ACP vendors record a launch the same way and a desk that dies without
     // stopping this group can still find it at the next boot.
-    const child = trackProcessGroup(this.spawn(this.spec), sessionIdFromSpec(this.spec));
+    const chatId = options?.chatId ?? sessionIdFromSpec(this.spec);
+    const owner = options?.owner ?? "grok";
+    if (chatId) await waitForPreviousStop(owner, chatId);
+    const child = trackProcessGroup(this.spawn(this.spec), chatId, Date.now, "group", owner);
     this.child = child;
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: Buffer | string) => this.onStdout(chunk));
@@ -1572,6 +1610,7 @@ export class GrokAgent {
       this.failAll(error);
     });
     child.on("exit", (code, signal) => {
+      options?.onExit?.();
       if (this.closed) return;
       this.closed = true;
       this.failAll(new Error(`${this.who} agent exited (${code ?? signal ?? "unknown"})${this.stderr.trim() ? `: ${this.stderr.trim()}` : ""}`));
@@ -1579,6 +1618,7 @@ export class GrokAgent {
 
     try {
       const initialize = await this.request("initialize", this.spec.initializeParams, handshakeTimeoutMs);
+      this.loadSupported = asRecord(initialize.agentCapabilities).loadSession === true;
       const wanted = options?.vendorSessionId?.trim();
       if (wanted) {
         let loaded: Record<string, unknown> | undefined;
@@ -1595,12 +1635,14 @@ export class GrokAgent {
           );
         } catch (error) {
           if (error instanceof Error && error.name === "TimeoutError") throw error;
+          this.loadSupported = false;
           // missing or failed load → create a new vendor session
         }
         if (loaded) {
           const sessionId = typeof loaded.sessionId === "string" && loaded.sessionId ? loaded.sessionId : wanted;
           this.sessionId = sessionId;
           this.opened = "session/load";
+          this.loadSupported = true;
           // A reopened chat keeps the effort, Fast, persona and model it picked.
           // These ride on config options, which a load answers with just as a new
           // session does, and only this call sets them: a desk restart used to put
@@ -1807,7 +1849,11 @@ export class GrokAgent {
   }
 
   async prompt(text: string, handlers: GrokAgentHandlers = {}, images: ChatImage[] = []): Promise<GrokPromptResult> {
-    const run = this.promptTail.then(() => this.promptUnlocked(text, handlers, images));
+    const run = this.promptTail.then(() => this.promptUnlocked(text, handlers, images)).finally(() => {
+      // Keep delivery of late tasks, but drop wrappers retaining every byte of
+      // the last answer and thought stream for as long as a CLI stays warm.
+      if (!this.closed) this.handlers = handlers;
+    });
     this.promptTail = run.then(
       () => undefined,
       () => undefined,
@@ -1821,6 +1867,7 @@ export class GrokAgent {
     images: ChatImage[] = [],
   ): Promise<GrokPromptResult> {
     this.operatorStopped = false;
+    this.lastTurn = undefined;
     let nextText = text;
     let nextImages = images;
     let continuations = 0;
@@ -1920,6 +1967,8 @@ export class GrokAgent {
     if (merged && handlers.emitResultUsage !== false) {
       handlers.onUsage?.({ ...merged, source: usageHasBilledTokens(merged) ? "turn" : "gauge" });
     }
+    this.idleSince = Date.now();
+    if (result.stopReason === "end_turn" && !this.operatorStopped) this.lastTurn = performance.now();
     return {
       text: collected,
       stopReason: typeof result.stopReason === "string" ? result.stopReason : undefined,
@@ -1990,6 +2039,8 @@ export class GrokAgent {
     for (const method of ["_x.ai/rewind/execute", "x.ai/rewind/execute"]) {
       try {
         await this.request(method, executeParams);
+        this.idleSince = Date.now();
+        this.lastTurn = performance.now();
         return true;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -2035,6 +2086,8 @@ export class GrokAgent {
     if (compact.contextUsed !== undefined || compact.tokensAfter !== undefined) {
       this.handlers.onCompact?.(compact);
     }
+    this.idleSince = Date.now();
+    this.lastTurn = performance.now();
     return compact;
   }
 
@@ -2066,24 +2119,18 @@ export class GrokAgent {
     this.spokeAfterRefusal = false;
   }
 
-  dispose(): void {
+  dispose(): Promise<StopResult> {
+    if (this.closing) return this.closing;
     this.closed = true;
     this.failAll(new Error(`${this.who} agent disposed`));
-    // The group, never the pid. `child.kill()` stopped the CLI and left every
-    // shell the CLI had started running — that is how 28 spinners outlived
-    // their worker by 71 minutes.
     const child = this.child;
     this.child = null;
-    if (child) {
-      const killed = stopProcessGroup(child);
-      if (!killed && !child.killed && child.exitCode == null && child.signalCode == null) {
-        try {
-          child.kill?.();
-        } catch {
-          /* already gone */
-        }
-      }
+    this.handlers = {};
+    if (child?.pid) return this.closing = stopOwnedProcess(child);
+    if (child && !child.killed && child.exitCode == null && child.signalCode == null) {
+      try { child.kill?.(); } catch { /* failed spawn */ }
     }
+    return this.closing = Promise.resolve({ ok: true });
   }
 
   private request(method: string, params: unknown, timeoutMs?: number): Promise<Record<string, unknown>> {
@@ -2186,7 +2233,7 @@ export class GrokAgent {
           title: method === "cursor/task" ? "Cursor task" : method.replace("cursor/", ""),
           toolCallId: String(params.toolCallId ?? params.agentId ?? method),
         });
-        if (tool) this.handlers.onTool?.(tool);
+        if (tool) this.noteTool(tool);
         return;
       }
       if (/compact/i.test(method)) {
@@ -2216,10 +2263,17 @@ export class GrokAgent {
       return;
     }
     if (classified.kind === "tool") {
-      this.handlers.onTool?.(classified.tool);
+      this.noteTool(classified.tool);
       return;
     }
     if (classified.kind === "background-task") {
+      this.idleSince = Date.now();
+      if (classified.task.status === "running") this.tasks.set(classified.task.id, classified.task.toolCallId);
+      else {
+        const callId = classified.task.toolCallId || this.tasks.get(classified.task.id);
+        this.tasks.delete(classified.task.id);
+        if (callId) this.tools.delete(callId);
+      }
       this.handlers.onBackgroundTask?.(classified.task);
       return;
     }

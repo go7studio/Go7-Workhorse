@@ -107,13 +107,16 @@ import { APP_VERSION } from "../src/lib/app-info";
 import { measureWorktreeStore, sweepStaleUserData, WORKTREE_MAX_TREES } from "./user-data-hygiene";
 import { faultDetail, memoryDetail, nullMainLog, openMainLog, startMemoryLog } from "./main-log";
 import {
+  beginProcessShutdown,
   configureProcRegistry,
+  drainProcessStops,
   procReapDetail,
   reapOrphanProcessGroups,
   runInProcessGroup,
   stopProcessGroup,
   stopTrackedProcessGroups,
 } from "./process-registry";
+import { RuntimeLeases, type RuntimeAction } from "./runtime-leases";
 import { clearPerfCause, setPerfBackgrounded, setPerfCause, stallThresholdMs, startPerfHeartbeat, withPerfCause } from "./perf-heartbeat";
 import { offloadStateTranscripts, readTranscriptSidecar, repairRetiredSidecars, transcriptSidecarPath } from "./transcript-store";
 import { createHotDeskMemory, mergeDeskSave, prepareDeskSaveText, type HotDeskMemory } from "./hot-desk-save";
@@ -1153,6 +1156,7 @@ function createWindow() {
 const grokHost = new GrokSessionHost();
 const codexHost = new CodexSessionHost();
 const terminalHost = new TerminalHost();
+let lastRuntimeSaveAt = 0;
 /*
  * Chat-owned background browser (Playwright/Chromium under userData).
  * Piper Chrome grant: setChromeAccess("granted") for this chat.
@@ -2174,8 +2178,9 @@ app.whenReady().then(async () => {
       typeof raw?.text === "string" ? raw.text : "",
     ),
   );
-  ipcMain.handle("terminal:stop", (_event, sessionId: unknown) => {
-    if (typeof sessionId === "string") terminalHost.stop(sessionId);
+  ipcMain.handle("terminal:stop", (event, sessionId: unknown) => {
+    if (!fromDesk(event) || typeof sessionId !== "string") return { ok: false, message: "Invalid terminal." };
+    return terminalHost.stop(sessionId);
   });
 
   /* ---- browser seat (Piper Chrome grant + background fallback) ----
@@ -2393,6 +2398,8 @@ app.whenReady().then(async () => {
     sweepGuard.cancel();
     residentDesk = state;
     const saved = (state as { sessions?: unknown }).sessions;
+    // A slow write submitted mid-turn must never certify a later completion.
+    const submittedAt = performance.now();
     if ("settings" in state) {
       const nextSettings = normalizeSettings((state as { settings?: unknown }).settings);
       const workshopChanged = JSON.stringify(liveSettings.workshop) !== JSON.stringify(nextSettings.workshop);
@@ -2415,6 +2422,7 @@ app.whenReady().then(async () => {
     // being empty, or superseded before it landed, never becomes its keep list.
     return stateSaves.enqueue(state).then((result) => {
       if (result?.written && Array.isArray(saved)) latestSavedSessions = saved;
+      if (result?.written && saved === latestSavedSessions) lastRuntimeSaveAt = submittedAt;
       return result;
     });
   });
@@ -3313,6 +3321,30 @@ app.whenReady().then(async () => {
   ipcMain.handle("cursor:detect-login", () => detectCursorLoginAsync());
   const cursorHost = new CursorSessionHost();
   disposeAtQuit("cursor", () => cursorHost.disposeAll());
+
+  const runtimes = new RuntimeLeases({
+    grok: grokHost, codex: codexHost, claude: claudeHost, cursor: cursorHost,
+  }, () => ({
+    current: residentDesk?.sessions, saved: latestSavedSessions,
+    savedAt: lastRuntimeSaveAt, pending: residentDesk?.pending,
+  }), Date.now, (id, sessionId, pid) => terminalHost.retryStop(id, sessionId, pid));
+  const sweep = setInterval(() => {
+    void runtimes.sweep().then(results => {
+      if (results.length) mainLog.record("runtime:idle", `released=${results.filter(r => r.ok).length} attempted=${results.length}`);
+    }).catch(() => mainLog.record("runtime:idle", "idle check failed"));
+  }, 15_000);
+  sweep.unref();
+  disposeAtQuit("runtime-sweep", () => clearInterval(sweep));
+  ipcMain.handle("runtime:snapshot", (event, measure: unknown) => {
+    if (!fromDesk(event)) throw new Error("Runtime activity is available only in the desk.");
+    return runtimes.snapshot(measure === true);
+  });
+  ipcMain.handle("runtime:action", (event, id: unknown, action: RuntimeAction) => {
+    if (!fromDesk(event) || typeof id !== "string" || !["pin", "unpin", "release", "retry"].includes(action)) {
+      return { ok: false, message: "Invalid runtime request." };
+    }
+    return runtimes.act(id, action);
+  });
   ipcMain.handle("cursor:prompt", async (event, raw: CursorPromptInput) => {
     const input: CursorPromptInput = {
       ...raw,
@@ -3509,6 +3541,7 @@ app.whenReady().then(async () => {
  */
 const QUIT_DRAIN_MS = 5_000;
 let quitDrained = false;
+let draining = false;
 
 /**
  * `state:save` returns as soon as the write is *queued*, not written. Quitting
@@ -3522,6 +3555,9 @@ let quitDrained = false;
  */
 async function drainStateForQuit(): Promise<void> {
   const started = Date.now();
+  // Drain alongside the save. One budget for all trees, including tools
+  // outside a vendor host and releases already underway.
+  const processDrain = drainProcessStops(QUIT_DRAIN_MS);
   let timer: NodeJS.Timeout | undefined;
   try {
     await Promise.race([
@@ -3539,18 +3575,22 @@ async function drainStateForQuit(): Promise<void> {
   } catch {
     /* nothing left to do about it at quit */
   }
-  mainLog.record("shutdown", `reason=quit drained_ms=${drained} timed_out=${drained >= QUIT_DRAIN_MS}`);
+  const unconfirmed = await processDrain;
+  mainLog.record("shutdown", `reason=quit drained_ms=${drained} timed_out=${drained >= QUIT_DRAIN_MS} unconfirmed_groups=${unconfirmed}`);
 }
 
 app.on("before-quit", (event) => {
-  // The drain calls `app.quit()` again, so this handler runs twice. Everything
-  // below it disposes something once; the second pass has to fall straight
-  // through, and so does a second Cmd-Q while the first drain is still going.
+  // A second quit request during the drain must not bypass the budget.
+  if (draining) {
+    event.preventDefault();
+    return;
+  }
   if (quitDrained) return;
   quitDrained = true;
   sweepGuard.cancel();
   stopMacDictation();
   learningCloser?.pause();
+  beginProcessShutdown();
   learningCloser?.close();
   // Every host that registered itself, in the order it was built. One that
   // throws must not keep the rest of them open.
@@ -3569,12 +3609,16 @@ app.on("before-quit", (event) => {
    * whatever the disposals left running is taken here by its group.
    */
   const stopped = stopTrackedProcessGroups();
-  if (stopped) mainLog.record("proc:reaped", `quit groups=${stopped}`);
+  if (stopped) mainLog.record("proc:stopping", `quit groups=${stopped}`);
   // After the disposals, so Lane 0's guard keeps every one of them behind the
   // second-pass return, and once per quit rather than once per handler run.
   mainLog.record("before-quit", memoryDetail());
   event.preventDefault();
-  void drainStateForQuit().finally(() => app.quit());
+  draining = true;
+  void drainStateForQuit().finally(() => {
+    draining = false;
+    app.quit();
+  });
 });
 
 app.on("will-quit", () => {

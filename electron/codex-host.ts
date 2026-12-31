@@ -275,9 +275,14 @@ export class CodexSessionHost {
     });
     const agent = new GrokAgent(spec, (launchSpec) => this.spawn(launchSpec as typeof spec));
     agent.noteSeat(input);
+    const chatId = input.sessionId;
     this.starting.add(input.sessionId);
     try {
       const started = await agent.start({
+        chatId, owner: "codex",
+        onExit: () => {
+          if (this.slots.get(chatId)?.agent === agent) this.slots.delete(chatId);
+        },
         vendorSessionId: action === "load" ? input.vendorSessionId : undefined,
       });
       emit({
@@ -312,9 +317,16 @@ export class CodexSessionHost {
     this.slots.get(sessionId)?.agent.cancel();
   }
 
-  dispose(sessionId: string): void {
-    this.slots.get(sessionId)?.agent.dispose();
+  runtimeSlots() {
+    return Array.from(this.slots, ([sessionId, { agent }]) => ({
+      sessionId, agent, busy: this.tails.has(sessionId) || this.starting.has(sessionId),
+    }));
+  }
+
+  dispose(sessionId: string) {
+    const agent = this.slots.get(sessionId)?.agent;
     this.slots.delete(sessionId);
+    return agent?.dispose();
   }
 
   disposeAll(): void {

@@ -17,35 +17,61 @@ export function TerminalPane({
   const [output, setOutput] = useState("");
   const [command, setCommand] = useState("");
   const [message, setMessage] = useState("");
+  const [status, setStatus] = useState<"starting" | "ready" | "stopping" | "failed" | "ended">("starting");
+  const generation = useRef(0);
   const scroller = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
+    let active = true;
+    generation.current++;
+    setStatus("starting");
+    setOutput("");
+    setMessage("");
     const off = window.workhorse?.onTerminalEvent?.((event) => {
       if (event.sessionId !== sessionId) return;
       if (event.type === "output") {
         setOutput((current) => `${current}${event.data}`.slice(-MAX_OUTPUT));
       } else {
+        setStatus("ended");
         setMessage(`Shell exited${event.code === null ? "" : ` (${event.code})`}.`);
       }
     });
     void window.workhorse?.terminalStart?.(sessionId, cwd).then((result) => {
+      if (!active) return;
       if (!result.ok) {
+        setStatus(result.retryStop ? "failed" : "ended");
         setMessage(result.message || "Could not start terminal.");
         return;
       }
+      setStatus("ready");
       if (initialCommand) {
         setOutput((current) => `${current}> ${initialCommand}\n`.slice(-MAX_OUTPUT));
         void window.workhorse?.terminalWrite?.(sessionId, initialCommand);
       }
+    }).catch(() => {
+      if (!active) return;
+      setMessage("Could not connect to the terminal.");
+      setStatus("ended");
     });
-    return () => off?.();
+    return () => { active = false; generation.current++; off?.(); };
   }, [sessionId, cwd, initialCommand]);
 
   useEffect(() => {
     if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
   }, [output]);
 
+  const stop = async () => {
+    const current = generation.current;
+    setStatus("stopping");
+    setMessage("Stopping shell and child processes…");
+    const result = await window.workhorse?.terminalStop?.(sessionId).catch(() => undefined);
+    if (generation.current !== current) return;
+    setStatus(result?.ok ? "ended" : "failed");
+    setMessage(result?.ok ? "Shell stopped." : result?.message || "Could not confirm exit. Retry stop.");
+  };
+
   const run = () => {
+    if (status !== "ready") return;
     const text = command.trim();
     if (!text) return;
     setOutput((current) => `${current}> ${text}\n`.slice(-MAX_OUTPUT));
@@ -66,18 +92,16 @@ export function TerminalPane({
           <button
             className="tiny"
             type="button"
-            onClick={() => {
-              void window.workhorse?.terminalStop?.(sessionId);
-              setMessage("Shell stopped.");
-            }}
+            disabled={status !== "ready" && status !== "failed"}
+            onClick={() => void stop()}
           >
-            Stop
+            {status === "stopping" ? "Stopping…" : status === "failed" ? "Retry stop" : "Stop"}
           </button>
-          <button className="tiny" type="button" onClick={onClose}>Close</button>
+          <button className="tiny" type="button" onClick={onClose} title="The shell keeps running when hidden">Hide terminal</button>
         </div>
       </header>
-      <pre ref={scroller}>{output || "Shell ready.\n"}</pre>
-      {message ? <p>{message}</p> : null}
+      <pre ref={scroller}>{output || (status === "ready" ? "Shell ready.\n" : "")}</pre>
+      {message ? <p role="status">{message}</p> : null}
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -87,6 +111,7 @@ export function TerminalPane({
         <span aria-hidden="true">›</span>
         <input
           autoFocus
+          readOnly={status !== "ready"}
           value={command}
           onChange={(event) => setCommand(event.target.value)}
           placeholder="Run a command"

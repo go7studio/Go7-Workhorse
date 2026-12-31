@@ -70,6 +70,8 @@ export default defineConfig({
       vite: {
         build: {
           rollupOptions: {
+            // Node 22 needs an explicit external for the SQLite builtin.
+            external: ["node:sqlite"],
             output: { entryFileNames: "meter-job.mjs", format: "es", inlineDynamicImports: true },
           },
         },

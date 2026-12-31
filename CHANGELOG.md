@@ -8,6 +8,13 @@ release are on the [releases page](https://github.com/go7studio/Go7-Workhorse/re
 `Go7-Workhorse-Setup-<version>.exe` for Windows and
 `Go7-Workhorse-<version>-mac-arm64.dmg` or `-mac-x64.dmg` for macOS.
 
+## [0.8.38](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.37...v0.8.38) (2026-12-31)
+
+
+### Bug Fixes
+
+* reduce startup stalls and keep chats, tabs and agent activity in sync ([#511](https://github.com/go7studio/Go7-Workhorse/issues/511)) ([3e0f29e](https://github.com/go7studio/Go7-Workhorse/commit/3e0f29eda866803e54549485a24697bfbaaf706c))
+
 ## [0.8.37](https://github.com/go7studio/Go7-Workhorse/compare/v0.8.36...v0.8.37) (2026-12-30)
 
 

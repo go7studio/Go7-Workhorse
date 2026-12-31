@@ -1,7 +1,7 @@
 {
   "name": "go7-workhorse",
   "productName": "Go7 Workhorse",
-  "version": "0.8.37",
+  "version": "0.8.38",
   "private": true,
   "description": "One desk for every AI subscription you already pay for: Grok, Claude, Codex, Cursor, and your own API keys, each under its own login, on Windows and macOS.",
   "keywords": [
@@ -102,7 +102,10 @@
     "productName": "Go7 Workhorse",
     "copyright": "Copyright © 2026 Go7 Studio",
     "asar": true,
-    "asarUnpack": ["dist-electron/desk-jobs.mjs", "dist-electron/meter-job.mjs"],
+    "asarUnpack": [
+      "dist-electron/desk-jobs.mjs",
+      "dist-electron/meter-job.mjs"
+    ],
     "afterPack": "scripts/after-pack.cjs",
     "afterSign": "scripts/after-sign.cjs",
     "directories": {
@@ -147,7 +150,12 @@
     ],
     "win": {
       "target": "nsis",
-      "extraResources": [{ "from": "build/windows-process-sample.exe", "to": "windows-process-sample.exe" }],
+      "extraResources": [
+        {
+          "from": "build/windows-process-sample.exe",
+          "to": "windows-process-sample.exe"
+        }
+      ],
       "icon": "assets/app-icons/go7-workhorse.ico",
       "executableName": "Go7 Workhorse"
     },

@@ -1,5 +1,6 @@
 import { execFile, type ChildProcess } from "node:child_process";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { deskHelperEnv } from "./desk-path";
 
@@ -31,15 +32,29 @@ function capture(file: string, args: string[], timeout: number): Promise<string>
   });
 }
 
+async function windowsSnapshot(): Promise<string> {
+  // Never resolve executables from the project or the environment's PATH.
+  const packaged = process.resourcesPath && !process.defaultApp;
+  const root = packaged ? process.resourcesPath : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "build");
+  try {
+    return await capture(path.join(root, "windows-process-sample.exe"), [], 2_500);
+  } catch (error) {
+    // Direct source runs can happen before the first build. Do not add a
+    // second timeout or accept an incomplete sample after a failed run.
+    if (packaged || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  return capture(system("WindowsPowerShell\\v1.0\\powershell.exe"), [
+    "-NoProfile", "-NonInteractive", "-Command",
+    "$ErrorActionPreference='Stop'; " +
+    "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,CreationDate | " +
+    "ForEach-Object { '{0} {1} 0 {2} {3}' -f $_.ProcessId,$_.ParentProcessId,$_.WorkingSetSize,$_.CreationDate.Ticks }",
+  ], 2_500);
+}
+
 /** Numeric columns only. Never import process names, arguments, or environments. */
 export async function sampleProcesses(): Promise<ProcessSample[]> {
   const text = WINDOWS
-    ? await capture(system("WindowsPowerShell\\v1.0\\powershell.exe"), [
-        "-NoProfile", "-NonInteractive", "-Command",
-        "$ErrorActionPreference='Stop'; " +
-        "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,CreationDate | " +
-        "ForEach-Object { '{0} {1} 0 {2} {3}' -f $_.ProcessId,$_.ParentProcessId,$_.WorkingSetSize,$_.CreationDate.Ticks }",
-      ], 2_500)
+    ? await windowsSnapshot()
     : await capture("ps", ["-axo", "pid=,ppid=,pgid=,rss="], 1_000);
   const rows: ProcessSample[] = [];
   for (const line of text.trim().split("\n")) {

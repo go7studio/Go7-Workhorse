@@ -103,6 +103,10 @@ async function afterPack(context) {
           "The Windows dictation helper is missing from the packed app. Build build/windows-dictation.exe before packaging.",
         );
       }
+      const sampler = path.join(context.appOutDir, "resources", "windows-process-sample.exe");
+      if (!fs.existsSync(sampler) || fs.statSync(sampler).size < 1024) {
+        throw new Error("The packed Windows process sampler is missing or incomplete.");
+      }
       writeWinBuildMarker(context.appOutDir);
     }
     return;

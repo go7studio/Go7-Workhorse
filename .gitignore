@@ -33,3 +33,4 @@ attachments/
 build/ms-playwright/
 # Compiled from electron/windows-dictation.cs before dev or a Windows pack.
 build/windows-dictation.exe
+build/windows-process-sample.exe

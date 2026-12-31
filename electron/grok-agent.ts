@@ -1495,6 +1495,8 @@ export class GrokAgent {
   private advertisedWindows: number[] = [];
   /** Last size this process actually handed the session, so a repeat pick does not ask again. */
   private appliedContextWindow?: number;
+  get acknowledgedWindow() { return this.appliedContextWindow; }
+  get launchModel() { return this.spec.model; }
   private windowTail = Promise.resolve();
   private closed = false;
   private promptTail: Promise<unknown> = Promise.resolve();

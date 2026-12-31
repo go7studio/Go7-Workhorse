@@ -29,6 +29,8 @@ type GrokPromptBridgeInput = {
 type GrokBridgeEvent = GrokEventPayload & { assistantId?: string };
 
 type GrokEventPayload =
+  | import("./lib/turn-receipts").Dispatch
+  | { type: "context-ack"; sessionId: string; model: string; requested: number; effective?: number }
   | { type: "chunk"; sessionId: string; text: string; textMode?: "delta" }
   | { type: "thought"; sessionId: string; text: string; textMode?: "delta" }
   | { type: "done"; sessionId: string; stopReason?: string }
@@ -315,6 +317,7 @@ type WorkhorseBridge = {
   ) => Promise<import("../electron/custom-http").CustomModelTestResult>;
   customAnswerPermission: (requestId: string, answer: import("./lib/permissions").PermissionAnswer) => Promise<boolean>;
   customPrompt: (input: {
+    assistantId?: string;
     sessionId: string;
     projectId?: string;
     text: string;
@@ -380,7 +383,7 @@ type WorkhorseBridge = {
     tokensAfter?: number;
   }>;
   grokSessionInfo: (sessionId: string) => Promise<import("./lib/context-stats").ChatContextStats | null>;
-  grokContextWindow: (sessionId: string, tokens: number) => Promise<boolean>;
+  grokContextWindow: (sessionId: string, tokens: number, model?: string) => Promise<import("./lib/turn-receipts").WindowAck>;
   grokRewind: (input: GrokPromptBridgeInput & { keepUserIndex: number }) => Promise<{
     reset?: boolean;
     rewound?: boolean;

@@ -41,6 +41,7 @@ import { McpToolBridge } from "./mcp-tool-bridge";
 import { restrictMcpServersToTools } from "../src/lib/mcp-servers";
 
 export type CustomPromptInput = {
+  assistantId?: string;
   sessionId: string;
   projectId?: string;
   text: string;

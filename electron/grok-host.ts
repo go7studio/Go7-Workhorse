@@ -66,6 +66,7 @@ export type GrokCompactInput = GrokSessionOpenInput & {
 };
 
 export type GrokIpcEvent =
+  | { type: "context-ack"; sessionId: string; model: string; requested: number; effective?: number }
   | { type: "chunk"; sessionId: string; text: string; textMode?: "delta" }
   | { type: "thought"; sessionId: string; text: string; textMode?: "delta" }
   | { type: "done"; sessionId: string; stopReason?: string }
@@ -228,6 +229,10 @@ export class GrokSessionHost {
     await this.ensureAgent(input, emit);
     const slot = this.slots.get(input.sessionId);
     if (!slot) throw new Error("grok agent is not running");
+    if (input.contextWindow && input.assistantId) emit({
+      type: "context-ack", sessionId: input.sessionId, model: input.model,
+      requested: input.contextWindow, effective: slot.agent.acknowledgedWindow,
+    });
     const text = composeVendorPrompt(input.text, input.preface, slot.agent.promptContext, {
       mode: input.mode,
       sandbox: input.sandbox,
@@ -440,13 +445,19 @@ export class GrokSessionHost {
   }
 
   /** Push a 256k/500k pick into the live Grok session. No slot yet means the next prompt applies it. */
-  async preferContextWindow(sessionId: string, tokens: number): Promise<boolean> {
+  async preferContextWindow(sessionId: string, tokens: number, model?: string): Promise<import("../src/lib/turn-receipts").WindowAck> {
     const slot = this.slots.get(sessionId);
-    if (!slot) return false;
+    if (!slot || !slot.agent.sessionId || (model && slot.agent.launchModel !== model)) return { status: "next" };
     const pick = Math.round(tokens);
-    if (!Number.isFinite(pick) || pick <= 0) return false;
-    await slot.agent.preferContextWindow(pick);
-    return true;
+    if (!Number.isFinite(pick) || pick <= 0) return { status: "rejected" };
+    try {
+      await slot.agent.preferContextWindow(pick);
+    } catch {
+      return { status: "rejected", effective: slot.agent.acknowledgedWindow };
+    }
+    if (this.slots.get(sessionId) !== slot) return { status: "next" };
+    const effective = slot.agent.acknowledgedWindow;
+    return { status: effective === pick ? "accepted" : "rejected", effective };
   }
 
   async rewind(

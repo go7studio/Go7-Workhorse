@@ -3246,14 +3246,28 @@ app.whenReady().then(async () => {
     }
   });
 
+  const dispatched = (
+    origin: Electron.WebContents, provider: import("../src/lib/types").ProviderId,
+    input: GrokPromptInput | CustomPromptInput,
+  ) => {
+    if (!input.assistantId) return;
+    const receipt: import("../src/lib/turn-receipts").Dispatch = {
+      type: "dispatch", provider, sessionId: input.sessionId, assistantId: input.assistantId,
+      model: input.model, effort: input.effort, mode: input.mode, sandbox: input.sandbox,
+      servers: input.mcpServers?.length ?? 0, contextWindow: "contextWindow" in input ? input.contextWindow : undefined,
+    };
+    sendToDesk(origin, provider + ":event", receipt);
+  };
+
   ipcMain.handle("codex:prompt", async (event, raw: CodexPromptInput) => {
     const input: CodexPromptInput = withCursorMcpHandoff("codex", {
       ...raw,
       cwd: requireSessionCwd(raw.cwd),
     });
+    dispatched(event.sender, "codex", input);
     const result = await codexHost.prompt(input, (payload) => {
       try {
-        sendToDesk(event.sender, "codex:event", payload);
+        sendToDesk(event.sender, "codex:event", input.assistantId ? { ...payload, assistantId: input.assistantId } : payload);
       } catch (error) {
         console.error("workhorse codex event send failed", error);
       }
@@ -3278,10 +3292,11 @@ app.whenReady().then(async () => {
       cwd: requireSessionCwd(raw.cwd),
       unlistedModel: !claudeModelListed(raw.model),
     });
+    dispatched(event.sender, "claude", input);
     return await claudeHost.prompt(input, (payload) => {
       if (payload.type === "vendor-models") rememberVendorModels(app.getPath("userData"), payload.provider, payload.models);
       try {
-        sendToDesk(event.sender, "claude:event", payload);
+        sendToDesk(event.sender, "claude:event", input.assistantId ? { ...payload, assistantId: input.assistantId } : payload);
       } catch (error) {
         console.error("workhorse claude event send failed", error);
       }
@@ -3303,9 +3318,10 @@ app.whenReady().then(async () => {
       ...raw,
       cwd: requireSessionCwd(raw.cwd),
     };
+    dispatched(event.sender, "cursor", input);
     const result = await cursorHost.prompt(input, (payload) => {
       try {
-        sendToDesk(event.sender, "cursor:event", payload);
+        sendToDesk(event.sender, "cursor:event", input.assistantId ? { ...payload, assistantId: input.assistantId } : payload);
       } catch (error) {
         console.error("workhorse cursor event send failed", error);
       }
@@ -3352,9 +3368,10 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("custom:prompt", async (event, raw: CustomPromptInput) => {
     const input = withCursorMcpHandoff("custom", { ...raw, cwd: requireSessionCwd(raw.cwd), config: customConfigForPrompt(raw) });
+    dispatched(event.sender, "custom", input);
     const result = await customHost.prompt(input, (payload) => {
       try {
-        sendToDesk(event.sender, "custom:event", payload);
+        sendToDesk(event.sender, "custom:event", input.assistantId ? { ...payload, assistantId: input.assistantId } : payload);
       } catch (error) {
         console.error("workhorse custom event send failed", error);
       }
@@ -3374,6 +3391,7 @@ app.whenReady().then(async () => {
       ...raw,
       cwd: requireSessionCwd(raw.cwd),
     });
+    dispatched(event.sender, "grok", input);
     const result = await grokHost.prompt(input, (payload) => {
       try {
         // The session survives Steer. Bind each callback to the prompt that owns it.
@@ -3417,14 +3435,9 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.handle("grok:context-window", async (_event, sessionId: string, tokens: number) => {
-    if (typeof sessionId !== "string" || !sessionId.trim()) return false;
-    if (typeof tokens !== "number" || !Number.isFinite(tokens)) return false;
-    try {
-      return await grokHost.preferContextWindow(sessionId, tokens);
-    } catch {
-      return false;
-    }
+  ipcMain.handle("grok:context-window", (_event, sessionId: string, tokens: number, model?: string) => {
+    if (typeof sessionId !== "string" || !sessionId.trim() || !Number.isFinite(tokens)) return { status: "rejected" };
+    return grokHost.preferContextWindow(sessionId, tokens, model);
   });
 
   ipcMain.handle("grok:fork", async (event, raw: GrokPromptInput) => {

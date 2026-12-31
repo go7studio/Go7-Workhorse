@@ -24,6 +24,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { claudeAuthFailure } from "./claude-auth-failure";
+import { receipts } from "./turn-receipts";
 import { permissionDelivery, deliverPermission, expirePermission } from "./permission-delivery";
 import { StoreContext, StoreRuntimeContext, useStoreSelector } from "./store-context";
 export { useStore, useStoreReader, useStoreSelector } from "./store-context";
@@ -2407,14 +2408,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       session.effort !== arrival.effort ||
       (remember && Boolean(session.fastMode) !== (arrival.fastMode === true));
     if (switched) {
+      receipts.resetWindow(session.id);
       // One router for every vendor: this and the mode, sandbox and network
       // switches below had copies with no Cursor branch, so a Cursor run kept
       // going on the model or the access the person had just taken from it.
       cancelVendorSession(session);
     }
-    const grokWindow: { current: { sessionId: string; tokens: number } | null } = { current: null };
     setState((latest) => {
-      const live = latest.sessions.find((item) => item.id === latest.activeSessionId);
+      const live = latest.sessions.find((item) => item.id === session.id);
       if (!live) return latest;
       if (provider === "custom" && botId) {
         const bot = latest.settings.customBots.find((item) => item.id === botId);
@@ -2435,10 +2436,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const replied = rememberLive ? withBotContext(next, arrivalLive.contextWindow) : next;
       const modelAlways = computerModelIsAlways(latest.settings.computerAlways, provider, model, botId);
       const seated = modelAlways ? { ...replied, computer: "on" as const, computerHold: undefined } : replied;
-      if (rememberLive && seated.provider === "grok") {
-        const tokens = contextWindowFor("grok", seated.model, undefined, undefined, seated.contextWindow);
-        if (tokens > 0) grokWindow.current = { sessionId: seated.id, tokens };
-      }
       const nextState = {
         ...latest,
         botSeats: rememberLive ? noteBotSeat(bookedLive, seated) : latest.botSeats,
@@ -2450,9 +2447,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       stateRef.current = nextState;
       return nextState;
     });
-    if (grokWindow.current) {
-      void window.workhorse?.grokContextWindow?.(grokWindow.current.sessionId, grokWindow.current.tokens);
-    }
   }, []);
 
   const setSessionVendor = useCallback((provider: ProviderId, customBotId?: string) => {
@@ -2563,20 +2557,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const setSessionContextWindow = useCallback((tokens: number) => {
+  const setSessionContextWindow = useCallback(async (tokens: number) => {
     const pick = Math.round(tokens);
     const session = stateRef.current.sessions.find((item) => item.id === stateRef.current.activeSessionId);
     if (!session) return;
     if (!contextWindowsFor(session.provider, session.model).includes(pick)) return;
-    if (session.contextWindow === pick) return;
     const sessionId = session.id;
-    const tellGrok = session.provider === "grok";
+    const result = await receipts.changeWindow(session, pick, () => session.provider === "grok"
+      ? window.workhorse?.grokContextWindow?.(sessionId, pick, session.model) : undefined);
+    if (!result) return;
     setState((current) => {
       const live = current.sessions.find((item) => item.id === sessionId);
-      if (!live) return current;
-      if (!contextWindowsFor(live.provider, live.model).includes(pick)) return current;
-      if (live.contextWindow === pick) return current;
-      const seated = { ...live, contextWindow: pick };
+      if (!live || live.provider !== session.provider || live.model !== session.model) return current;
+      const applied = result.status === "rejected" ? result.effective : pick;
+      if (!applied || !contextWindowsFor(live.provider, live.model).includes(applied)) return current;
+      if (live.contextWindow === applied) return current;
+      const seated = { ...live, contextWindow: applied };
       return {
         ...current,
         botSeats: live.hidden ? current.botSeats : noteBotSeat(current.botSeats, seated),
@@ -2585,7 +2581,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ),
       };
     });
-    if (tellGrok) void window.workhorse?.grokContextWindow?.(sessionId, pick);
   }, []);
 
   const setSessionEnvironment = useCallback(async (kind: "local" | "worktree") => {
@@ -4440,6 +4435,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           },
         };
         const promptInput = {
+          assistantId,
           sessionId: session.id,
           projectId: session.projectId ?? undefined,
           text: promptText,
@@ -4503,6 +4499,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             },
           );
           const result = await window.workhorse.customPrompt({
+            assistantId,
             sessionId: session.id,
             projectId: session.projectId ?? undefined,
             text: promptText,
@@ -4537,6 +4534,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               inputs: routingProfileForModel("custom", session.model || custom.model, "routingProfile" in custom ? custom.routingProfile : undefined).inputs,
             },
           });
+          if (stalePromptEvent("done", assistantId, grokAssistantId.current[session.id])) return;
           const reply = typeof result?.text === "string" ? result.text.trim() : "";
           setState((latest) => ({
             ...latest,
@@ -4565,6 +4563,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             if (claudeAuthFailure(error)) refreshClaudeLogin();
             throw error;
           });
+          if (stalePromptEvent("done", assistantId, grokAssistantId.current[session.id])) return;
           const reply = typeof result?.text === "string" ? result.text.trim() : "";
           vendorSessionId =
             typeof result?.vendorSessionId === "string" && result.vendorSessionId
@@ -4594,6 +4593,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
           if (options?.replaceUserId) vendorSessionId = undefined;
           const result = await window.workhorse.cursorPrompt({ ...promptInput, vendorSessionId });
+          if (stalePromptEvent("done", assistantId, grokAssistantId.current[session.id])) return;
           const reply = typeof result?.text === "string" ? result.text.trim() : "";
           vendorSessionId =
             typeof result?.vendorSessionId === "string" && result.vendorSessionId
@@ -4634,6 +4634,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
           if (options?.replaceUserId) vendorSessionId = undefined;
           const result = await window.workhorse.codexPrompt({ ...promptInput, vendorSessionId });
+          if (stalePromptEvent("done", assistantId, grokAssistantId.current[session.id])) return;
           const reply = typeof result?.text === "string" ? result.text.trim() : "";
           vendorSessionId = result?.nativeSessionArchived
             ? undefined
@@ -5727,6 +5728,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           };
           const preface = buildSessionPreface(prefaceInput);
           const promptInput = {
+            assistantId: grokAssistantId.current[session.id],
             sessionId: session.id,
             projectId: session.projectId ?? undefined,
             text,
@@ -5765,6 +5767,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             }
             const target = customEndpoint(custom, session.model || custom.model);
             const result = await window.workhorse.customPrompt({
+              assistantId: promptInput.assistantId,
               sessionId: session.id,
               projectId: session.projectId ?? undefined,
               text,
@@ -9960,7 +9963,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
     const apply = (event: GrokBridgeEvent) => {
       try {
-      if (stalePromptEvent(event.type, event.assistantId, grokAssistantId.current[event.sessionId])) return;
+      if (stalePromptEvent(event.type, event.assistantId, grokAssistantId.current[event.sessionId])) {
+        receipts.ignored.stale++;
+        return;
+      }
+      if (event.type === "dispatch") {
+        receipts.dispatch(event);
+        return;
+      }
+      if (event.type === "context-ack") {
+        receipts.applied(event.sessionId, event.model, event.requested, event.effective);
+        return;
+      }
+      if (!receipts.observe(event.sessionId, event.assistantId, event.type, event.type === "done" && event.stopReason === "cancelled")) return;
       const redirectedId = event.assistantId ? undefined : redirectedAssistant.current[event.sessionId];
       if (
         shouldIgnoreRedirectedCancel({

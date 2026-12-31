@@ -163,7 +163,8 @@ export type VendorTerminalAction = "ignore" | "consume-halt-then-forward" | "app
  * events (background tasks, vendor identity and titles) have their own lifetime. */
 export function stalePromptEvent(type: string, owner?: string, current?: string): boolean {
   if (!owner || !current || owner === current) return false;
-  return type === "done" || type === "error" || type === "chunk" || type === "thought" ||
+  return type === "dispatch" || type === "context-ack" || type === "permission" ||
+    type === "done" || type === "error" || type === "chunk" || type === "thought" ||
     type === "tool" || type === "usage" || type === "compact";
 }
 

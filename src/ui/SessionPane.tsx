@@ -1,3 +1,4 @@
+import { turnHeadline, useReceipt } from "../lib/turn-receipts";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { canPlaceInProject, omitQueuedUserMessages } from "../lib/chats";
@@ -302,6 +303,8 @@ function filePageId(path: string) {
 export function SessionPane() {
   const desk = useStoreSelector(selectSessionPaneDesk, sameSessionPaneDesk);
   const session = desk.session;
+  const receipt = useReceipt(session?.id ?? "");
+  const headline = session && turnHeadline(session, receipt);
   const [setupOpen, setSetupOpen] = useState(false);
   const [open, setOpen] = useState<ProjectEdit | null>(null);
   const [openFiles, setOpenFiles] = useState<ProjectEdit[]>([]);
@@ -1095,7 +1098,7 @@ export function SessionPane() {
         <div className="session-header-left">
           <ChatSpend />
           <div className="session-status">
-            {session.status === "needs-input" && <span className="live-pill wait">Needs you</span>}
+            {headline && <span className={session.status === "needs-input" ? "live-pill wait" : "live-pill"} data-turn-phase={receipt.phase} role="status">{headline}</span>}
             <ChildNeedsPill onOpenActivity={openActivity} />
             {talking ? <span className="peer-live">{talking}</span> : null}
           </div>

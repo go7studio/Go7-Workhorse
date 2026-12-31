@@ -1,0 +1,116 @@
+import { useSyncExternalStore } from "react";
+import type { EffortLevel, PermissionMode, ProviderId, SandboxProfile, Session } from "./types";
+
+/** A whitelisted snapshot at the adapter boundary. Never pass a launch object,
+ * prompts, credentials, server names, paths or permission payloads back. */
+export type Dispatch = {
+  type: "dispatch";
+  assistantId: string;
+  sessionId: string;
+  provider: ProviderId;
+  model: string;
+  effort: EffortLevel | null;
+  mode?: PermissionMode;
+  sandbox?: SandboxProfile;
+  servers: number;
+  contextWindow?: number;
+};
+export type WindowAck = { status: "next" | "accepted" | "rejected"; effective?: number };
+type WindowResult = WindowAck & { requested: number; model: string; request: number };
+type LiveWindow = WindowResult | (Omit<WindowResult, "status"> & { status: "pending" });
+type Phase = "starting" | "working" | "approval" | "answering" | "finishing" | "failed" | "stopped" | "done";
+type Receipt = { dispatch?: Dispatch; phase?: Phase; window?: LiveWindow };
+const empty: Receipt = {};
+
+export class Receipts {
+  private readonly rows = new Map<string, Receipt>();
+  private readonly listeners = new Set<() => void>();
+  private serial = 0;
+  readonly ignored = { stale: 0, repeated: 0 };
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+  read = (id: string) => this.rows.get(id) ?? empty;
+
+  private save(id: string, next: Receipt) {
+    this.rows.delete(id);
+    this.rows.set(id, next);
+    if (this.rows.size > 512) this.rows.delete(this.rows.keys().next().value!);
+    for (const notify of this.listeners) notify();
+  }
+
+  resetWindow(id: string) {
+    const row = this.read(id);
+    if (row.window) this.save(id, { ...row, window: undefined });
+  }
+
+  async changeWindow(
+    chat: Pick<Session, "id" | "model">, tokens: number, ask: () => Promise<WindowAck> | undefined,
+  ): Promise<WindowResult | undefined> {
+    const { id, model } = chat;
+    const request = ++this.serial;
+    const current = this.read(id);
+    this.save(id, { ...current, window: { status: "pending", requested: tokens, model, request } });
+    let response: WindowAck;
+    try { response = await ask() ?? { status: "next" }; }
+    catch { response = { status: "rejected" }; }
+    const latest = this.read(id);
+    if (latest.window?.request !== request) return;
+    const result = { ...response, requested: tokens, model, request };
+    this.save(id, { ...latest, window: result });
+    return result;
+  }
+
+  dispatch(event: Dispatch) {
+    const row = this.read(event.sessionId);
+    this.save(event.sessionId, { ...row, dispatch: event, phase: "starting" });
+  }
+
+  applied(id: string, model: string, requested: number, effective?: number) {
+    const row = this.read(id);
+    if (row.window?.status === "pending") return;
+    if (row.window && (row.window.requested !== requested || row.window.model !== model)) return;
+    this.save(id, { ...row, window: {
+      request: ++this.serial, model, requested, effective, status: effective === requested ? "accepted" : "rejected",
+    } });
+  }
+
+  /** Terminal events close only the identified turn. Background tasks have
+   * their own lifetime and can continue reporting independently. */
+  observe(id: string, owner: string | undefined, type: string, stopped = false): boolean {
+    if (!owner) return true;
+    const row = this.read(id);
+    if (row.dispatch?.assistantId !== owner) return true;
+    const phase: Phase | undefined = type === "error" ? "failed" : type === "done" ? (stopped ? "stopped" : "done") :
+      type === "permission" ? "approval" : type === "chunk" ? "answering" :
+      type === "thought" || type === "tool" ? "working" : type === "finishing" ? "finishing" : undefined;
+    if (!phase) return true;
+    if (row.phase === "done" || row.phase === "stopped" || row.phase === "failed") {
+      this.ignored.repeated++;
+      return false;
+    }
+    if (row.phase !== phase) this.save(id, { ...row, phase });
+    return true;
+  }
+}
+
+export const receipts = new Receipts();
+
+export function useReceipt(id: string) {
+  const read = () => receipts.read(id);
+  return useSyncExternalStore(receipts.subscribe, read, read);
+}
+
+export function turnHeadline(session: Pick<Session, "status">, row: Receipt) {
+  if (session.status === "needs-input") return "Needs you";
+  if (session.status !== "running") return "";
+  switch (row.phase) {
+    case "answering": return "Answering";
+    case "finishing":
+    case "done": return "Finishing";
+    case "starting": return "Starting";
+    case "stopped": return "Stopping";
+    default: return "Working";
+  }
+}

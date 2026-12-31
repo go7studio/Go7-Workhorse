@@ -28,6 +28,7 @@ import { receipts } from "./turn-receipts";
 import { permissionDelivery, deliverPermission, expirePermission } from "./permission-delivery";
 import { StoreContext, StoreRuntimeContext, useStoreSelector } from "./store-context";
 export { useStore, useStoreReader, useStoreSelector } from "./store-context";
+import { ClosedTurns } from "./turn-usage";
 import { pauseStoppedGoal } from "./goal";
 import { canApplyWatch, localCommandRefusal, type ReturnedPrompt } from "./send-ownership";
 import { commandContinuesToVendor, commandsForSession, filterPalette, insertSlashCommand, matchCommand, slashTokenAtCaret } from "./commands";
@@ -1639,6 +1640,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const grokChunkTextModes = useRef<Record<string, "delta" | undefined>>({});
   const grokThoughtQueue = useRef<Record<string, string>>({});
   const grokThoughtTextModes = useRef<Record<string, "delta" | undefined>>({});
+  const [closedTurns] = useState(() => new ClosedTurns());
   const grokUsagePending = useRef<Record<string, (UsageDraft & { workerRunId?: string })[]>>({});
   const grokContextSeen = useRef<Record<string, number>>({});
   const turnIdleTimer = useRef<Record<string, number>>({});
@@ -5421,7 +5423,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setEditMessageId(last?.id ?? null);
   }, []);
 
-  const recordUsage = useCallback((draft: UsageDraft, workerRunId?: string) => {
+  const recordUsage = useCallback((draft: UsageDraft, workerRunId?: string, turnUsageId?: string) => {
     // Cursor estimates when ACP omits a bill. Grok/Claude/Codex stay unknown.
     if (draft.source === "estimate" && draft.provider !== "cursor") return;
     const model = normalizeModelId(draft.provider, draft.model);
@@ -5458,6 +5460,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
     setState((current) => {
       const sessionId = draft.sessionId ?? current.activeSessionId ?? undefined;
+      const previous = turnUsageId ? current.usage.find(row => row.id === turnUsageId) : undefined;
+      if (previous && (previous.source !== "estimate" || draft.source === "estimate")) return current;
       // A worker can receive request bills, repeated turn totals and gauges.
       // Its meter must use the same settled turn as the usage history.
       const sessions = workerRunId && draft.sessionId && draft.source !== "estimate"
@@ -5469,8 +5473,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ...current,
         usage: [
           {
-            id: uid("use"),
-            at: Date.now(),
+            id: turnUsageId ?? uid("use"),
+            at: previous?.at ?? Date.now(),
             provider: draft.provider,
             model,
             projectId: draft.projectId ?? current.activeProjectId ?? undefined,
@@ -5485,7 +5489,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             contextUsed,
             ...(draft.source ? { source: draft.source } : {}),
           },
-          ...current.usage,
+          ...(previous ? current.usage.filter(row => row !== previous) : current.usage),
         ],
         sessions:
           contextUsed === undefined
@@ -10781,6 +10785,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (usageHasBilledTokens(incoming)) recordUsage(incoming);
           return;
         }
+        const closed = closedTurns.read(event.sessionId, event.assistantId ?? grokAssistantId.current[event.sessionId]);
+        if (closed) {
+          const late = closedTurns.lateBill(closed, incoming);
+          if (late) recordUsage(late, closed.runId, closed.id);
+          return;
+        }
         // A gauge has no tokens but carries the context and cost the turn
         // should end with, so it queues too; the fold books zero from it.
         if (usageHasBilledTokens(incoming) || (incoming.source === "gauge" && (incoming.contextUsed !== undefined || incoming.costUsd !== undefined))) {
@@ -10831,11 +10841,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               })
             : undefined,
         });
+        const closed = closedTurns.close(session, event.assistantId ?? grokAssistantId.current[event.sessionId], settled);
         if (settled && usageHasBilledTokens(settled)) {
           recordUsage({
             ...settled,
             contextUsed: occupancyForSession(session, settled, grokContextSeen.current[event.sessionId]),
-          }, pending?.[0]?.workerRunId);
+          }, pending?.[0]?.workerRunId, closed?.id);
         }
         const turn = learningTurns.current[event.sessionId];
         const assistantId = grokAssistantId.current[event.sessionId];
@@ -11159,11 +11170,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               })
             : undefined,
         });
+        const closed = closedTurns.close(failedSession, event.assistantId ?? grokAssistantId.current[event.sessionId], settled);
         if (settled && usageHasBilledTokens(settled)) {
           recordUsage({
             ...settled,
             contextUsed: occupancyForSession(failedSession, settled, grokContextSeen.current[event.sessionId]),
-          }, pending?.[0]?.workerRunId);
+          }, pending?.[0]?.workerRunId, closed?.id);
         }
         const assistantId = grokAssistantId.current[event.sessionId];
         const turn = learningTurns.current[event.sessionId];

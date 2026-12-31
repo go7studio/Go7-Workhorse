@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readWindowsPersistedPath, WINDOWS_PERSISTED_PATH_TTL_MS } from "../electron/desk-path";
+import { readWindowsPersistedPath, warmWindowsPersistedPath, WINDOWS_PERSISTED_PATH_TTL_MS } from "../electron/desk-path";
 
 /*
  * Every env the desk builds for a child read the persisted PATH, and each read
@@ -42,4 +42,35 @@ test("off Windows there is nothing to read", () => {
     return "x";
   }, "darwin"), "");
   assert.equal(reads, 0);
+});
+
+test("Windows startup warms both hives without blocking subsequent reads or extending the TTL", async () => {
+  let now = 1000;
+  let sync = 0;
+  const query = () => { sync++; return "updated"; };
+  const seen: string[] = [];
+  await warmWindowsPersistedPath("win32", async hive => {
+    seen.push(hive);
+    return hive.startsWith("HKCU") ? "user" : "machine";
+  }, query, () => now);
+  assert.deepEqual(seen.map(h => h.slice(0, 4)), ["HKCU", "HKLM"]);
+  assert.match(readWindowsPersistedPath(query, "win32", () => now), /user.*machine/);
+  assert.equal(sync, 0);
+  now += WINDOWS_PERSISTED_PATH_TTL_MS;
+  assert.equal(readWindowsPersistedPath(query, "win32", () => now), "updated");
+  assert.equal(sync, 2);
+});
+
+test("late, failed, and non-Windows prefetch never replace a fresh result", async () => {
+  const query = () => "current";
+  const pending = warmWindowsPersistedPath("win32", async () => "late", query);
+  assert.equal(readWindowsPersistedPath(query, "win32"), "current");
+  await pending;
+  assert.equal(readWindowsPersistedPath(query, "win32"), "current");
+  const fallback = () => "fallback";
+  await warmWindowsPersistedPath("win32", async () => { throw Error("unavailable"); }, fallback);
+  assert.equal(readWindowsPersistedPath(fallback, "win32"), "fallback");
+  let read = false;
+  await warmWindowsPersistedPath("darwin", async () => { read = true; return ""; });
+  assert.equal(read, false);
 });

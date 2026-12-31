@@ -83,7 +83,7 @@ import {
 } from "./desk-export-host";
 import { showDesktopNotice } from "./notify";
 import { applyAppUpdate, checkAppUpdate } from "./app-update";
-import { deskToolEnv, ensureDeskRipgrep } from "./desk-path";
+import { deskToolEnv, ensureDeskRipgrep, warmWindowsPersistedPath } from "./desk-path";
 import { ensureManagedWorktree, folderLeftBehind, type EnsureWorktreeInput, type WorktreeSweepReport } from "./worktree-host";
 import { offloadStateAttachments } from "./attachment-store";
 import {
@@ -415,6 +415,7 @@ if (!isPrimaryInstance) {
   mainLog.record("shutdown", "reason=second-instance");
   app.quit();
 } else if (!isMcpHelper) {
+  void warmWindowsPersistedPath();
   app.on("second-instance", () => {
     const win = liveDeskWindow() ?? BrowserWindow.getAllWindows()[0];
     if (!win) return;

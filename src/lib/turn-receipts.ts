@@ -18,8 +18,8 @@ export type Dispatch = {
 export type WindowAck = { status: "next" | "accepted" | "rejected"; effective?: number };
 type WindowResult = WindowAck & { requested: number; model: string; request: number };
 type LiveWindow = WindowResult | (Omit<WindowResult, "status"> & { status: "pending" });
-type Phase = "stopping" | "unconfirmed" | "starting" | "working" | "approval" | "answering" | "finishing" | "failed" | "stopped" | "done";
-type Receipt = { requestedAt?: number; dispatch?: Dispatch; phase?: Phase; window?: LiveWindow };
+type Phase = "preparing" | "stopping" | "unconfirmed" | "starting" | "working" | "approval" | "answering" | "finishing" | "failed" | "stopped" | "done";
+type Receipt = { launch?: string; requestedAt?: number; dispatch?: Dispatch; phase?: Phase; window?: LiveWindow };
 const empty: Receipt = {};
 
 export class Receipts {
@@ -62,14 +62,36 @@ export class Receipts {
     return result;
   }
 
+  // Reserve before the first checkpoint or rewind. The adapter receipt is
+  // evidence of dispatch only and must never be fabricated at this stage.
+  prepare(id: string, owner: string) {
+    this.save(id, { window: this.read(id).window, launch: owner, phase: "preparing", requestedAt: Date.now() });
+  }
+
+  cancelPreparation(id: string) {
+    const row = this.read(id);
+    if (row.phase === "preparing") this.save(id, { ...row, phase: "stopped" });
+  }
+
+  preparing(id: string, owner: string) {
+    const row = this.read(id);
+    return row.launch === owner && row.phase === "preparing";
+  }
+
+  invoke(id: string, owner: string) {
+    if (!this.preparing(id, owner)) return false;
+    this.save(id, { ...this.read(id), phase: "starting" });
+    return true;
+  }
+
   requestStop(id: string, assistantId: string | undefined, delayMs = 10_000) {
     const current = this.read(id);
-    if (!assistantId || current.dispatch?.assistantId !== assistantId ||
+    if (!assistantId || (current.dispatch?.assistantId ?? current.launch) !== assistantId || current.phase === "preparing" ||
         current.phase === "done" || current.phase === "failed" || current.phase === "stopped") return false;
     this.save(id, { ...current, phase: "stopping" });
     setTimeout(() => {
       const row = this.read(id);
-      if (row.dispatch?.assistantId === assistantId && row.phase === "stopping") {
+      if ((row.dispatch?.assistantId ?? row.launch) === assistantId && row.phase === "stopping") {
         this.save(id, { ...row, phase: "unconfirmed" });
       }
     }, delayMs);
@@ -78,7 +100,9 @@ export class Receipts {
 
   dispatch(event: Dispatch) {
     const row = this.read(event.sessionId);
-    this.save(event.sessionId, { ...row, dispatch: event, phase: "starting", requestedAt: Date.now() });
+    const stopping = row.launch === event.assistantId && (row.phase === "stopping" || row.phase === "unconfirmed");
+    this.save(event.sessionId, { ...row, launch: event.assistantId, dispatch: event,
+      phase: stopping ? row.phase : "starting", requestedAt: Date.now() });
   }
 
   applied(id: string, model: string, requested: number, effective?: number) {
@@ -95,7 +119,7 @@ export class Receipts {
   observe(id: string, owner: string | undefined, type: string, stopped = false, draining = false): boolean {
     if (!owner) return true;
     const row = this.read(id);
-    if (row.dispatch?.assistantId !== owner) return true;
+    if ((row.dispatch?.assistantId ?? row.launch) !== owner) return true;
     const phase: Phase | undefined = type === "error" ? "failed" : type === "done" ? (stopped ? "stopped" : "done") :
       type === "permission" ? "approval" : type === "chunk" ? "answering" :
       type === "thought" || type === "tool" ? "working" : type === "finishing" ? "finishing" : undefined;
@@ -126,6 +150,7 @@ export function turnHeadline(session: Pick<Session, "status">, row: Receipt) {
   if (session.status === "needs-input") return "Needs you";
   if (session.status !== "running") return "";
   switch (row.phase) {
+    case "preparing": return "Starting";
     case "answering": return "Answering";
     case "finishing":
     case "done": return "Finishing";

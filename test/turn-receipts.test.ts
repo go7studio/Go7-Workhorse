@@ -137,3 +137,34 @@ test("custom requests wait for an output event before claiming work", () => {
   desk.observe(chat.id, "a", "chunk");
   assert.equal(label(), "Answering");
 });
+
+test("Stop or replacement during a checkpoint or rewind prevents the actual provider call", async () => {
+  for (const interrupt of ["stop", "replace", "access"]) {
+    const desk = new Receipts();
+    desk.prepare("one", "a");
+    assert.equal(desk.read("one").dispatch, undefined);
+    assert.equal(turnHeadline({ status: "running" }, desk.read("one")), "Starting");
+    let launches = 0;
+    const resume = Promise.resolve().then(() => {
+      if (desk.invoke("one", "a")) launches++;
+    });
+    if (interrupt === "stop") assert.equal(desk.requestStop("one", "a"), false);
+    if (interrupt === "replace") desk.prepare("one", "b");
+    else desk.cancelPreparation("one");
+    await resume;
+    assert.equal(launches, 0);
+    assert.equal(desk.preparing("one", "b"), interrupt === "replace");
+  }
+});
+
+test("a delayed adapter receipt cannot undo Stop after invocation", () => {
+  const desk = new Receipts();
+  desk.prepare("one", "a");
+  assert.ok(desk.invoke("one", "a"));
+  assert.equal(desk.invoke("one", "a"), false);
+  assert.ok(desk.requestStop("one", "a", 5));
+  desk.dispatch(request);
+  assert.equal(desk.read("one").phase, "stopping");
+  assert.ok(desk.observe("one", "a", "done", true));
+  assert.equal(desk.read("one").phase, "stopped");
+});

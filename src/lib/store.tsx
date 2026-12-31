@@ -1392,6 +1392,7 @@ function takeCancelAsked(sessionId: string, runKey: string): boolean {
 }
 
 function cancelVendorSession(session: Pick<Session, "id" | "provider" | "agentRun">) {
+  receipts.cancelPreparation(session.id);
   cancelAsked.set(session.id, runKeyOf(session));
   if (session.provider === "codex") void window.workhorse?.codexCancel?.(session.id);
   else if (session.provider === "claude") void window.workhorse?.claudeCancel?.(session.id);
@@ -4319,6 +4320,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         redirectedAssistant.current[session.id] = previousAssistantId;
       }
       grokAssistantId.current[session.id] = assistantId;
+      receipts.prepare(session.id, assistantId);
       liveTurnPending.current.add(session.id);
       const idleHandle = turnIdleTimer.current[session.id];
       if (idleHandle) window.clearTimeout(idleHandle);
@@ -4443,9 +4445,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             sessionId: session.id,
             userMessageIds: userIdsFromMessage(session.messages, options.replaceUserId),
           });
+          if (!receipts.preparing(session.id, assistantId)) return;
           if (paths.length > 0) window.dispatchEvent(new CustomEvent("workhorse-rewind-files", { detail: paths }));
         }
         if (checkpointUserId) await window.workhorse?.armRewindCheckpoint?.({ sessionId: session.id, userMessageId: checkpointUserId });
+        if (!receipts.preparing(session.id, assistantId)) return;
         const promptText = vendorText;
         const activeCustomBot = customBotForSession(stateRef.current.settings.customBots, session);
         const activeModel = sessionPrefaceActiveModel(session, stateRef.current.settings);
@@ -4544,6 +4548,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 32_000,
             },
           );
+          if (!receipts.invoke(session.id, assistantId)) return;
           const result = await window.workhorse.customPrompt({
             assistantId,
             sessionId: session.id,
@@ -4604,6 +4609,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             throw new Error("Claude agent runs in the Workhorse desktop window.");
           }
           if (options?.replaceUserId) vendorSessionId = undefined;
+          if (!receipts.invoke(session.id, assistantId)) return;
           const result = await window.workhorse.claudePrompt({ ...promptInput, vendorSessionId }).catch((error: unknown) => {
             // The card must not keep saying On while the vendor refuses the login.
             if (claudeAuthFailure(error)) refreshClaudeLogin();
@@ -4638,6 +4644,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             throw new Error("Cursor agent runs in the Workhorse desktop window.");
           }
           if (options?.replaceUserId) vendorSessionId = undefined;
+          if (!receipts.invoke(session.id, assistantId)) return;
           const result = await window.workhorse.cursorPrompt({ ...promptInput, vendorSessionId });
           if (stalePromptEvent("done", assistantId, grokAssistantId.current[session.id])) return;
           const reply = typeof result?.text === "string" ? result.text.trim() : "";
@@ -4679,6 +4686,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             throw new Error("Codex agent runs in the Workhorse desktop window.");
           }
           if (options?.replaceUserId) vendorSessionId = undefined;
+          if (!receipts.invoke(session.id, assistantId)) return;
           const result = await window.workhorse.codexPrompt({ ...promptInput, vendorSessionId });
           if (stalePromptEvent("done", assistantId, grokAssistantId.current[session.id])) return;
           const reply = typeof result?.text === "string" ? result.text.trim() : "";
@@ -4715,6 +4723,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           });
           if (rewound?.reset) vendorSessionId = undefined;
         }
+        if (!receipts.invoke(session.id, assistantId)) return;
         const result = await window.workhorse.grokPrompt({ ...promptInput, vendorSessionId, assistantId });
         if (stalePromptEvent("done", assistantId, grokAssistantId.current[session.id])) return;
         const reply = typeof result?.text === "string" ? result.text.trim() : "";
@@ -4740,6 +4749,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }));
       })().catch((error: unknown) => {
         if (stalePromptEvent("error", assistantId, grokAssistantId.current[session.id])) return;
+        const row = receipts.read(session.id);
+        if (row.launch === assistantId && row.phase === "stopped") return;
+        if (row.launch === assistantId && !row.dispatch) receipts.observe(session.id, assistantId, "error");
         const message = error instanceof Error ? error.message : String(error);
         const failedSession = stateRef.current.sessions.find((item) => item.id === session.id);
         const turn = learningTurns.current[session.id];
@@ -12439,7 +12451,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const active = (session: Session) => session.status === "running" || session.status === "needs-input" || session.agentRun?.status === "running";
     const awaiting = new Set<string>();
     for (const child of snapshot.sessions) {
-      if (!targets.has(child.id) || !active(child)) continue;
+      if (!targets.has(child.id) || (!active(child) && !liveTurnPending.current.has(child.id))) continue;
+      liveTurnPending.current.delete(child.id);
       if (receipts.requestStop(child.id, grokAssistantId.current[child.id])) awaiting.add(child.id);
       cancelVendorSession(child);
     }
@@ -12454,7 +12467,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           goal: pauseStoppedGoal(session.goal),
           lineup: session.lineup ? { ...session.lineup, notifiedAt: now } : undefined,
           status: awaiting.has(session.id) && active(session) ? "running" as const : "idle" as const,
-          agentRun: session.agentRun && active(session) ? {
+          agentRun: session.agentRun && active(session) && !awaiting.has(session.id) ? {
             ...session.agentRun,
             status: "cancelled" as const,
             finishedAt: now,
@@ -12464,7 +12477,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
       for (const session of current.sessions) {
         if (!targets.has(session.id) || !session.parentId) continue;
-        if (!active(session)) continue;
+        if (!active(session) || awaiting.has(session.id)) continue;
         sessions = applyChildIdleSync(sessions, session.id, "cancelled", { now });
         const stepId = session.agentRun?.planStepId;
         const parentId = session.parentId;

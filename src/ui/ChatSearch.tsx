@@ -63,6 +63,7 @@ export const ChatSearch = memo(function ChatSearch() {
   const query = value.trim();
   const [archive, setArchive] = useState<{ query: string; result?: OlderResults | null }>();
   const sequence = useRef(0);
+  const pending = useRef(false);
   const previous = archive?.query === query ? archive : undefined;
   useEffect(() => {
     setArchive(undefined);
@@ -72,7 +73,6 @@ export const ChatSearch = memo(function ChatSearch() {
       pending.current = false;
     };
   }, [query]);
-  const pending = useRef(false);
   const searchOlder = () => {
     if (pending.current || !window.workhorse?.searchOlder) return;
     const ids = read().sessions.filter(s => !s.hidden && !s.linkBridge && s.transcriptOffloaded).map(s => s.id);
@@ -127,7 +127,10 @@ export const ChatSearch = memo(function ChatSearch() {
           onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (event.key === "Escape" && value) clear();
-            else if (event.key === "ArrowDown" && current?.rows.length) list.current?.querySelector("button[data-result]")?.focus();
+            else if (event.key === "ArrowDown" && current && (current.rows.length || current.older)) {
+              (list.current?.querySelector<HTMLButtonElement>("button[data-result]") ??
+                list.current?.querySelector<HTMLButtonElement>("button:not(:disabled)"))?.focus();
+            }
             else if (event.key === "Enter" && current?.rows[0]) choose(current.rows[0]);
             else return;
             event.preventDefault();

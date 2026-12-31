@@ -366,3 +366,26 @@ the bridge and do not measure physical input or actual screen presentation.
 Check navigation separately. Press Down on a result, type another letter, and
 confirm that the query changes and the draft stays intact. Space on the
 focused button should still open the result.
+
+### Background verification and recovery
+
+- Start two new tabs in each of two fixture chats and enter different
+  unsent addresses. Close one tab, change chat, and return. Check the
+  selected address and Undo. Close all and repeat the round trip. Blank
+  drafts should now be gone. Compare shell command drafts in both chats
+  and change the working folder. No restorable draft should execute.
+  Only inert tabs and commands from up to 32 recent chats are remembered
+  in the current renderer. Web pages and real shells require explicit
+  reopening. Never record command text or address drafts in reports.
+- Start a send behind a delayed checkpoint, choose Stop, then resolve
+  the checkpoint. Count provider calls. Expect zero. Repeat while replacing
+  a prompt or changing access, and with a delayed acknowledgement after
+  the provider starts. A child still stopping must remain active.
+- Reload once with an outstanding permission and its host still attached.
+  Confirm the right card survives. After a cold restart without the host,
+  confirm the old card is gone and the interrupted goal is paused.
+- Include one older thought and one fully retired conversation in a search
+  fixture. Choose Include older history, navigate to the match, and compare
+  its exact message ID. Change the term during lookup and repeat with one
+  unavailable file. Check that the search reports the gap, the newer query
+  wins and the save still references its offloaded rows.

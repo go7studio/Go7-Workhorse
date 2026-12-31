@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { check, effectFor, find, fixture, loadControls, render, results, scenario } from "./control-runtime.mjs";
 
-const { SessionSetup, Settings, WorkshopBlock, ApiToolsPane, McpServersPane, LocalComputeBlock } = await loadControls(["src/ui/SessionSetup.tsx","src/ui/Settings.tsx","src/ui/ComputerSeatCard.tsx","src/ui/SkillsPane.tsx","src/ui/WorkshopBlock.tsx","src/ui/UsagePane.tsx","src/ui/WatchPane.tsx","src/ui/RoutingPane.tsx","src/ui/LearningPane.tsx","src/ui/BotKnowledgePane.tsx","src/ui/RuntimePanel.tsx","src/ui/ApiToolsPane.tsx","src/ui/McpServersPane.tsx","src/ui/LocalComputeBlock.tsx"]);
+const { SessionSetup, Settings, WorkshopBlock, ApiToolsPane, McpServersPane, LocalComputeBlock, TeamBlock, ChatRow, JoinTeamField } = await loadControls(["src/ui/SessionSetup.tsx","src/ui/Settings.tsx","src/ui/ComputerSeatCard.tsx","src/ui/SkillsPane.tsx","src/ui/WorkshopBlock.tsx","src/ui/UsagePane.tsx","src/ui/WatchPane.tsx","src/ui/RoutingPane.tsx","src/ui/LearningPane.tsx","src/ui/BotKnowledgePane.tsx","src/ui/RuntimePanel.tsx","src/ui/ApiToolsPane.tsx","src/ui/McpServersPane.tsx","src/ui/LocalComputeBlock.tsx","src/ui/TeamBlock.tsx","src/ui/ChatRow.tsx"]);
 const { desk, record, calls } = fixture();
 const events = [
   "setUsageRange", "setUsagePlanWindow", "closeUsage", "closeSettings", "setSettingsSection", "setTheme", "updateProfile", "setRetentionDays",
@@ -538,6 +538,172 @@ await scenario(async () => {
   desk.settings.mcpServers = [];
 });
 
+globalThis.document = { body: {} };
+const project = { id: "alpha", name: "Alpha", team: {} };
+const methods = ["share", "takeInbox", "handInbox", "setCeiling", "shareWorkshopGrant", "turnOn", "turnOff", "changeFolder", "dissolve", "join"];
+desk.team = { enabled: true, seat: "one", snapshots: { alpha: {
+  locator: "sample", members: ["one", "two"], inboxOwner: "two", total: { tokens: 0, costUsd: 0, bySeat: [] },
+  waiting: [], grants: [],
+} } };
+for (const method of methods) desk.team[method] = record(method, Promise.resolve({ ok: true, message: "Saved" }));
+const people = (p = project) => render(desk, TeamBlock, { project: p });
+const chat = fixture({ projectId: "alpha", messages: [{ id: "msg", role: "user", text: "test", createdAt: 1 }] }).desk.session;
+const actions = {};
+for (const name of ["selectSession", "renameSession", "forkFrom", "moveSession", "archiveSession", "deleteWorkers", "deleteSession"]) {
+  actions[name] = record(name);
+}
+actions.exportSession = record("exportSession", Promise.resolve({ ok: true }));
+const chatRow = (session = chat) => render(desk, ChatRow, {
+  session, workerCount: 2, onToggleWorkers: record("toggle"),
+  desk: { settings: desk.settings, projects: [project, { id: "beta", name: "Beta" }], actions },
+});
+const ev = { stopPropagation() {}, preventDefault() {} };
 
+await scenario(async () => {
+  const individual = { id: "alpha" };
+  const off = { id: "alpha", team: { off: true } };
+  desk.team.enabled = false;
+  blocked(text(people(individual), "Share project"));
+  desk.team.enabled = true;
+  dispatch(text(people(individual), "Share project"), "share", ["alpha"]);
+  for (const [name, method] of [
+    ["Take inbox", "takeInbox"], ["Change folder", "changeFolder"], ["Turn off sync", "turnOff"],
+  ]) dispatch(text(people(), name), method, ["alpha"]);
+  dispatch(text(people(off), "Turn on sync"), "turnOn", ["alpha"]);
+  blocked(text(people(), "Hand over"));
+  edit(people, v => label(v, "Hand the inbox to"), "one");
+  dispatch(text(people(), "Hand over"), "handInbox", ["alpha", "one"]);
+  edit(people, v => label(v, "Shared ceiling in dollars"), "bad");
+  const invalid = text(people(), "Set ceiling");
+  calls.length = 0;
+  invalid.props.onClick();
+  check(invalid, "invalid amount stays local", () => {
+    assert.deepEqual(calls, []);
+    assert.match(people().html, /Enter a dollar amount/);
+  });
+  edit(people, v => label(v, "Shared ceiling in dollars"), "12.50");
+  dispatch(text(people(), "Set ceiling"), "setCeiling", ["alpha", 12.5]);
+  const next = { ...project, id: "beta" };
+  check(text(people(), "Leave team"), "switch remounts confirmation and pending team responses", () => {
+    assert.equal(TeamBlock({ project }).key, "alpha");
+    assert.equal(TeamBlock({ project: next }).key, "beta");
+  });
+  desk.team.snapshots.alpha.members = ["two", "three"];
+  blocked(text(people(), "Hand over"));
+  desk.team.snapshots.alpha.members = ["one", "two"];
+  openForm(people(), "Leave team", people, "Yes, leave");
+  openForm(people(), "Cancel", people, "Leave team");
+  openForm(people(), "Leave team", people, "Yes, leave");
+  dispatch(text(people(), "Yes, leave"), "dissolve", ["alpha"]);
+  const hosts = desk.settings.localCompute;
+  const packs = desk.settings.workshop.packs;
+  desk.settings.localCompute = { hosts: [{ id: "worker" }] };
+  desk.settings.workshop.packs = [{ id: "sample", on: true, hostId: "worker" }];
+  dispatch(text(people(), "Share sample"), "shareWorkshopGrant", ["alpha", "sample"]);
+  desk.settings.localCompute = hosts;
+  desk.settings.workshop.packs = packs;
+  const prop = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  try {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: record("copy", Promise.resolve()) } });
+    dispatch(text(people(), "Copy locator"), "copy", ["sample"]);
+    await tick();
+    assert.match(people().html, /Locator copied/);
+  } finally {
+    if (prop) Object.defineProperty(navigator, "clipboard", prop);
+    else delete navigator.clipboard;
+  }
+});
+await scenario(async () => {
+  const read = () => render(desk, JoinTeamField, { onJoined: record("joined") });
+  blocked(text(read(), "Join"));
+  edit(read, v => field(v, "Paste a team locator"), "sample");
+  const join = text(read(), "Join");
+  desk.team.join = record("join", Promise.resolve({ ok: false, message: "Unavailable" }));
+  dispatch(join, "join", ["sample"]);
+  await tick();
+  check(join, "keeps failed join editable", () => {
+    assert.match(read().html, /Unavailable/);
+    assert.deepEqual(calls, [["join", "sample"]]);
+  });
+  desk.team.join = record("join", Promise.resolve({ ok: true, message: "Done" }));
+  dispatch(text(read(), "Join"), "join", ["sample"]);
+  await tick();
+  check(join, "closes only after successful join", () => assert.deepEqual(calls, [["join", "sample"], ["joined"]]));
+});
+
+await scenario(async () => {
+  const root = find(chatRow(), row => row.props.onDragStart);
+  const dataTransfer = { setData: record("drag") };
+  calls.length = 0;
+  root.props.onDragStart({ dataTransfer });
+  check(root, "drags this chat with move semantics", () => {
+    assert.deepEqual(calls, [["drag", "text/workhorse-chat", chat.id]]);
+    assert.equal(dataTransfer.effectAllowed, "move");
+  });
+  const open = find(chatRow(), r => r.props.onDoubleClick);
+  dispatch(open, "selectSession", [chat.id]);
+  const workers = label(chatRow(), "Show 2 worker chats");
+  calls.length = 0;
+  workers.props.onClick(ev);
+  check(workers, "expands worker history", () => assert.deepEqual(calls, [["toggle"]]));
+  open.props.onDoubleClick(ev);
+  const title = v => find(v, r => r.tag === "input");
+  edit(chatRow, title, "Renamed");
+  const formRow = find(chatRow(), r => r.tag === "form");
+  calls.length = 0;
+  formRow.props.onSubmit(ev);
+  check(formRow, "commits title to its original chat", () => assert.deepEqual(calls, [["renameSession", chat.id, "Renamed"]]));
+});
+const rowMenu = session => {
+  const read = () => chatRow(session);
+  const menu = label(read(), "Chat actions");
+  menu.props.onClick(ev);
+  check(menu, "opens actions", () => assert.equal(label(read(), "Chat actions").props["aria-expanded"], true));
+  return read;
+};
+await scenario(async () => {
+  const read = rowMenu(chat);
+  dispatch(text(read(), "Fork chat"), "forkFrom", ["msg", chat.id]);
+  rowMenu(chat);
+  openForm(read(), "Move to", read, "Beta");
+  dispatch(text(read(), "Beta"), "moveSession", [chat.id, "beta"]);
+  rowMenu(chat);
+  dispatch(text(read(), "Archive"), "archiveSession", [chat.id, true]);
+  dispatch(text(rowMenu({ ...chat, archivedAt: 1 })(), "Unarchive"), "archiveSession", [chat.id, false]);
+  rowMenu(chat);
+  openForm(read(), "Delete", read, "Delete for good");
+  dispatch(text(read(), "Delete for good"), "deleteSession", [chat.id]);
+});
+await scenario(async () => {
+  const read = rowMenu(chat);
+  const item = text(read(), "Rename");
+  item.props.onClick();
+  check(item, "edits inline", () => assert.ok(find(read(), row => row.tag === "input")));
+});
+await scenario(async () => {
+  const read = rowMenu(chat);
+  actions.exportSession = record("exportSession", Promise.resolve({ ok: false, message: "Disk full" }));
+  const exp = text(read(), "Export chat");
+  dispatch(exp, "exportSession", [chat.id]);
+  await tick();
+  check(exp, "shows failure and retains retry", () => {
+    assert.match(read().html, /Disk full/);
+    assert.ok(text(read(), "Export chat"));
+  });
+  actions.exportSession = record("exportSession", Promise.resolve({ ok: false, canceled: true }));
+  dispatch(text(read(), "Export chat"), "exportSession", [chat.id]);
+  await tick();
+  check(exp, "cancellation closes without an error", () => assert.doesNotMatch(read().html, /Disk full|Export chat/));
+});
+await scenario(async () => {
+  const read = rowMenu(chat);
+  openForm(read(), "Delete workers", read, "Delete workers for good");
+  dispatch(text(read(), "Delete workers for good"), "deleteWorkers", [chat.id]);
+});
+await scenario(async () => {
+  const read = rowMenu({ ...chat, messages: [] });
+  blocked(text(read(), "Fork chat"));
+});
+delete globalThis.document;
 
 process.stdout.write(JSON.stringify(results()) + "\n");

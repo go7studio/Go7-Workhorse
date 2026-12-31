@@ -80,7 +80,10 @@ export async function loadControls(watch) {
         jsx: ts.JsxEmit.ReactJSXDev, module: ts.ModuleKind.ESNext,
         target: ts.ScriptTarget.ES2022, isolatedModules: true,
       }}).outputText;
+      // Portals are inline only in the static fixture. Native bounds, layering
+      // and outside clicks still require the installed Dev window.
       const source = output
+        .replace(/^import \{ createPortal \} from "react-dom";/m, "const createPortal = node => node;")
         .replace(/^import \{([^}]*)\} from "react";/m, (_, names) => {
           const keep = [], inject = [];
           for (const name of names.split(",").map(item => item.trim()).filter(Boolean)) {

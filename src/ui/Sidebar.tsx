@@ -11,14 +11,14 @@ import {
   workersFoldOpen,
 } from "../lib/chats";
 import { missionRowLook } from "../lib/lineup";
-import { useStoreReader, useStoreSelector, type Store } from "../lib/store";
+import { useStoreSelector, type Store } from "../lib/store";
 import { deskPulseLines, visibleUsageEvents } from "../lib/usage";
 import type { Project, Session } from "../lib/types";
 import { ChatRow, type ChatRowDesk } from "./ChatRow";
 import { BrandMenu } from "./LinkInspect";
 import { SplitHandle } from "./SplitHandle";
 import { SIDEBAR_PANE } from "../lib/pane";
-import { searchChats } from "../lib/search";
+import { ChatSearch } from "./ChatSearch";
 import { buildSidebarChatIndex, projectLiveLine, sameSidebarSessions, type NestedSidebarSession, type SidebarChatIndex } from "../lib/sidebar-index";
 
 type SidebarStore = Pick<
@@ -451,8 +451,6 @@ const SidebarUpdate = memo(function SidebarUpdate() {
 
 export function Sidebar() {
   const store = useStoreSelector(selectSidebarStore, sameSidebarStore);
-  const readStore = useStoreReader();
-  const [query, setQuery] = useState("");
   const [openIds, setOpenIds] = useState<string[]>(() => (store.activeProjectId ? [store.activeProjectId] : []));
   const [dropId, setDropId] = useState<string | null>(null);
   const [projectDrop, setProjectDrop] = useState<{ id: string; place: "before" | "after" } | null>(null);
@@ -461,11 +459,6 @@ export function Sidebar() {
   const index = useMemo(() => buildSidebarChatIndex(store.sessions), [store.sessions]);
   const liveProjects = useMemo(() => store.projects.filter((item) => !item.archivedAt), [store.projects]);
   const archivedProjects = useMemo(() => store.projects.filter((item) => item.archivedAt), [store.projects]);
-  const results = useMemo(() => {
-    if (!query.trim()) return [];
-    const latest = readStore();
-    return searchChats(latest.sessions, latest.projects, query);
-  }, [query, readStore]);
 
   useEffect(() => {
     if (!store.activeProjectId) return;
@@ -516,30 +509,7 @@ export function Sidebar() {
         <BrandMenu version={APP_VERSION} place="desk" />
       </div>
 
-      <div className="global-find">
-        <input
-          value={query}
-          aria-label="Search all chats"
-          placeholder="Search all chats"
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </div>
-
-      {query.trim() ? (
-        <div className="global-results" aria-label="Chat search results">
-          {results.length ? results.map((result) => (
-            <button
-              key={`${result.sessionId}:${result.messageId ?? "title"}`}
-              type="button"
-              onClick={() => { store.selectSession(result.sessionId); setQuery(""); }}
-            >
-              <strong>{result.title}</strong>
-              <span>{result.project} / {result.provider}</span>
-              <em>{result.snippet}</em>
-            </button>
-          )) : <p className="row-meta">No chat or message matches.</p>}
-        </div>
-      ) : null}
+      <ChatSearch />
 
       <div className="scroll">
         <div className="section-label sidebar-section-head">

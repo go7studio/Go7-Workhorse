@@ -7,7 +7,7 @@ param(
   [string] $Bot = '',
   [switch] $ReadTool,
   [switch] $Capture,
-  [ValidateRange(20,300)][int] $TimeoutSeconds = 120
+  [ValidateRange(20,600)][int] $TimeoutSeconds = 300
 )
 $ErrorActionPreference = 'Stop'
 if (Test-Path -LiteralPath $OutputPath) { throw 'Choose a new output file.' }
@@ -46,6 +46,7 @@ $check = Get-StreamSample
 if ($check.session -cne $new.sessionId -or $check.model -cne $Model -or $check.count -ne 0) { throw 'Check chat mismatch.' }
 $prompt = 'Text only. Do not use tools, files, the network or other agents. A bakery makes 18 loaves per tray, bakes 17 trays, and sets aside 24 loaves. Divide the rest among 6 shops. State the number per shop first. Then write 12 distinct, numbered, one-sentence tips for keeping bread fresh, 10 to 15 words per tip. End with BREAD-CHECK.'
 $proof = $null
+$checks = $null
 if ($ReadTool) {
   $value = [guid]::NewGuid().ToString("N")
   $path = Join-Path $Folder 'proof.txt'
@@ -79,15 +80,26 @@ try {
     if ($state.status -ne 'running' -and $started -and $null -eq $ended) { $ended=$timer.ElapsedMilliseconds }
     if ($null -ne $ended -and $timer.ElapsedMilliseconds - $ended -ge 6000) { break }
     if (!$started -and $timer.ElapsedMilliseconds -gt 10000) { throw 'No turn started.' }
-    Start-Sleep -Milliseconds 160
+    Start-Sleep -Milliseconds $(if ($timer.Elapsed.TotalSeconds -gt 25 -and !$state.streamed) { 1200 } else { 160 })
   } while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds)
   if ($null -eq $ended -or $state.status -ne 'idle') { throw 'Check the test chat. It did not settle.' }
   if (!$state.complete) { throw 'Final marker missing.' }
+  $headers = @{ Authorization = "Bearer $($record.token)" }
+  $raw = Invoke-RestMethod -Uri "$($record.url)/link/chat/$($new.sessionId)" -Headers $headers -TimeoutSec 8 -MaximumRedirection 0
+  $chat = ($raw.text | ConvertFrom-Json).sessions | Where-Object id -CEQ $new.sessionId
+  $answer = @($chat.messages | Where-Object { $_.role -eq 'assistant' -and !$_.kind })[-1].text
+  $after = @($rows | Where-Object ms -GE $ended)
+  $checks = [ordered]@{
+    model=($chat.model -ceq $Model -and $chat.provider -ceq $provider)
+    liveAnswerSamples=@($rows | Where-Object { $_.live -and $_.answer }).Count
+    staleThinking=@($rows | Where-Object { $_.answer -and $_.thinking }).Count
+    overlaps=@($rows | Where-Object overlap).Count
+    lateChanges=@($after | Where-Object { $_.thoughts -ne $after[0].thoughts -or $_.streamed -ne $after[0].streamed }).Count
+    terminal=(!$state.live -and !$state.stop -and !$state.working -and !$state.thinking -and $state.settled)
+    cooldown=($state.ms - $ended -ge 6000)
+    expected=if ($ReadTool) { $answer.Contains($value) } else { $answer -match '\b47\b' }
+  }
   if ($ReadTool) {
-    $headers = @{ Authorization = "Bearer $($record.token)" }
-    $raw = Invoke-RestMethod -Uri "$($record.url)/link/chat/$($new.sessionId)" -Headers $headers -TimeoutSec 8 -MaximumRedirection 0
-    $chat = ($raw.text | ConvertFrom-Json).sessions | Where-Object id -CEQ $new.sessionId
-    $answer = @($chat.messages | Where-Object { $_.role -eq 'assistant' -and !$_.kind })[-1].text
     $opened = Invoke-StreamCheck @{action='select-chat';name='worked';chat=$new.sessionId}
     $shown = Get-StreamSample
     $proof = [ordered]@{
@@ -98,7 +110,12 @@ try {
     if (!$proof.answerMatches -or !$proof.unchanged -or !$proof.selected -or !$proof.toolCount -or
         !$proof.rendered -or $proof.finished -ne $proof.toolCount) { throw 'Tool read or disclosure failed.' }
   }
+  if (!$checks.expected -or !$checks.model -or !$checks.terminal -or !$checks.cooldown -or
+      $checks.staleThinking -or $checks.overlaps -or $checks.lateChanges) {
+    throw 'Stream or content checks failed. Review the counters.'
+  }
+  if (!$checks.liveAnswerSamples) { Write-Warning 'No streaming answer frame sampled. Live display check is inconclusive.' }
 } finally {
-  [ordered]@{version=$version;model=$Model;endedMs=$ended;proof=$proof;samples=$rows} |
+  [ordered]@{version=$version;model=$Model;endedMs=$ended;proof=$proof;checks=$checks;samples=$rows} |
     ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $OutputPath -Encoding utf8
 }

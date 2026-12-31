@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { crewActivity, crewIsLive, crewWorkers } from "../lib/crew-tray";
+import { crewActivity, crewIsLive, crewWorkers, missionProgress } from "../lib/crew-tray";
 import { toolIsFinished } from "../lib/grok-events";
 import { effortLabel, modelName } from "../lib/models";
-import { crewTrayCounts, workerCanReassign, workerCanRetry, workerFailureReason } from "../lib/orchestration-ui";
+import { crewTraySummaryText, crewTrayCounts, workerCanReassign, workerCanRetry, workerFailureReason } from "../lib/orchestration-ui";
 import { deskInk } from "../lib/settings";
 import { useStoreSelector, type Store } from "../lib/store";
 import type { Session } from "../lib/types";
@@ -14,13 +14,13 @@ import { ReassignMenu } from "./ReassignMenu";
 
 function selectCrew(store: Store) {
   const parentId = store.activeSessionId;
-  return { parentId, workers: parentId ? crewWorkers(store.sessions, parentId) : [],
+  return { parentId, lineup: store.sessions.find(item => item.id === parentId)?.lineup, workers: parentId ? crewWorkers(store.sessions, parentId) : [],
     settings: store.settings, send: store.send, cancelRun: store.cancelRun,
     resumeAgentRun: store.resumeAgentRun, retryAgentRun: store.retryAgentRun,
     reassignAgentRun: store.reassignAgentRun, selectSession: store.selectSession };
 }
 function sameCrew(a: ReturnType<typeof selectCrew>, b: ReturnType<typeof selectCrew>) {
-  return a.parentId === b.parentId && a.settings === b.settings && a.send === b.send &&
+  return a.parentId === b.parentId && a.lineup === b.lineup && a.settings === b.settings && a.send === b.send &&
     a.cancelRun === b.cancelRun && a.resumeAgentRun === b.resumeAgentRun &&
     a.retryAgentRun === b.retryAgentRun && a.reassignAgentRun === b.reassignAgentRun &&
     a.selectSession === b.selectSession &&
@@ -45,6 +45,8 @@ export function CrewTray() {
   const worker = desk.workers.find((item) => item.id === selected);
   const live = desk.workers.filter(crewIsLive);
   const counts = crewTrayCounts(desk.workers);
+  const summary = crewTraySummaryText(counts);
+  const progress = missionProgress(desk.lineup, desk.workers);
   useEffect(() => { setSelected(null); setOpen(false); }, [desk.parentId]);
   useEffect(() => {
     const element = dialog.current;
@@ -72,8 +74,12 @@ export function CrewTray() {
     <div className="crew-tray-head">
       <button ref={toggle} type="button" className="crew-tray-toggle" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>
         <HorseStatus kind={summaryKind} />
-        <strong>{counts.active > 0 ? (counts.working > 0 ? `Working ${counts.working}` : `Needs you ${counts.needsYou}`) : "Crew history"}</strong>
-        <span>{counts.active > 0 ? `${counts.total} total` : `${counts.total} finished · 0 active`}</span>
+        {progress ? (
+          <span className="crew-mission" role="status">
+            <strong>{progress.title}</strong>
+            <span>{progress.detail}</span>
+          </span>
+        ) : <><strong>{summary.title}</strong><span>{summary.detail}</span></>}
         {counts.needsYou > 0 ? <span className="crew-tray-badge needs-you">{counts.needsYou} needs you</span> : null}
         {counts.failed > 0 ? <span className="crew-tray-badge failed">{counts.failed} failed</span> : null}
         <span className="crew-tray-caret" aria-hidden="true">{open ? "⌄" : "›"}</span>
@@ -173,15 +179,17 @@ function CrewConversation({ worker }: { worker: Session }) {
   return <div className="crew-conversation-scroll" ref={scroll} onScroll={() => { const el = scroll.current; if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
     {worker.messages.length > limit ? <button className="tiny" type="button" onClick={() => { follow.current = false; setLimit(limit + 80); }}>Load earlier messages</button> : null}
     {worker.messages.slice(-limit).map((message) => {
+      const current = crewIsLive(worker) && worker.messages.at(-1) === message;
       if (message.kind === "tool") {
         const state = message.toolStatus === "failed" ? "failed" : toolIsFinished(message.toolStatus) ? "done" : "running";
         return <article key={message.id} className={`crew-message activity crew-tool-card ${state}`}>
           <span className="crew-message-label">Tool · {state}</span>
-          <span className="crew-tool-text">{message.text || "Working…"}</span>
+          <span className="crew-tool-text">{message.text || (state === "running" && current ? "Working…" : "Tool")}</span>
         </article>;
       }
+      if (!current && !message.text && !message.thought) return null;
       return <article key={message.id} className={`crew-message ${message.role}${message.kind ? " activity" : ""}`}>
-        <span className="crew-message-label">{message.kind === "thought" ? "Thinking" : message.role === "user" ? "Brief / follow-up" : message.role === "assistant" ? worker.workerName || "Worker" : "Status"}</span>
+        <span className="crew-message-label">{message.kind === "thought" ? (current ? "Thinking" : "Thought") : message.role === "user" ? "Brief / follow-up" : message.role === "assistant" ? worker.workerName || "Worker" : "Status"}</span>
         <MessageBody text={message.text || message.thought || "Working…"} vendorSessionId={worker.vendorSessionId} />
       </article>;
     })}

@@ -44,7 +44,7 @@ export function workerSidebarLabel(session: Session, botName?: string): string {
   const mode = shortModeLabel(session.mode);
   const cancelled = session.agentRun?.status === "cancelled" ? "Cancelled" : "";
   const done =
-    session.agentRun?.status === "completed" && !crewTurnInFlight(session) && session.agentRun.executionOwner !== "parent" ? "Done" : "";
+    session.agentRun?.status === "completed" && session.agentRun.executionOwner !== "parent" && !crewTurnInFlight(session) ? "Done" : "";
   return [name, effort, mode, cancelled, done].filter(Boolean).join(" · ");
 }
 

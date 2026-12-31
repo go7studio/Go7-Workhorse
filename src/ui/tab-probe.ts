@@ -57,6 +57,7 @@ export function streamProbe(chat?: import("../lib/types").Session) {
     at: Date.now(), visible: document.visibilityState, stop: Boolean(document.querySelector(".send.stop")),
     live: Boolean(reply?.classList.contains("live")), state: work?.getAttribute("data-state"),
     working: work?.querySelector(".work-summary-text")?.textContent?.startsWith("Working") ?? false,
+    waiting: Boolean(work?.querySelector(".work-summary-text")?.textContent?.includes("Waiting for response")),
     thinking: Boolean(thought || work?.querySelector(".tool-line.live .tool-name")?.textContent === "Thinking" ||
       work?.querySelector(".work-summary-text")?.textContent?.includes("Thinking")),
     answer: answer?.textContent?.length ?? 0, streamed: last?.text.length ?? 0,
@@ -66,5 +67,31 @@ export function streamProbe(chat?: import("../lib/types").Session) {
     renderedTools: [...(work?.querySelectorAll(".tool-line.done") ?? [])].filter(el => el.getClientRects().length).length,
     finishedTools: chat.messages.filter(m => m.kind === "tool" && m.toolStatus === "completed").length,
     tools: chat.messages.filter(m => m.kind === "tool").length, settled: last?.workedMs != null,
+  };
+}
+
+/** Read visible outcomes without copying user content into verification logs. */
+export function inspectDesk(state: import("../lib/types").AppState) {
+  const chat = state.sessions.find(item => item.id === state.activeSessionId);
+  const settings = document.querySelector(".settings-full");
+  const tabs = [...(settings?.querySelectorAll("[role=tablist][aria-label=Settings] [role=tab]") ?? [])];
+  const chip = document.querySelector(".crew-mission");
+  const field = document.querySelector<HTMLTextAreaElement>("[data-composer-field]");
+  return {
+    ok: true, session: chat?.id, panel: state.panel, section: state.settingsSection,
+    tabs: tabs.length, selected: tabs.findIndex(el => el.getAttribute("aria-selected") === "true"),
+    content: settings ? [...settings.children].filter(el => !el.classList.contains("settings-bar") &&
+      el.getClientRects().length > 0).length : 0,
+    back: Boolean([...(settings?.querySelectorAll("button") ?? [])].some(el => el.textContent?.trim() === "Back")),
+    draftLength: field?.value.length, mission: chat?.crewModes?.includes("mission") ?? false,
+    cap: chat?.missionCaps?.maxTokens,
+    chip: Boolean(document.querySelector(".composer-crew-chip[title='Clear Mission']")?.getClientRects().length),
+    progress: chip?.textContent, progressVisible: Boolean(chip?.getClientRects().length),
+    clipped: chip ? [...chip.children].some(el => el.scrollWidth > el.clientWidth + 1) : false,
+    workers: state.sessions.filter(item => item.parentId === chat?.id && !!item.parentId).map(item =>
+      ({ status: item.status, run: item.agentRun?.status, model: item.model })),
+    iteration: chat?.lineup?.mission?.iteration, phase: chat?.lineup?.mission?.phase,
+    rows: chat?.lineup?.rows.map(row => row.status),
+    visibleTools: [...document.querySelectorAll(".work-pop[open] .tool-line")].filter(el => el.getClientRects().length).length,
   };
 }

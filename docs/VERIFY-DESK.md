@@ -102,3 +102,73 @@ including Space, Enter, Escape, Tab, IME composition and focus return. Test
 the minimum window, normal width, display scaling and reduced motion. Capture
 the first failed postcondition, the last known good state and the smallest
 reproduction. Never publish prompts, credentials or private profile files.
+
+## Make the backlog visible
+
+Run `node scripts/desk-inventory.mjs > desk-inventory.json` with an output
+path outside the checkout. Record the Git revision alongside the file. It
+lists JSX controls, event handlers, role and tab targets, literal imperative
+controls, candidate component placements, the public feature bullets, eval
+scenarios, commands and regression contracts. Paths and line numbers refer
+to that revision. Match by component, action and outcome when lines move.
+
+Keep one verification row per effect. Record the surface, prerequisites,
+action, expected immediate feedback, authoritative outcome, result after
+reopening, evidence path, platform, profile, revision and verdict. A component
+can generate multiple controls. A mapped menu needs one case per choice and a
+keyboard path. Review dynamic and spread props by hand. No source count proves
+a button was reachable. Include negative and disabled paths as well as success.
+
+`npm run eval:validate` checks the contracts. It does not perform their steps.
+Run the fixture, plan and admission checks before paid calls. Use
+`npm run eval:device-probes -- --fixture eval/fixtures/device-capabilities.json`
+for the synthetic inventory. For transport, start a loopback server with
+`npm run eval:fixture` on an unused WORKHORSE_EVAL_FIXTURE_PORT. Point
+WORKHORSE_EVAL_FIXTURE_URL at that server's /v1, run
+`npm run eval:capability-smoke`, then close the fixture process. Verify that
+both API shapes put the thought before the reply, that all five attachment
+kinds arrived, and that the tool call parsed.
+
+## Opt-in live provider checks
+
+These Windows Dev checks create a named project and a visible chat, and
+**spend real provider quota**. They are never part of the offline suite.
+Use PowerShell 7, an idle Dev chat with an empty pane, a new writable output
+path and an empty test folder that the application can read. The configured
+provider must already be enabled. Use separate paths per run.
+
+```powershell
+./scripts/verify-stream.ps1 -Model grok-4.7 -Folder $blankProject -OutputPath $stream
+./scripts/verify-stream.ps1 -Model grok-4.7 -Folder $toolProject -OutputPath $tool -ReadTool
+./scripts/verify-stream.ps1 -Model $approvedModel -Bot $connection -Folder $customProject -OutputPath $custom
+```
+
+The script uses the normal composer command and an explicit manual model.
+The test session starts in Ask and read-only mode. The text check looks for
+the arithmetic result and a final marker. The tool check writes a random
+value to a new proof.txt in the empty folder. It requires the correct value
+in the linked answer, the original file unchanged, a completed tool record
+and a visible tool row in the expanded work disclosure. It cannot prove
+physical mouse or keyboard activation. Keep the project for restart checks.
+A timeout ends sampling. Check the exact chat before retrying, as a request
+can still be running. The script does not approve any permission prompt.
+
+Use `-Capture` only during a separate window recording. It requests a brief
+unthrottled paint on the installed Dev desk. Record the visibility state,
+note any interruption and inspect the actual clip. A fast completed response
+with no live answer sample cannot prove that streaming looked right. Compare
+Stop, the running state, the work label and the reply throughout. Inspect
+idle samples for text growth and check the process tree independently.
+A provider process can be warm without any ongoing work.
+
+## Mission checks
+
+Start from a new test chat. Confirm the Mission chip and both optional
+spending ceilings against the stored settings. Run a bounded, read-only
+assignment. For each pass verify the selected provider, parent and child
+IDs, phase, iteration, cap, worker status and result. Compare the crew tray
+with the current lineup and the task report. Earlier passes must not change
+the current denominator. Run stopped, interrupted, timed-out, failed and
+successful cases separately. Reopen the chat, inspect history and check that
+no extra worker, billing event or handoff was created. A completed worker
+does not prove that its overall mission has met the acceptance criteria.

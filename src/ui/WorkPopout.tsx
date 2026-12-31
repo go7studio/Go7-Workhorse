@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
+import { memo, useCallback, useSyncExternalStore, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { crewWorkerLive } from "../lib/crew-live";
 import { crewActivity } from "../lib/crew-tray";
 import { collapseToolText, splitToolLine, toolIsFinished } from "../lib/grok-events";
@@ -33,7 +33,7 @@ import {
 import type { ChatMessage } from "../lib/types";
 import { formatVerificationBadge } from "../lib/worker-verify";
 import { MessageBody } from "./MessageBody";
-import { rememberWorkedOpen, workedIsOpen } from "./worked-open";
+import { observeWorkedOpen, rememberWorkedOpen, workedIsOpen } from "./worked-open";
 import { ReassignMenu } from "./ReassignMenu";
 import { TimeStamp } from "./TimeStamp";
 
@@ -272,19 +272,12 @@ function toolGroupLabel(items: Array<{ step: { message: ChatMessage } }>): strin
 }
 
 function useWorkedOpen(sessionId: string, blockId: string) {
-  const key = `${sessionId}\0${blockId}`;
-  const [state, setState] = useState(() => ({
-    key,
-    open: workedIsOpen(sessionId, blockId),
-  }));
-  const current = state.key === key ? state : { key, open: workedIsOpen(sessionId, blockId) };
-  if (current !== state) setState(current);
+  const subscribe = useCallback((notify: () => void) => observeWorkedOpen(sessionId, blockId, notify), [sessionId, blockId]);
+  const open = useSyncExternalStore(subscribe, () => workedIsOpen(sessionId, blockId), () => false);
   const onToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
-    const next = event.currentTarget.open;
-    rememberWorkedOpen(sessionId, blockId, next);
-    setState({ key, open: next });
+    rememberWorkedOpen(sessionId, blockId, event.currentTarget.open);
   };
-  return { open: current.open, onToggle };
+  return { open, onToggle };
 }
 
 function useArrive(delay: number, instant: boolean) {
@@ -776,8 +769,10 @@ export const WorkPopout = memo(function WorkPopout({
   const talking = talkingToSummary(peerTools);
   const nonPeerTools = talking ? workTools.filter((tool) => !isPeerTool(tool)) : workTools;
   const crew = namedCrewSummary(crewWorkers, { live: live || anyChildLive });
-  const toolsSummary =
-    crewWorkers.length === 0 ? namedWorkSummary(nonPeerTools, { live, allowThinking: !talking && !answering }) : undefined;
+  const waiting = live && !hasInner && !answering && !talking && !crewWorkers.length;
+  const toolsSummary = waiting
+    ? "Waiting for response"
+    : crewWorkers.length === 0 ? namedWorkSummary(nonPeerTools, { live, allowThinking: !talking && !answering }) : undefined;
   const summary = closedWorkSummary({ label, talking, crew, tools: toolsSummary });
   const state = workPopState({
     live: live || anyChildLive,

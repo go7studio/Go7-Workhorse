@@ -270,7 +270,7 @@ import { applyBotScoresFeed, normalizeBotScoresFeed, type BotScoresView } from "
 import { applyModelPrices, normalizeModelPricesFeed } from "./model-prices";
 import { botKnowledgeForAgents, findBots, findBotsDigest } from "./bot-search";
 import type { RoutingCandidate } from "./routing";
-import { orchestrationEnabled } from "./workhorse-rules";
+import { orchestrationEnabled, toggleCrewMode } from "./workhorse-rules";
 import type {
   AgentRun,
   AgentSystemsSettings,
@@ -6285,7 +6285,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             if (action === "browser-add") {
               const kind = (payload.name || "").trim();
               if (kind === "probe" && window.workhorse?.development) {
-                const { tabProbe, streamProbe } = await import("../ui/tab-probe");
+                const { tabProbe, streamProbe, inspectDesk } = await import("../ui/tab-probe");
+                if (payload.message === "inspect" || payload.message === "mission-on") {
+                  const active = latest.sessions.find(item => item.id === latest.activeSessionId);
+                  if (payload.message === "mission-on") {
+                    const project = latest.projects.find(item => item.id === active?.projectId);
+                    if (!active || active.id !== payload.chat || active.status !== "idle" || active.messages.length ||
+                        !project?.name.startsWith("Desk check ") || active.parentId || active.crewModes?.length) {
+                      await replyAsk({ error: "Expected a new idle check chat." });
+                      return;
+                    }
+                    flushSync(() => {
+                      setCrewMode(toggleCrewMode(active.crewModes, "mission"));
+                      setMissionCaps({ maxTokens: 50000 });
+                    });
+                  }
+                  await replyAsk({ text: JSON.stringify(inspectDesk(stateRef.current)) });
+                  return;
+                }
                 if (payload.message === "stream") {
                   const active = latest.sessions.find(item => item.id === latest.activeSessionId);
                   await replyAsk({ text: JSON.stringify(streamProbe(active)) });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { observeWorkedOpen, rememberWorkedOpen, workedIsOpen } from "../src/ui/worked-open";
 import { stalePromptEvent } from "../src/lib/vendor-send";
 import { peelPlanningPreamble } from "../src/lib/markdown";
 import { displayWorkSteps, groupTranscript, groupWorkRows, isActiveWorkRow, playWorkEvents, type WorkStreamEvent } from "../src/lib/turns";
@@ -49,4 +50,18 @@ test("old Grok callbacks after Steer cannot finish the replacement or write into
     assert.equal(stalePromptEvent(type, undefined, "replacement"), false);
   }
   assert.equal(stalePromptEvent("background-task", "first", "replacement"), false);
+});
+
+test("expanded work updates the mounted reply once, stays local and releases observers", () => {
+  const observed: boolean[] = [];
+  const off = observeWorkedOpen("one", "a", () => observed.push(workedIsOpen("one", "a")));
+  rememberWorkedOpen("one", "a", true);
+  rememberWorkedOpen("one", "a", true);
+  assert.equal(workedIsOpen("two", "a"), false);
+  assert.equal(workedIsOpen("one", "b"), false);
+  rememberWorkedOpen("one", "a", false);
+  off();
+  rememberWorkedOpen("one", "a", true);
+  rememberWorkedOpen("one", "a", false);
+  assert.deepEqual(observed, [true, false]);
 });

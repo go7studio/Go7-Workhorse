@@ -143,3 +143,7 @@
 .crew-followup button:disabled { opacity: .4; }
 .crew-empty { color: var(--text-secondary); font-size: var(--text-12); }
 @media (max-width: 640px) { .crew-tray { margin-inline: 16px; max-width: calc(100% - 32px); } .crew-conversation header { gap: 6px; padding: 10px; } }
+
+.crew-mission { display: grid; gap: 1px; min-width: 0; }
+.crew-mission strong { color: var(--text); }
+.crew-mission > * { overflow: hidden; text-overflow: ellipsis; }

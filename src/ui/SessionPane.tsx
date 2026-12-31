@@ -111,12 +111,14 @@ export function crewDoneKind(text: string): "ok" | "bad" | null {
 const SystemTurn = memo(function SystemTurn({
   block,
   crewNames,
+  historical,
   cwd,
   vendorSessionId,
   onSummarize,
 }: {
   block: Extract<TranscriptBlock, { type: "system" }>;
   crewNames?: string;
+  historical?: boolean;
   cwd?: string;
   vendorSessionId?: string;
   onSummarize?: () => void;
@@ -124,15 +126,16 @@ const SystemTurn = memo(function SystemTurn({
   if (isDeskNotice(block.message)) return null;
   const crew = crewDoneKind(block.message.text);
   if (crew) {
+    const description = historical && crew === "ok" ? "Earlier workers finished." : block.message.text;
     return (
       <article
         className={`turn crew-done${crew === "bad" ? " failed" : ""}`}
         data-turn-id={block.message.id}
-        aria-label={block.message.text}
+        aria-label={description}
       >
         <div className="crew-done-card">
-          <strong>{block.message.text}</strong>
-          {crewNames ? <span>{crewNames}</span> : null}
+          <strong>{description}</strong>
+          {!historical && crewNames ? <span>{crewNames}</span> : null}
           {onSummarize ? (
             <button type="button" className="tiny crew-done-action" onClick={onSummarize}>
               Summarize results
@@ -1019,8 +1022,9 @@ export function SessionPane() {
             );
           }
           if (block.type === "system") {
+            const historical = Boolean(session.lineup && block.message.createdAt < session.lineup.startedAt);
             const canSummarize =
-              index === blocks.length - 1 &&
+              !historical && index === blocks.length - 1 &&
               !working &&
               !(session.queue?.length) &&
               lineupIsTerminal(session.lineup) &&
@@ -1030,6 +1034,7 @@ export function SessionPane() {
                 key={block.message.id}
                 block={block}
                 crewNames={crewNames}
+                historical={historical}
                 cwd={cwd}
                 vendorSessionId={session.vendorSessionId}
                 onSummarize={canSummarize ? () => desk.summarizeLineup(session.id) : undefined}

@@ -580,6 +580,7 @@ export function withComposerDrafts(
 }
 
 type DraftFields =
+  | "lineup"
   | "messages"
   | "archivedAt"
   | "composerDraft"
@@ -602,7 +603,9 @@ type DraftFields =
  * retired worker into the new chat and dropped 102 others.
  */
 export function isDraftChat(session: Pick<Session, DraftFields>): boolean {
-  if (session.linkBridge) return false;
+  // A Link mission can start on an empty chat. Its workers need the same
+  // parent after restart, even if the parent never sent a user prompt.
+  if (session.linkBridge || session.lineup?.rows.length) return false;
   if (typeof session.archivedAt === "number") return false;
   if (session.parentId || session.hidden || session.agentRun) return false;
   if (session.transcriptSidecar || session.transcriptOffloaded || session.retainedReport) return false;

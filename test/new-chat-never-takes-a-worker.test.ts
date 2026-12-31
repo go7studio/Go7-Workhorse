@@ -83,3 +83,22 @@ test("a worker with no rows in memory still nests under its parent and is saved"
   assert.equal(sidebarKeepsChat(retiredWorker, { projectId: null, archived: false }), true);
   assert.deepEqual(listedChats([draft, parent, retiredWorker]).map((session) => session.id), ["sess_parent", "sess_worker"]);
 });
+
+test("a mission launched before the first message keeps its parent across saves and New chat", () => {
+  const mission: Session = {
+    ...draft, id: "mission", crewModes: ["mission"],
+    lineup: {
+      id: "wave", folder: ".", startedAt: 10,
+      rows: [{ childId: "scout", title: "Scout", vendor: "grok", status: "completed",
+        folder: ".", slice: "Check the totals", startedAt: 11, finishedAt: 20 }],
+    },
+  };
+  const child = { ...retiredWorker, id: "scout", parentId: mission.id };
+  const saved = listedChats([mission, child]);
+  assert.deepEqual(saved.map(item => item.id), ["mission", "scout"]);
+  assert.equal(sidebarKeepsChat(mission, { projectId: null, archived: false }), true);
+  const next = openDraft(JSON.parse(JSON.stringify(saved)), newChat("fresh"));
+  assert.equal(next.session.id, "fresh");
+  assert.equal(next.sessions.find(item => item.id === "mission")?.lineup?.rows[0].childId, child.id);
+  assert.equal(isDraftChat({ ...mission, lineup: undefined }), true);
+});

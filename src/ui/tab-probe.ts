@@ -86,7 +86,7 @@ export function inspectDesk(state: import("../lib/types").AppState) {
     draftLength: field?.value.length, mission: chat?.crewModes?.includes("mission") ?? false,
     cap: chat?.missionCaps?.maxTokens,
     chip: Boolean(document.querySelector(".composer-crew-chip[title='Clear Mission']")?.getClientRects().length),
-    progress: chip?.textContent, progressVisible: Boolean(chip?.getClientRects().length),
+    progress: chip ? [...chip.children].map(el => el.textContent).join(" · ") : undefined, progressVisible: Boolean(chip?.getClientRects().length),
     clipped: chip ? [...chip.children].some(el => el.scrollWidth > el.clientWidth + 1) : false,
     workers: state.sessions.filter(item => item.parentId === chat?.id && !!item.parentId).map(item =>
       ({ status: item.status, run: item.agentRun?.status, model: item.model })),

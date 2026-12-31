@@ -7,6 +7,7 @@ param(
   [ValidateRange(3,32)][int] $Tabs = 12,
   [ValidateRange(0,120)][int] $CoolDownSeconds = 5,
   [switch] $Hardware,
+  [switch] $Settings,
   [string] $OtherChat = ""
 )
 $ErrorActionPreference = 'Stop'
@@ -150,6 +151,41 @@ try {
     $back = Select-TestChat $initial.session
     $switched = $false
     if ($back.session -ne $initial.session -or $back.pages.Count) { throw 'Chat did not return cleanly.' }
+  }
+  if ($Settings) {
+    $sections=@('profile','llms','skills','workshop','bot-knowledge','routing','learning','usage','watch')
+    try {
+      foreach ($section in $sections) {
+        $begin=$clock.Elapsed.TotalMilliseconds
+        $null=Invoke-DeskAction @{action='open-settings';name=$section}
+        do {
+          Start-Sleep -Milliseconds 100
+          $view=Invoke-DeskAction @{action='browser-add';name='probe';message='inspect'}
+          if ($view.session -cne $initial.session) { throw 'Chat changed during Settings verification.' }
+          $correct=($view.section -ceq $section -and $view.selected -eq $sections.IndexOf($section) -and
+            $view.tabs -eq $sections.Count -and $view.content -gt 0 -and $view.back)
+        } while (!$correct -and $clock.Elapsed.TotalMilliseconds - $begin -lt 2500)
+        $steps.Add([ordered]@{
+          action='settings'; section=$section; selected=$view.selected; content=$view.content; back=$view.back
+          settledMs=[math]::Round($clock.Elapsed.TotalMilliseconds-$begin,2)
+        })
+        if (!$correct) { throw "Settings content or selection mismatch for $section." }
+      }
+      $rejected=$false
+      try { $null=Invoke-DeskAction @{action='open-settings';name='invalid-section'} }
+      catch {
+        if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw }
+        $rejected=$true
+      }
+      if (!$rejected) { throw 'Unknown Settings section accepted.' }
+    } finally {
+      $current=Invoke-DeskAction @{action='browser-add';name='probe';message='inspect'}
+      if ($current.session -ceq $initial.session) {
+        $null=Select-TestChat $initial.session
+        $view=Invoke-DeskAction @{action='browser-add';name='probe';message='inspect'}
+        if ($view.panel -or $view.tabs -or $view.session -cne $initial.session) { throw 'Settings did not close.' }
+      }
+    }
   }
   if ($CoolDownSeconds) { Start-Sleep -Seconds $CoolDownSeconds }
   Add-ResourceSample cooldown

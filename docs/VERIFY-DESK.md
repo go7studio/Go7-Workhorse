@@ -30,6 +30,12 @@ token in a command line.
 ./scripts/verify-desk.ps1 -OutputPath ./hardware.json -Cycles 10 -Tabs 24 -Hardware -CoolDownSeconds 30
 ```
 
+Use `-Settings` to open all nine settings sections and check which tab was
+selected, whether content and Back were rendered, rejection of a nonexistent
+section and return to the same chat. It leaves the last section preference
+on Watch. A 100 ms sampling interval makes this a functional check, not a
+paint-time measurement.
+
 An optional `-OtherChat` takes a second idle test chat's exact ID. This exercises
 a real selection change with three open start pages. It should restore the first
 chat. As with manual navigation, leaving a chat can flush its draft. Use chats
@@ -163,7 +169,21 @@ A provider process can be warm without any ongoing work.
 
 ## Mission checks
 
-Start from a new test chat. Confirm the Mission chip and both optional
+For a live two-pass Grok campaign use the following command. It creates a
+dedicated parent without a user message and makes two billable calls using
+Link. The second pass reviews the first. Use fresh paths.
+
+```powershell
+./scripts/verify-stream.ps1 -Model grok-4.7 -Folder $emptyFolder -OutputPath $mission -Mission
+```
+
+Both workers must return the expected result and stay linked to the
+same manifest on disk. Each pass must be visibly active and then complete.
+The script checks that the first pass stays out of the second denominator.
+It does not restart the window. Repeat the persistence check after an
+ordinary restart and verify the same two workers are present exactly once.
+
+For a manual pass, start from a new test chat. Confirm the Mission chip and both optional
 spending ceilings against the stored settings. Run a bounded, read-only
 assignment. For each pass verify the selected provider, parent and child
 IDs, phase, iteration, cap, worker status and result. Compare the crew tray

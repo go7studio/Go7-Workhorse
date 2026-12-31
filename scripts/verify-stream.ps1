@@ -6,6 +6,7 @@ param(
   [Parameter(Mandatory)][string] $Model,
   [string] $Bot = '',
   [switch] $ReadTool,
+  [switch] $Mission,
   [switch] $Capture,
   [ValidateRange(20,600)][int] $TimeoutSeconds = 300
 )
@@ -15,6 +16,7 @@ if (!(Test-Path -LiteralPath $Folder -PathType Container) -or (Get-ChildItem -Li
   throw 'Use an empty test directory.'
 }
 if (!$Bot -and $Model -ne 'grok-4.7') { throw 'Name the connected custom bot.' }
+if ($Mission -and ($ReadTool -or $Bot -or $Model -ne 'grok-4.7')) { throw 'Mission requires Grok 4.7 and no other test.' }
 $exe = "$env:LOCALAPPDATA\Programs\Go7 Workhorse Dev\Go7 Workhorse.exe"
 $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
 $record = Get-Content -Raw -LiteralPath "$env:APPDATA\Go7 Workhorse Dev\workhorse-bridge.json" | ConvertFrom-Json
@@ -44,6 +46,11 @@ if (!$project.projectId -or $project.alreadyExists) { throw 'Expected a new proj
 $new = Invoke-StreamCheck @{action='draft';name='verify-new';chat=$project.projectId;provider=$provider;model=$Model;description=$Bot}
 $check = Get-StreamSample
 if ($check.session -cne $new.sessionId -or $check.model -cne $Model -or $check.count -ne 0) { throw 'Check chat mismatch.' }
+if ($Mission) {
+  . (Join-Path $PSScriptRoot 'verify-mission.ps1')
+  Invoke-MissionCheck -ParentId $new.sessionId
+  return
+}
 $prompt = 'Text only. Do not use tools, files, the network or other agents. A bakery makes 18 loaves per tray, bakes 17 trays, and sets aside 24 loaves. Divide the rest among 6 shops. State the number per shop first. Then write 12 distinct, numbered, one-sentence tips for keeping bread fresh, 10 to 15 words per tip. End with BREAD-CHECK.'
 $proof = $null
 $checks = $null
@@ -96,7 +103,7 @@ try {
     overlaps=@($rows | Where-Object overlap).Count
     lateChanges=@($after | Where-Object { $_.thoughts -ne $after[0].thoughts -or $_.streamed -ne $after[0].streamed }).Count
     terminal=(!$state.live -and !$state.stop -and !$state.working -and !$state.thinking -and $state.settled)
-    cooldown=($state.ms - $ended -ge 6000)
+    cooldown=($rows[$rows.Count - 1].ms - $ended -ge 6000)
     expected=if ($ReadTool) { $answer.Contains($value) } else { $answer -match '\b47\b' }
   }
   if ($ReadTool) {

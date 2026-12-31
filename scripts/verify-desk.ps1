@@ -8,6 +8,7 @@ param(
   [ValidateRange(0,120)][int] $CoolDownSeconds = 5,
   [switch] $Hardware,
   [switch] $Settings,
+  [switch] $WaitForContent,
   [switch] $Workspace,
   [string] $OtherChat = ""
 )
@@ -242,7 +243,23 @@ try {
           $correct=($view.section -ceq $section -and $view.selected -eq $sections.IndexOf($section) -and
             $view.tabs -eq $sections.Count -and $view.content -gt 0 -and $view.back)
         } while (!$correct -and $clock.Elapsed.TotalMilliseconds - $begin -lt 2500)
+        $panelMs=[math]::Round($clock.Elapsed.TotalMilliseconds-$begin,2)
+        if ($correct -and $WaitForContent -and $section -in @('skills','usage','watch')) {
+          do {
+            $correct=switch ($section) {
+              'skills' { $view.skillScan -ceq 'ready' -and $view.skillRows -gt 0 }
+              'usage' { $view.usageCards -gt 0 -and $view.usageFacts -gt 0 }
+              'watch' { $view.runtimePanel }
+            }
+            if ($correct -or $view.skillScan -eq 'failed') { break }
+            Start-Sleep -Milliseconds 250
+            $view=Invoke-DeskAction @{action='browser-add';name='probe';message='inspect'}
+            if ($view.session -cne $initial.session -or $view.section -cne $section) { throw 'Selection changed while reading.' }
+          } while ($clock.Elapsed.TotalMilliseconds-$begin -lt 35000)
+        }
         $steps.Add([ordered]@{
+          panelMs=$panelMs; scan=$view.skillScan; skillRows=$view.skillRows; usageCards=$view.usageCards
+          usageFacts=$view.usageFacts; runtimePanel=$view.runtimePanel; runtimeRows=$view.runtimeRows
           action='settings'; section=$section; selected=$view.selected; content=$view.content; back=$view.back
           settledMs=[math]::Round($clock.Elapsed.TotalMilliseconds-$begin,2)
         })

@@ -472,7 +472,7 @@ import {
   applyStandingGrant,
   applySessionElevation,
 } from "./session";
-import { restoreSessions } from "./restore-sessions";
+import { restoreApprovals, restoreSessions } from "./restore-sessions";
 import { sessionExecutionCwd } from "./session-environment";
 import { parseScheduleCommand } from "./schedule";
 import { withPortableHistory } from "./portable-history";
@@ -1242,9 +1242,9 @@ async function hydrate(value: unknown, liveRunIds: ReadonlySet<string>, cancelle
       ? record.activeSessionId
       : null;
   const rawPending = Array.isArray(record.pending) ? record.pending : [];
-  const keptPending = rawPending.filter(
+  const keptPending = restoreApprovals(sessions, rawPending.filter(
     (item) => !(item && typeof item === "object" && (item as { kind?: unknown }).kind === "campaign"),
-  );
+  ), liveRunIds);
   const gatedParents = new Set(
     rawPending
       .filter((item) => item && typeof item === "object" && (item as { kind?: unknown }).kind === "campaign")

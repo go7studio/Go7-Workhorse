@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { restoreSessions } from "../src/lib/restore-sessions";
+import { restoreApprovals, restoreSessions } from "../src/lib/restore-sessions";
 import { normalizeSession } from "../src/lib/session";
 
 const raw = [
@@ -31,4 +31,17 @@ test("a live run keeps the existing synchronous normalization window", async () 
     async () => assert.fail("do not pause a running reload"), () => time += 10);
   assert.equal(result?.length, 2);
   assert.equal(result?.[0].status, normalizeSession(raw[0], new Set(["first"]))?.status);
+});
+
+test("restart drops unanswerable permission cards and pauses the interrupted goal", () => {
+  const sessions = ["cold", "live", "orphan"].map(id =>
+    normalizeSession({ id, provider: "grok", messages: [], status: "needs-input" })!);
+  sessions[0].goal = { mode: "loop", objective: "Review", status: "active", rounds: 1, roundCap: 5 };
+  const requests = ["cold", "live", "gone"].map(sessionId =>
+    ({ id: sessionId, sessionId, provider: "grok" as const, tool: "read", detail: "" }));
+  const remaining = restoreApprovals(sessions, [...requests, { ...requests[1], provider: "custom" }], new Set(["live"]));
+  assert.deepEqual(remaining, [requests[1]]);
+  assert.deepEqual(sessions.map(row => row.status), ["idle", "needs-input", "idle"]);
+  assert.equal(sessions[0].goal?.status, "paused");
+  assert.equal(sessions[0].messages.length, 0);
 });

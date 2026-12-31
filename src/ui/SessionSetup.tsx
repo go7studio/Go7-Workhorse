@@ -443,7 +443,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                 className={environmentKind === "local" ? "on" : undefined}
                 type="button"
                 aria-selected={environmentKind === "local"}
-                disabled={environmentBusy !== null}
+                disabled={changingTurn || environmentKind === "local" || environmentBusy !== null}
                 onClick={() => void chooseEnvironment("local")}
               >
                 {environmentBusy === "local" ? "Opening…" : "Local folder"}
@@ -452,7 +452,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                 className={environmentKind === "worktree" ? "on" : undefined}
                 type="button"
                 aria-selected={environmentKind === "worktree"}
-                disabled={!localRoot || environmentBusy !== null}
+                disabled={changingTurn || environmentKind === "worktree" || !localRoot || environmentBusy !== null}
                 title={localRoot ? "Create an isolated Git worktree for this chat" : "Link a project folder first"}
                 onClick={() => void chooseEnvironment("worktree")}
               >

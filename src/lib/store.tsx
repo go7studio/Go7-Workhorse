@@ -473,7 +473,7 @@ import {
   applySessionElevation,
 } from "./session";
 import { restoreApprovals, restoreSessions } from "./restore-sessions";
-import { sessionExecutionCwd } from "./session-environment";
+import { applyEnvironmentChange, sessionEnvironmentKind, sessionExecutionCwd } from "./session-environment";
 import { parseScheduleCommand } from "./schedule";
 import { withPortableHistory } from "./portable-history";
 import { createPortableCheckpoint, messagesForPortableReplay } from "./portable-compaction";
@@ -2597,49 +2597,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const setSessionEnvironment = useCallback(async (kind: "local" | "worktree") => {
     const snapshot = stateRef.current;
-    const session = snapshot.sessions.find((item) => item.id === snapshot.activeSessionId);
+    const session = snapshot.sessions.find(item => item.id === snapshot.activeSessionId);
     if (!session) return { ok: false, message: "No chat is selected." };
-    if (session.status === "running") {
+    if (session.status !== "idle") {
       return { ok: false, message: "Wait for this turn to finish before changing its environment." };
     }
-    if (kind === "local") {
-      setState((current) => ({
-        ...current,
-        sessions: current.sessions.map((item) =>
-          item.id === session.id
-            ? { ...item, environment: { kind: "local" } as SessionEnvironment, vendorSessionId: undefined, vendorProvider: undefined }
-            : item,
-        ),
-      }));
-      return { ok: true, message: "This chat now works in the linked project folder." };
+    if (kind === sessionEnvironmentKind(session.environment)) {
+      return { ok: true, message: "This workspace is already selected." };
     }
-
-    const project = snapshot.projects.find((item) => item.id === session.projectId);
+    const project = snapshot.projects.find(item => item.id === session.projectId);
     const root = primaryFolder(project, folderExists)?.path ?? "";
+    const apply = (next: SessionEnvironment, message: string) => {
+      const change = (current: AppState) => applyEnvironmentChange(current, session, root, next, folderExists);
+      if (change(stateRef.current) === stateRef.current) {
+        return { ok: false, message: "The chat or folder changed. Select the workspace again." };
+      }
+      setState(change);
+      return { ok: true, message };
+    };
+    if (kind === "local") return apply({ kind }, "This chat now works in the linked project folder.");
     if (!root) return { ok: false, message: "Link a project folder before creating a worktree." };
     if (!window.workhorse?.ensureWorktree) {
       return { ok: false, message: "Restart Workhorse before creating a managed worktree." };
     }
-    const result = await window.workhorse.ensureWorktree({ sessionId: session.id, root });
+    const result = await window.workhorse.ensureWorktree({ sessionId: session.id, root })
+      .catch(() => ({ ok: false as const, message: "Could not create the worktree. Check the folder and try again." }));
     if (!result.ok) return result;
-    setState((current) => ({
-      ...current,
-      sessions: current.sessions.map((item) =>
-        item.id === session.id
-          ? {
-              ...item,
-              environment: { kind: "worktree", path: result.path, gitRoot: result.gitRoot, head: result.head },
-              vendorSessionId: undefined,
-              vendorProvider: undefined,
-            }
-          : item,
-      ),
-    }));
-    return {
-      ok: true,
-      message: result.reused ? "Reopened this chat's managed worktree." : "Created an isolated worktree for this chat.",
-    };
-  }, []);
+    return apply(
+      { kind, path: result.path, gitRoot: result.gitRoot, head: result.head },
+      result.reused ? "Reopened this chat's managed worktree." : "Created an isolated worktree for this chat.",
+    );
+  }, [folderExists]);
 
   const selectSession = useCallback((id: string) => {
     setState((current) => {

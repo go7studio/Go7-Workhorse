@@ -54,10 +54,11 @@ dispatch(find(first, r => r.props.className === "setup-switch"), "setChatPreset"
 for (const [word, id] of Object.entries(policy)) dispatch(text(first, word), "setMode", [id]);
 for (const [word, id] of Object.entries(sandboxes)) dispatch(text(first, word), "setSandbox", [id]);
 blocked(text(first, "Isolated worktree"));
+blocked(text(first, "Local folder"));
 desk.projects = [{ id: "p", name: "Test", folders: [{ path: "fixture" }] }];
 desk.session.projectId = "p";
 dispatch(text(setup(), "Isolated worktree"), "workspace", ["worktree"]);
-desk.session.environment = { kind: "worktree", path: "other" };
+desk.session.environment = { kind: "worktree", path: "other", gitRoot: "fixture" };
 dispatch(text(setup(), "Local folder"), "workspace", ["local"]);
 
 const providers = { Grok: "grok", Claude: "claude", Cursor: "cursor", Codex: "codex" };
@@ -69,7 +70,7 @@ dispatch(text(stock, "Demo"), "setSessionVendor", ["custom", "bot"]);
 for (const status of ["running", "needs-input"]) {
   desk.session.status = status;
   const busy = setup();
-  for (const choice of ["Grok", "Demo", "Auto", "Fast", "High", "Grok 4.6"]) blocked(text(busy, choice));
+  for (const choice of ["Grok", "Demo", "Auto", "Fast", "High", "Grok 4.6", "Local folder", "Isolated worktree"]) blocked(text(busy, choice));
 }
 desk.session.status = "idle";
 Object.assign(desk.session, { provider: "custom", customBotId: "bot", model: "try-a" });

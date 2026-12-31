@@ -93,7 +93,7 @@ export const ChatSearch = memo(function ChatSearch() {
           placeholder="Search all chats"
           onChange={(event) => { setValue(event.target.value); if (event.target.value.trim() !== query) setResult(undefined); }}
           onKeyDown={event => {
-            if (event.nativeEvent.isComposing) return;
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (event.key === "Escape" && value) clear();
             else if (event.key === "ArrowDown" && current?.rows.length) list.current?.querySelector("button")?.focus();
             else if (event.key === "Enter" && current?.rows[0]) choose(current.rows[0]);
@@ -104,13 +104,21 @@ export const ChatSearch = memo(function ChatSearch() {
         />
       </div>
       {query && (
-        <div className="global-results" ref={list} aria-label="Chat search results" aria-busy={!current}
+        <div className="global-results" data-keep-keys ref={list} aria-label="Chat search results" aria-busy={!current}
           data-search={current?.mode ?? "pending"} onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             const button = event.target as HTMLElement;
             if (event.key === "Escape") { clear(); input.current?.focus(); }
             else if (event.key === "ArrowUp") ((button.previousElementSibling as HTMLElement) ?? input.current)?.focus();
             else if (event.key === "ArrowDown") (button.nextElementSibling as HTMLElement)?.focus();
-            else return;
+            else if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key !== " " &&
+                (event.key === "Backspace" || event.key.length === 1)) {
+              // Refining a search from its results must never edit the chat draft.
+              const next = event.key === "Backspace" ? Array.from(value).slice(0, -1).join("") : value + event.key;
+              setValue(next);
+              setResult(undefined);
+              input.current?.focus();
+            } else return;
             event.preventDefault();
             event.stopPropagation();
           }}>

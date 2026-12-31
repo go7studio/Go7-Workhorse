@@ -342,3 +342,14 @@ same process identities before and after each burst and compare cooldowns at
 private bytes and GPU memory. Flag growth above 1 MiB/minute after warmup or
 a final increase above 15% for another matched run. Use the longer mixed
 workload and human task trials before publishing broad performance claims.
+
+For a warm chat switch measurement, start on one idle synthetic chat with no
+workspace open. Pass a second synthetic chat from a Desk check project to
+`scripts/verify-switch.ps1 -OtherChat <id> -OutputPath <new-report>`.
+It alternates 25 pairs, verifies the selected ID and records synchronous React
+commit time and the second animation frame callback. It requests temporary
+foreground scheduling and reports focus and visibility. These times exclude
+the bridge and do not measure physical input or actual screen presentation.
+Check navigation separately. Press Down on a result, type another letter, and
+confirm that the query changes and the draft stays intact. Space on the
+focused button should still open the result.

@@ -266,7 +266,7 @@ function ManageSheet({
       if (sheetRef.current) void focusables(sheetRef.current);
     });
 
-    const onKey = (event: KeyboardEvent) => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
       onClose();

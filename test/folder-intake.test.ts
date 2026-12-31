@@ -51,6 +51,7 @@ test("same-name roots stay separate for display, removal and saved history", () 
   const b = marker(path.join("two", "src"));
   const groups = groupAttachments(normalizeImages([a, b]));
   assert.equal(groups.length, 2);
+  assert.deepEqual(groups.map(group => group.type === "folder" && group.name), ["one/src", "two/src"]);
   assert.deepEqual(groups.map(group => group.type === "folder" && group.files[0]?.sourcePath), [a.sourcePath, b.sourcePath]);
 });
 
@@ -237,4 +238,24 @@ test("a browser-only folder drop does not read hidden children", async () => {
     if (old) Object.defineProperty(globalThis, "window", old);
     else Reflect.deleteProperty(globalThis, "window");
   }
+});
+
+test("repeat picks update a preview once and cannot demote a direct choice or consume extra slots", () => {
+  const root = marker(path.join("desk", "src"));
+  const pick: ChatImage = { ...marker(path.join("desk", "src", "a.md")), directory: undefined, folderPath: undefined,
+    folder: undefined, id: "a", text: "v2" };
+  const preview = { ...pick, folder: "src", folderPath: root.sourcePath, text: "v1" };
+  const note = { ...pick, id: "note", text: "Direct attention: frame 1" };
+  const items = mergeAttachments([root, preview], [pick, note]).items;
+  assert.deepEqual(items, [root, pick, note]);
+  for (let i = 0; i < 100; i++) assert.deepEqual(mergeAttachments(items, [root, preview]).items, items);
+});
+
+test("mixed failed and path-only selections name the affected entries without exposing the parent", t => {
+  const root = fixture(t);
+  fs.writeFileSync(path.join(root, "empty.md"), "");
+  const { notice } = listDropBatch(["missing.md", "empty.md"].map(file => path.join(root, file)));
+  assert.match(notice, /missing.md/);
+  assert.match(notice, /empty.md/);
+  assert.equal(notice.includes(root), false);
 });

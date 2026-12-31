@@ -35,6 +35,12 @@ export function listDropBatch(roots: unknown) {
   const directories: string[] = [];
   const seen = new Set<string>();
   let unavailable = 0;
+  const skipped: string[] = [];
+  const pathsOnly: string[] = [];
+  const remember = (names: string[], name: string) => {
+    if (names.length < 3) names.push(path.basename(name).replace(/[\r\n]/g, " ").slice(0, 60));
+  };
+  const details = (names: string[]) => names.length ? " (" + names.join(", ") + ")" : "";
   let linkedOnly = 0;
   let limited = false;
   let sampled = 0;
@@ -45,7 +51,7 @@ export function listDropBatch(roots: unknown) {
     seen.add(abs);
     try {
       const stat = fs.lstatSync(abs);
-      if (stat.isSymbolicLink()) { unavailable++; return; }
+      if (stat.isSymbolicLink()) { unavailable++; remember(skipped, name); return; }
       if (stat.isDirectory()) {
         if (folderPath) return;
         const folder = name || abs;
@@ -54,7 +60,7 @@ export function listDropBatch(roots: unknown) {
           directory: true, folder, folderPath: abs });
         return;
       }
-      if (!stat.isFile()) { unavailable++; return; }
+      if (!stat.isFile()) { unavailable++; remember(skipped, name); return; }
       const base = { name, sourcePath: abs, size: stat.size,
         ...(folderPath ? { folderPath, folder: path.basename(folderPath) || folderPath } : {}) };
       const kind = attachmentKind({ name }) ?? "file";
@@ -72,6 +78,7 @@ export function listDropBatch(roots: unknown) {
         if (folderPath) return;
         files.push({ ...base, kind: "file", mimeType: "application/octet-stream" });
         linkedOnly++;
+        remember(pathsOnly, name);
       } else if (type) {
         files.push({ ...base, mimeType: type, kind: "image", data: fs.readFileSync(abs).toString("base64") });
       } else if (text) {
@@ -79,7 +86,7 @@ export function listDropBatch(roots: unknown) {
       } else {
         files.push({ ...base, kind, mimeType: attachmentMime({ name }, kind) });
       }
-    } catch { unavailable++; }
+    } catch { unavailable++; remember(skipped, name); }
   }
 
   for (const raw of Array.isArray(roots) ? roots : []) {
@@ -109,13 +116,13 @@ export function listDropBatch(roots: unknown) {
         if (item.isDirectory()) pending.push({ root, dir: abs, name: rel });
         else if (item.isFile()) add(abs, rel, root);
       }
-    } catch { unavailable++; } finally {
-      try { stream?.closeSync(); } catch { unavailable++; }
+    } catch { unavailable++; remember(skipped, name); } finally {
+      try { stream?.closeSync(); } catch { unavailable++; remember(skipped, name); }
     }
   }
   const notice = [
-    unavailable ? `Skipped ${unavailable} unavailable or unreadable items. Check the path and permissions.` : "",
-    linkedOnly ? `Linked ${linkedOnly} empty or oversized files by path only.` : "",
+    unavailable ? `Skipped ${unavailable} unavailable or unreadable items${details(skipped)}. Check the path and permissions.` : "",
+    linkedOnly ? `Linked ${linkedOnly} empty or oversized files by path only${details(pathsOnly)}.` : "",
     limited ? `Only part of the selection fits. Check attached names and folder previews (up to ${MAX_IMAGES} items).` : "",
   ].filter(Boolean).join(" ");
   return { files, notice };

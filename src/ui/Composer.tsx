@@ -425,8 +425,12 @@ export const Composer = memo(function Composer({
   const sessionId = session?.id;
   const valueRef = useRef(value);
   const imagesRef = useRef(images);
-  const attachmentOwner = useRef(sessionId);
-  attachmentOwner.current = sessionId;
+  // A new visit gets a new owner, even when the person switches A → B → A.
+  const intake = useMemo(() => ({ sessionId, count: 0 }), [sessionId]);
+  const attachmentOwner = useRef(intake);
+  attachmentOwner.current = intake;
+  const [waitingFor, setWaitingFor] = useState<typeof intake>();
+  const readingFiles = waitingFor === intake && intake.count > 0;
   const [attachNotice, setAttachNotice] = useState("");
   const caretRef = useRef(caret);
   const paintRef = useRef<HTMLDivElement>(null);
@@ -459,7 +463,7 @@ export const Composer = memo(function Composer({
     const apply = (drive: import("../lib/composer-drive").ComposerDrive) => {
       if (drive.sessionId !== sessionId || !takeComposerDrive(drive.id)) return;
       if (window.workhorse?.development && drive.attachPaths?.length) {
-        void droppedFromDiskPaths(drive.attachPaths).then(addFiles).catch(attachFailed);
+        void stageFiles(droppedFromDiskPaths(drive.attachPaths));
         return;
       }
       valueRef.current = drive.text;
@@ -524,7 +528,7 @@ export const Composer = memo(function Composer({
   const slashFill = slash && caret === slash.end && slash.end === value.length
     ? slashFillSuffix(slash.query, highlighted ? [highlighted] : [])
     : "";
-  const canSend = Boolean(value.trim() || images.length);
+  const canSend = !readingFiles && Boolean(value.trim() || images.length);
   const spaced = spaceAroundSlashBubbles(value, extras);
   const shown = presentSlashDraft(value, extras);
 
@@ -570,7 +574,7 @@ export const Composer = memo(function Composer({
     }
     const attachPaths = stage.attachPaths?.filter((item) => item.trim());
     if (attachPaths && attachPaths.length > 0) {
-      void droppedFromDiskPaths(attachPaths).then(addFiles).catch(attachFailed);
+      void stageFiles(droppedFromDiskPaths(attachPaths));
     }
   }, [stage]);
 
@@ -672,7 +676,18 @@ export const Composer = memo(function Composer({
     return () => observer.disconnect();
   }, [sessionId]);
 
-  const stillHere = () => Boolean(field.current && attachmentOwner.current === sessionId);
+  const stillHere = () => Boolean(field.current && attachmentOwner.current === intake);
+  const stageFiles = async (files: Promise<Array<File | DroppedFile>> | File[]) => {
+    intake.count++;
+    setWaitingFor(intake);
+    try {
+      const rows = await files;
+      if (stillHere()) await addFiles(rows);
+    } catch { attachFailed(); }
+    finally {
+      if (--intake.count === 0 && stillHere()) setWaitingFor(undefined);
+    }
+  };
   const attachFailed = () => {
     if (stillHere()) setAttachNotice("Could not attach the selection. Check the path and permissions, then try again.");
   };
@@ -731,7 +746,7 @@ export const Composer = memo(function Composer({
       try {
         const paths = await pick();
         if (!paths.length || !stillHere()) return;
-        await addFiles(await droppedFromDiskPaths(paths));
+        await stageFiles(droppedFromDiskPaths(paths));
       } catch { attachFailed(); }
       return;
     }
@@ -846,7 +861,7 @@ export const Composer = memo(function Composer({
       if (!dataTransferLooksLikeFiles(event.dataTransfer)) return;
       event.preventDefault();
       hover(false);
-      void collectDroppedFiles(event.dataTransfer).then(addFiles).catch(attachFailed);
+      void stageFiles(collectDroppedFiles(event.dataTransfer));
     };
     root.addEventListener("dragover", onDragOver);
     root.addEventListener("dragleave", onDragLeave);
@@ -1163,6 +1178,7 @@ export const Composer = memo(function Composer({
   };
 
   const submit = (text = value, mode?: "queue" | "steer", queueId?: string) => {
+    if (intake.count) return;
     const spoken = recordingRef.current ? (field.current?.value ?? valueRef.current) : text;
     if (recordingRef.current || dictationRef.current || startingMicRef.current) void stopMic();
     if (!spoken.trim() && images.length === 0) return;
@@ -1182,6 +1198,7 @@ export const Composer = memo(function Composer({
   };
 
   pressEnterRef.current = (alt, meta, highlight) => {
+    if (intake.count) return;
     const draft = valueRef.current;
     const caret = caretRef.current;
     const token = slashTokenAtCaret(draft, caret);
@@ -1348,7 +1365,8 @@ export const Composer = memo(function Composer({
             ))}
           </ul>
         )}
-        {attachNotice && (
+        {readingFiles && <div className="composer-attach-notice" role="status">Reading attachments… Your draft will stay here.</div>}
+        {!readingFiles && attachNotice && (
           <div className="composer-attach-notice" role="status">
             <span>{attachNotice}</span>
             <button type="button" onClick={() => setAttachNotice("")}>Dismiss</button>
@@ -1532,7 +1550,7 @@ export const Composer = memo(function Composer({
               setCaret(next.caret);
               window.requestAnimationFrame(() => el.setSelectionRange(next.caret, next.caret));
             }
-            void addFiles(files).catch(attachFailed);
+            void stageFiles(files);
           }}
           onScroll={(event) => {
             if (paintRef.current) paintRef.current.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
@@ -1664,7 +1682,7 @@ export const Composer = memo(function Composer({
           type="file"
           multiple
           onChange={(event) => {
-            void addFiles([...event.target.files ?? []]).catch(attachFailed);
+            void stageFiles([...event.target.files ?? []]);
             event.target.value = "";
           }}
         />

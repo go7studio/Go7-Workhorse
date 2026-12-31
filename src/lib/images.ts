@@ -643,7 +643,23 @@ export async function droppedFromDiskPaths(paths: string[]): Promise<DroppedFile
 
 /** Keep explicit choices ahead of auto-included folder previews, even across picks. */
 export function mergeAttachments(current: ChatImage[], added: ChatImage[]) {
-  const all = [...current, ...added];
+  // Re-selecting the same disk file refreshes its preview instead of filling
+  // another slot. A direct selection also promotes an existing folder preview.
+  const all = [...current];
+  const key = (item: ChatImage) => item.sourcePath && !item.text?.startsWith("Direct attention:")
+    ? item.sourcePath : undefined;
+  const at = new Map<string, number>();
+  all.forEach((item, i) => { const path = key(item); if (path) at.set(path, i); });
+  for (const item of added) {
+    const path = key(item);
+    const i = path ? at.get(path) : undefined;
+    if (i !== undefined) {
+      if (!item.folderPath || all[i].folderPath || item.directory) all[i] = item;
+      continue;
+    }
+    if (path) at.set(path, all.length);
+    all.push(item);
+  }
   const preview = (item: ChatImage) => Boolean(item.folderPath && !item.directory);
   const limited = all.length > MAX_IMAGES;
   const items = limited
@@ -684,8 +700,18 @@ export function groupAttachments(items: ChatImage[]): AttachmentGroup[] {
     }
     loose.push(item);
   }
+  const groups = Array.from(folders.values());
+  for (const group of groups) {
+    // Show just enough of the path to disambiguate repeated names.
+    const parts = group.key.split(/[\\/]/).filter(Boolean);
+    for (let depth = 1; depth < parts.length; depth++) {
+      if (!groups.some(other => other !== group &&
+          other.key.split(/[\\/]/).filter(Boolean).slice(-depth).join("/") === parts.slice(-depth).join("/"))) break;
+      group.name = parts.slice(-depth - 1).join("/");
+    }
+  }
   return [
-    ...folders.values(),
+    ...groups,
     ...loose.map((file) => ({ type: "file" as const, file })),
   ];
 }

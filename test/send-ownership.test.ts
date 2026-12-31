@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { shouldEnqueueInsteadOfLiveSend } from "../src/lib/chats";
 import { matchCommand } from "../src/lib/commands";
-import { canApplyWatch, localCommandRefusal, restorePrompt } from "../src/lib/send-ownership";
+import { canApplyWatch, localCommandRefusal, restorePrompt, steerQueueItem } from "../src/lib/send-ownership";
 import { pauseStoppedGoal } from "../src/lib/goal";
 import { applyVendorTurnIdle, normalizeSession } from "../src/lib/session";
 import { finishOpenToolMessages } from "../src/lib/grok-events";
@@ -60,4 +60,22 @@ test("Stop prevents a late successful idle from starting another loop or complet
   assert.equal(idle.queue?.length ?? 0, 0);
   assert.equal(idle.messages[0].toolStatus, "cancelled");
   assert.equal(applyVendorTurnIdle(idle, { assistantId: "answer" }), idle);
+});
+test("Steer takes only its own queue ID and keeps a refused or approval-blocked prompt", () => {
+  const queue = ["old", "new"].map(id => ({
+    id, text: "same text", createdAt: 1, images: [{ id, name: id, mimeType: "text/plain", data: "" }],
+  }));
+  const session = { id: "here", queue, status: "running" as const };
+  const drops: string[] = [];
+  const drop = (owner: string) => { drops.push(owner); };
+  assert.equal(steerQueueItem(session, "new", (item, owner, refuse) => {
+    assert.equal(owner, "here");
+    assert.equal(item.images?.[0].id, "new");
+    refuse("offline");
+  }, drop), "offline");
+  steerQueueItem({ ...session, status: "needs-input" }, "new", () => assert.fail(), drop);
+  steerQueueItem(session, "removed", () => assert.fail(), drop);
+  assert.deepEqual(drops, []);
+  steerQueueItem(session, "old", item => assert.equal(item.images?.[0].id, "old"), drop);
+  assert.deepEqual(drops, ["here"]);
 });

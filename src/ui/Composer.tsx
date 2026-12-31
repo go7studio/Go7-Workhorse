@@ -383,7 +383,7 @@ export const Composer = memo(function Composer({
   const queue = session?.queue ?? [];
   const queueRef = useRef(queue);
   queueRef.current = queue;
-  const lastQueue = useRef<{ id: string; at: number; text: string } | null>(null);
+  const lastQueue = useRef<{ id: string; at: number } | null>(null);
   const pressEnterRef = useRef<(alt: boolean, meta: boolean, highlight?: number) => void>(() => {});
   const [value, setValue] = useState(() => session?.composerDraft ?? "");
   const place = useMemo(() => readingPlace(session?.id ?? ""), [session?.id]);
@@ -896,10 +896,19 @@ export const Composer = memo(function Composer({
 
   const editQueuedPrompt = (id: string) => {
     if (!sessionId) return;
+    if (valueRef.current || imagesRef.current.length || intake.count || recordingRef.current ||
+        startingMicRef.current || dictationRef.current) {
+      setAttachNotice("Finish or clear your draft before editing a queued prompt.");
+      return;
+    }
     const item = queue.find((row) => row.id === id);
     if (!item) return;
     const text = item.text;
     const nextImages = item.images ?? [];
+    lastQueue.current = null;
+    valueRef.current = text;
+    imagesRef.current = nextImages;
+    setAttachNotice("");
     setValue(text);
     setImages(nextImages);
     setComposerDraft(sessionId, text, nextImages, true);
@@ -1251,9 +1260,11 @@ export const Composer = memo(function Composer({
       const steerSitting = () => {
         if (!pending) return;
         const rows = queueRef.current;
-        const item = rows.find((row) => row.id === pending.id)
-          ?? [...rows].reverse().find((row) => row.text.trim() === pending.text.trim());
-        if (item) steerQueued(item.id);
+        const item = rows.find((row) => row.id === pending.id);
+        if (item) {
+          const reason = steerQueued(item.id);
+          if (reason) setAttachNotice(reason);
+        }
       };
       if (pending && queueRef.current.some((row) => row.id === pending.id)) steerSitting();
       else requestAnimationFrame(steerSitting);
@@ -1261,7 +1272,7 @@ export const Composer = memo(function Composer({
     }
     if (action === "queue" && draft.trim()) {
       const id = uid("q");
-      lastQueue.current = { id, at: Date.now(), text: draft };
+      lastQueue.current = { id, at: Date.now() };
       submit(draft, "queue", id);
       return;
     }
@@ -1381,7 +1392,10 @@ export const Composer = memo(function Composer({
                   Edit
                 </button>
                 {running ? (
-                  <button type="button" className="prompt-queue-steer" onClick={() => steerQueued(item.id)}>
+                  <button type="button" className="prompt-queue-steer" onClick={() => {
+                    const reason = steerQueued(item.id);
+                    if (reason) setAttachNotice(reason);
+                  }}>
                     Steer
                   </button>
                 ) : null}

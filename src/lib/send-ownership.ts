@@ -1,5 +1,5 @@
 import { commandContinuesToVendor } from "./commands";
-import type { ChatImage } from "./types";
+import type { ChatImage, QueuedPrompt, Session } from "./types";
 import { watchKeyForSession, type WatchHold } from "./watch";
 
 export type ReturnedPrompt = { sessionId: string; text: string; images?: ChatImage[] };
@@ -28,4 +28,20 @@ export function restorePrompt(draft: ReturnedPrompt, original: ReturnedPrompt) {
   const current = draft.images ?? [];
   const added = original.images?.filter(image => !current.some(item => item.id === image.id)) ?? [];
   return { sessionId: draft.sessionId, text, images: [...current, ...added] };
+}
+
+/** A Watch hold takes ownership. A synchronous refusal leaves this exact
+ * prompt in its original position, including any attachments. */
+export function steerQueueItem(
+  session: Pick<Session, "id" | "status" | "queue"> | undefined,
+  id: string,
+  send: (item: QueuedPrompt, owner: string, refuse: (message: string) => void) => void,
+  drop: (owner: string) => void,
+) {
+  const item = session?.queue?.find(row => row.id === id && !row.hideUser);
+  if (!session || !item || session.status !== "running") return;
+  let reason: string | undefined;
+  send(item, session.id, message => { reason = message; });
+  if (reason === undefined) drop(session.id);
+  return reason;
 }

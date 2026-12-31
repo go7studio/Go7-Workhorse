@@ -30,7 +30,7 @@ import { StoreContext, StoreRuntimeContext, useStoreSelector } from "./store-con
 export { useStore, useStoreReader, useStoreSelector } from "./store-context";
 import { ClosedTurns } from "./turn-usage";
 import { pauseStoppedGoal } from "./goal";
-import { canApplyWatch, localCommandRefusal, type ReturnedPrompt } from "./send-ownership";
+import { canApplyWatch, localCommandRefusal, steerQueueItem, type ReturnedPrompt } from "./send-ownership";
 import { commandContinuesToVendor, commandsForSession, filterPalette, insertSlashCommand, matchCommand, slashTokenAtCaret } from "./commands";
 import { driveComposer } from "./composer-drive";
 import {
@@ -702,7 +702,7 @@ export type Store = AppState & {
     options?: { replaceUserId?: string; images?: import("./types").ChatImage[]; steer?: boolean; permit?: boolean; sessionId?: string; queueId?: string; vendorText?: string; onRefusal?: (message: string) => void },
   ) => boolean | void;
   dropQueued: (id: string) => void;
-  steerQueued: (id: string) => void;
+  steerQueued: (id: string) => string | void;
   resendFrom: (messageId: string, text: string) => void;
   rewindTo: (messageId: string) => void;
   editMessageId: string | null;
@@ -3629,11 +3629,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
       return;
     }
-    if (liveSession?.status === "running" && options?.steer) {
-      const currentAssistant = grokAssistantId.current[liveSession.id];
-      if (currentAssistant) redirectedAssistant.current[liveSession.id] = currentAssistant;
-      cancelVendorSession(liveSession);
-    }
 
     if (!goalInput && originalText.startsWith("/")) {
       const live = liveSession;
@@ -4275,6 +4270,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       };
       setWatchHolds(list => [...list, pendingHold]);
       return false;
+    }
+    if (liveSession?.status === "running" && options?.steer) {
+      const currentAssistant = grokAssistantId.current[liveSession.id];
+      if (currentAssistant) redirectedAssistant.current[liveSession.id] = currentAssistant;
+      cancelVendorSession(liveSession);
     }
     pendingRoutedCommit?.();
     const userMessageId = !hideUser && !options?.replaceUserId ? uid("msg") : undefined;
@@ -5313,13 +5313,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (id: string) => {
       const sessionId = stateRef.current.activeSessionId;
       const session = stateRef.current.sessions.find((item) => item.id === sessionId);
-      const item = session?.queue?.find((row) => row.id === id);
-      if (!sessionId || !item) return;
-      setState((current) => {
-        const sessions = dropQueuedPrompt(current.sessions, sessionId, id);
-        return sessions ? { ...current, sessions } : current;
+      return steerQueueItem(session, id, (item, owner, onRefusal) => {
+        send(item.text, { sessionId: owner, images: item.images, steer: true, onRefusal });
+      }, owner => {
+        setState(current => {
+          const sessions = dropQueuedPrompt(current.sessions, owner, id);
+          return sessions ? { ...current, sessions } : current;
+        });
       });
-      send(item.text, { images: item.images, steer: true });
     },
     [send],
   );

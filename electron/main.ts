@@ -1136,6 +1136,16 @@ function createWindow() {
   win.on("blur", syncPerfBackgrounded);
   win.on("show", syncPerfBackgrounded);
   win.on("hide", syncPerfBackgrounded);
+  // Keep native visibility independent of focus and any temporary capture.
+  const tellRendererVisibility = () => {
+    if (win.isDestroyed() || win.webContents.isDestroyed()) return;
+    win.webContents.send("desk:hidden", win.isMinimized() || !win.isVisible());
+  };
+  win.webContents.on("did-finish-load", tellRendererVisibility);
+  win.on("minimize", tellRendererVisibility);
+  win.on("restore", tellRendererVisibility);
+  win.on("show", tellRendererVisibility);
+  win.on("hide", tellRendererVisibility);
   win.on("minimize", syncPerfBackgrounded);
   win.on("restore", syncPerfBackgrounded);
 

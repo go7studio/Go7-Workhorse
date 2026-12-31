@@ -62,6 +62,11 @@ function Add-ResourceSample($Phase) {
     $sample.writeBytes = ($info | Measure-Object WriteTransferCount -Sum).Sum
     $engines = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction SilentlyContinue |
       Where-Object { $_.Name -match '^pid_(\d+)_' -and [int]$Matches[1] -in $procs.Id })
+    # Report video memory separately. Shared GPU memory may already be in the working set.
+    $gpuMemory = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -match '^pid_(\d+)_' -and [int]$Matches[1] -in $procs.Id })
+    $sample.gpuDedicatedBytes = ($gpuMemory | Measure-Object DedicatedUsage -Sum).Sum
+    $sample.gpuSharedBytes = ($gpuMemory | Measure-Object SharedUsage -Sum).Sum
     $sample.gpuEngineCount = $engines.Count
     $sample.busiestGpuEnginePct = ($engines | Measure-Object UtilizationPercentage -Maximum).Maximum
   }
@@ -85,7 +90,7 @@ function Test-TabChange($Command, $ExpectedIndex) {
     roundTripMs=[math]::Round($elapsed,2); settledMs=[math]::Round($clock.Elapsed.TotalMilliseconds-$start,2)
     commitMs=[math]::Round($commit,2); listeners=$state.listeners
     heapBytes=$state.heapBytes; dpr=$state.dpr; width=$state.width; height=$state.height
-    visibility=$state.visibility; focused=$state.focused
+    visibility=$state.visibility; focused=$state.focused; nativeHidden=$state.nativeHidden
     viewportWidth=$state.viewportWidth; activeWidth=$state.activeWidth; activeVisible=$state.activeVisible
   })
   if (($state.pages -join ',') -ne ($owned -join ',') -or $state.rendered -ne $owned.Count -or

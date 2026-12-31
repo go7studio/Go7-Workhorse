@@ -56,6 +56,7 @@ export function tabProbe(message: string, session: string | null | undefined, co
     paneWidth: pane?.getBoundingClientRect().width ?? 0, preferredWidth: readBrowserWidth(),
     closeSize: hit(".pane-tab-close"), addSize: hit(".pane-tab-add"), listSize: hit(".pane-tab-list"),
     visibility: document.visibilityState, focused: document.hasFocus(),
+    nativeHidden: document.documentElement.hasAttribute("data-desk-hidden"),
     headerPressed: header?.getAttribute("aria-pressed") === "true",
     protectedKeys: tabs.every(tab => keepsComposerKey(tab, " ")),
     activeVisible: Boolean(rect?.width && viewport?.width && rect.left >= viewport.left - 1 && rect.right <= viewport.right + 1),

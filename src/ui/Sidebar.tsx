@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import horseMark from "../../assets/app-icons/go7-workhorse-transparent.png";
+import { whileDeskVisible } from "../lib/desk-visibility";
 import { APP_VERSION } from "../lib/app-info";
 import {
   activeProjectChat,
@@ -406,8 +407,10 @@ function SettingsPulse({ store }: { store: Pick<SidebarStore, "usage" | "session
   const [index, setIndex] = useState(0);
   useEffect(() => {
     if (lines.length < 2) return;
-    const timer = window.setInterval(() => setIndex((value) => (value + 1) % lines.length), 5600);
-    return () => window.clearInterval(timer);
+    return whileDeskVisible(document, () => {
+      const timer = window.setInterval(() => setIndex((value) => (value + 1) % lines.length), 5600);
+      return () => window.clearInterval(timer);
+    });
   }, [lines.length]);
   const line = lines[index % Math.max(lines.length, 1)];
   if (!line) return <span className="row-meta">Settings</span>;

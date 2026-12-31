@@ -3,6 +3,14 @@ import type { PermissionAnswer } from "../src/lib/permissions";
 import type { GrokCompactInput, GrokIpcEvent, GrokPromptInput } from "./grok-host";
 import type { CodexPromptInput } from "./codex-host";
 
+ipcRenderer.on("desk:hidden", (_event, hidden: boolean) => {
+  const root = document.documentElement;
+  // The main process sends the current state again after every load.
+  if (!root || root.hasAttribute("data-desk-hidden") === hidden) return;
+  root.toggleAttribute("data-desk-hidden", hidden);
+  document.dispatchEvent(new Event("desk-visibility"));
+});
+
 contextBridge.exposeInMainWorld("workhorse", {
   development: ipcRenderer.sendSync("workhorse:development") === true,
   pickFolder: () =>

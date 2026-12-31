@@ -92,7 +92,10 @@ test("workhorse skills sit on every vendor palette and a slash loads the file", 
   assert.match(codexSent.vendorText, /workhorse:setup/);
 
   const store = read("src/lib/store.tsx");
-  assert.match(store, /prep\.error && prep\.skipVendor/);
+  assert.equal(missing.haltVendor, false);
+  const guard = store.slice(store.indexOf("if (prep.skipVendor && !prep.haltVendor)"), store.indexOf("const goalInput = liveSession"));
+  assert.match(guard, /const note = prep\.error \?\? prep\.localReply/);
+  assert.match(guard, /role: "system"[\s\S]+text: note[\s\S]+return;/);
 });
 
 test("a spawn skill with no text is not installed and does not start the vendor", () => {

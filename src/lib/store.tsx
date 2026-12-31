@@ -28,6 +28,7 @@ import { receipts } from "./turn-receipts";
 import { permissionDelivery, deliverPermission, expirePermission } from "./permission-delivery";
 import { StoreContext, StoreRuntimeContext, useStoreSelector } from "./store-context";
 export { useStore, useStoreReader, useStoreSelector } from "./store-context";
+import { pauseStoppedGoal } from "./goal";
 import { canApplyWatch, localCommandRefusal, type ReturnedPrompt } from "./send-ownership";
 import { commandContinuesToVendor, commandsForSession, filterPalette, insertSlashCommand, matchCommand, slashTokenAtCaret } from "./commands";
 import { driveComposer } from "./composer-drive";
@@ -313,7 +314,7 @@ import {
   restoredChromeAccessPrompt,
 } from "./background-browser";
 import { browserControlRefusal } from "./browser-access";
-import { applyVendorBackgroundTask, dismissVendorTaskInList, stopVendorTaskInList } from "./vendor-tasks";
+import { applyVendorBackgroundTask, dismissVendorTaskInList } from "./vendor-tasks";
 import {
   applyCompactUsage,
   formatCompactLine,
@@ -10844,9 +10845,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (cursorAuthFailed) refreshCursorLogin();
         if (turn && session && assistantId) {
           const evidence = agentTurnEvidence({
-            messages: finishOpenToolMessages(session.messages, safetyPaused || cursorAuthFailed ? "failed" : "completed"),
+            messages: finishOpenToolMessages(session.messages, stopped ? "cancelled" : safetyPaused || cursorAuthFailed ? "failed" : "completed"),
             assistantId,
-            outcome: safetyPaused ? "safety-paused" : cursorAuthFailed ? "failed" : "completed",
+            outcome: safetyPaused ? "safety-paused" : stopped || cursorAuthFailed ? "failed" : "completed",
             queuedText: grokChunkQueue.current[event.sessionId],
             stopReason: event.stopReason,
             workedMs: Math.max(0, Date.now() - (session.messages.find((message) => message.id === assistantId)?.createdAt ?? Date.now())),
@@ -10977,7 +10978,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   : session.messages,
                 { error: "the other chat did not answer" },
               ),
-              safetyPaused ? "failed" : "completed",
+              stopped ? "cancelled" : safetyPaused ? "failed" : "completed",
             );
             const reportedBlocked = Boolean(session.parentId) && workerReportedBlocked(childReportText({ messages }));
             const authFailed = session.provider === "cursor" && isCursorAuthRefusal(
@@ -10994,9 +10995,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 ? (assessWorkerVerification(messages, session.agentRun.verifyCommand) ??
                     unverifiedResult(session.agentRun.verifyCommand))
                 : undefined;
-            const failed = safetyPaused || reportedBlocked || authFailed || turnVerification?.status === "failed";
+            const failed = stopped || safetyPaused || reportedBlocked || authFailed || turnVerification?.status === "failed";
             const updatedSession = {
               ...session,
+              goal: stopped ? pauseStoppedGoal(session.goal) : session.goal,
               ...(turnVerification && session.agentRun
                 ? { agentRun: { ...session.agentRun, verification: turnVerification } }
                 : {}),
@@ -11027,7 +11029,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           );
           const verifyFailed = finishedTurn?.agentRun?.verification?.status === "failed";
           const alreadySettledRun = finishedTurn?.agentRun?.status;
-          const failed = safetyPaused || reportedBlocked || authFailed || verifyFailed;
+          const failed = stopped || safetyPaused || reportedBlocked || authFailed || verifyFailed;
           const subagentStatus = holdForHandoff
             ? "running"
             : alreadySettledRun === "cancelled"
@@ -12418,22 +12420,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const cancelRun = useCallback((sessionId?: string) => {
     const asked = sessionId ?? stateRef.current.activeSessionId;
-    if (asked && !teamRef.current.canStop(asked)) return;
+    if (!asked || !teamRef.current.canStop(asked)) return;
+    const snapshot = stateRef.current;
+    const targets = new Set([asked, ...descendantSessionIds(snapshot.sessions, asked)]);
+    const active = (session: Session) => session.status === "running" || session.status === "needs-input" || session.agentRun?.status === "running";
+    const awaiting = new Set<string>();
+    for (const child of snapshot.sessions) {
+      if (!targets.has(child.id) || !active(child)) continue;
+      if (receipts.requestStop(child.id, grokAssistantId.current[child.id])) awaiting.add(child.id);
+      cancelVendorSession(child);
+    }
     setState((current) => {
-      const id = sessionId ?? current.activeSessionId;
-      const targets = id ? new Set([id, ...descendantSessionIds(current.sessions, id)]) : new Set<string>();
       const now = Date.now();
-      const active = (session: Session) => session.status === "running" || session.status === "needs-input" || session.agentRun?.status === "running";
-      for (const child of current.sessions) {
-        if (targets.has(child.id) && active(child)) cancelVendorSession(child);
-      }
       let sessions = current.sessions.map((session) => {
         if (!targets.has(session.id)) return session;
         return {
           ...session,
-          queue: (session.queue ?? []).filter((item) => item.joinAttempt == null),
+          queue: (session.queue ?? []).filter(item => item.joinAttempt == null &&
+            !(session.goal?.status === "active" && item.hideUser && !item.scheduledRunId)),
+          goal: pauseStoppedGoal(session.goal),
           lineup: session.lineup ? { ...session.lineup, notifiedAt: now } : undefined,
-          status: "idle" as const,
+          status: awaiting.has(session.id) && active(session) ? "running" as const : "idle" as const,
           agentRun: session.agentRun && active(session) ? {
             ...session.agentRun,
             status: "cancelled" as const,
@@ -12464,20 +12471,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const snapshot = stateRef.current;
     const owner = snapshot.sessions.find((item) => item.id === sessionId);
     const target = owner?.vendorTasks?.find((task) => task.id === taskId);
-    if (!owner || !target) return;
-    if (target.status === "running") {
-      cancelVendorSession(owner);
-    }
-    const now = Date.now();
-    setState((current) => ({
-      ...current,
-      sessions: current.sessions.map((session) => {
-        if (session.id !== sessionId) return session;
-        const vendorTasks = stopVendorTaskInList(session.vendorTasks, taskId, now);
-        return vendorTasks === session.vendorTasks ? session : { ...session, vendorTasks };
-      }),
-    }));
-  }, []);
+    if (!owner || target?.status !== "running" ||
+        (owner.status !== "running" && owner.status !== "needs-input")) return;
+    // This protocol cancels a turn and cannot attest to an individual task's exit.
+    // Keep the vendor task protected until an actual task update arrives.
+    cancelRun(sessionId);
+  }, [cancelRun]);
 
   const dismissVendorTask = useCallback((sessionId: string, taskId: string) => {
     setState((current) => ({

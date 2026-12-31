@@ -392,9 +392,11 @@ export function ActivityPanel({
                       <button
                         type="button"
                         className="tiny"
+                        disabled={!desk.taskOwnerActive}
+                        title="Stop the current turn and its workers. Only the vendor can confirm a background task has ended."
                         onClick={() => desk.stopVendorTask(sessionId, task.id)}
                       >
-                        Stop
+                        Stop turn
                       </button>
                     ) : (
                       <button

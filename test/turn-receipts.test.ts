@@ -112,3 +112,17 @@ test("receipt history is bounded independently of stored chat history", () => {
   assert.equal(desk.read("0").dispatch, undefined);
   assert.equal(desk.read("999").dispatch?.sessionId, "999");
 });
+
+test("pending stop ignores late progress, offers retry and ends with the owned acknowledgement", async () => {
+  const desk = new Receipts();
+  desk.dispatch(request);
+  assert.equal(desk.requestStop(chat.id, "older"), false);
+  assert.equal(desk.requestStop(chat.id, "a", 5), true);
+  desk.observe(chat.id, "a", "thought");
+  assert.equal(turnHeadline({ status: "running" }, desk.read(chat.id)), "Stopping");
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.match(turnHeadline({ status: "running" }, desk.read(chat.id)), /retry Stop/);
+  assert.ok(desk.observe(chat.id, "a", "done", true));
+  assert.equal(desk.read(chat.id).phase, "stopped");
+  assert.equal(desk.requestStop(chat.id, "a"), false);
+});

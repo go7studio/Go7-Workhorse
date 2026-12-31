@@ -34,10 +34,11 @@ function TaskRow({
         <button
           type="button"
           className="tiny vendor-task-btn"
-          aria-label={`Stop ${task.name}`}
+          title="Request cancellation of this turn and its workers. The vendor may keep background tasks running."
+          aria-label={`Stop turn running ${task.name}`}
           onClick={() => onStop(task.id)}
         >
-          Stop
+          Stop turn
         </button>
       ) : !live && onDismiss ? (
         <button

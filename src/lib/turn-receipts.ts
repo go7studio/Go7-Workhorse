@@ -18,7 +18,7 @@ export type Dispatch = {
 export type WindowAck = { status: "next" | "accepted" | "rejected"; effective?: number };
 type WindowResult = WindowAck & { requested: number; model: string; request: number };
 type LiveWindow = WindowResult | (Omit<WindowResult, "status"> & { status: "pending" });
-type Phase = "starting" | "working" | "approval" | "answering" | "finishing" | "failed" | "stopped" | "done";
+type Phase = "stopping" | "unconfirmed" | "starting" | "working" | "approval" | "answering" | "finishing" | "failed" | "stopped" | "done";
 type Receipt = { dispatch?: Dispatch; phase?: Phase; window?: LiveWindow };
 const empty: Receipt = {};
 
@@ -62,6 +62,20 @@ export class Receipts {
     return result;
   }
 
+  requestStop(id: string, assistantId: string | undefined, delayMs = 10_000) {
+    const current = this.read(id);
+    if (!assistantId || current.dispatch?.assistantId !== assistantId ||
+        current.phase === "done" || current.phase === "failed" || current.phase === "stopped") return false;
+    this.save(id, { ...current, phase: "stopping" });
+    setTimeout(() => {
+      const row = this.read(id);
+      if (row.dispatch?.assistantId === assistantId && row.phase === "stopping") {
+        this.save(id, { ...row, phase: "unconfirmed" });
+      }
+    }, delayMs);
+    return true;
+  }
+
   dispatch(event: Dispatch) {
     const row = this.read(event.sessionId);
     this.save(event.sessionId, { ...row, dispatch: event, phase: "starting" });
@@ -86,6 +100,7 @@ export class Receipts {
       type === "permission" ? "approval" : type === "chunk" ? "answering" :
       type === "thought" || type === "tool" ? "working" : type === "finishing" ? "finishing" : undefined;
     if (!phase) return true;
+    if ((row.phase === "stopping" || row.phase === "unconfirmed") && type !== "done" && type !== "error") return true;
     // A prompt response may precede the last pipe read. Keep the terminal
     // receipt intact while the store still owns a pending close for this turn.
     if (draining && row.phase === "done" && (type === "chunk" || type === "thought" || type === "tool")) return true;
@@ -106,6 +121,8 @@ export function useReceipt(id: string) {
 }
 
 export function turnHeadline(session: Pick<Session, "status">, row: Receipt) {
+  if (session.status !== "idle" && row.phase === "stopping") return "Stopping";
+  if (session.status !== "idle" && row.phase === "unconfirmed") return "Stop unconfirmed · retry Stop";
   if (session.status === "needs-input") return "Needs you";
   if (session.status !== "running") return "";
   switch (row.phase) {

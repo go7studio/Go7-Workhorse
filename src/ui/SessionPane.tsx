@@ -1283,7 +1283,7 @@ export function SessionPane() {
       <div className="session-notices">
         <VendorTasksStrip
           tasks={session.vendorTasks}
-          onStop={(taskId) => desk.stopVendorTask(session.id, taskId)}
+          onStop={session.status === "running" || session.status === "needs-input" ? (taskId) => desk.stopVendorTask(session.id, taskId) : undefined}
           onDismiss={(taskId) => desk.dismissVendorTask(session.id, taskId)}
         />
         <BackgroundBrowserStrip

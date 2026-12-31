@@ -528,6 +528,24 @@ export function sameComposerDraft(left?: ComposerDraftSnap, right?: ComposerDraf
   return (left?.text ?? undefined) === (right?.text ?? undefined) && sameComposerImages(left?.images, right?.images);
 }
 
+/** The overlay lives outside React. Forget deleted chats, but keep empty
+ * entries for live chats so their previous draft cannot return after send. */
+export function pruneComposerDrafts(
+  drafts: Record<string, ComposerDraftSnap>,
+  sessions: readonly { id: string }[],
+): boolean {
+  const keys = Object.keys(drafts);
+  if (!keys.length) return false;
+  const live = new Set(sessions.map(session => session.id));
+  let changed = false;
+  for (const key of keys) {
+    if (live.has(key)) continue;
+    delete drafts[key];
+    changed = true;
+  }
+  return changed;
+}
+
 export function applyComposerDrafts<T extends { id: string; composerDraft?: string; composerImages?: Session["composerImages"] }>(
   sessions: T[],
   drafts: Record<string, ComposerDraftSnap>,

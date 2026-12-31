@@ -14,7 +14,37 @@ const execFileAsync = promisify(execFile);
 const MAX_READS = 6;
 const MAX_LOCAL_OCR_BYTES = 12 * 1024 * 1024;
 
-const cache = new Map<string, string>();
+/** The desktop process outlives chats. A gallery must not pin all its OCR
+ * output until quit. Keep short, successful reads and retry failures. */
+export function createImageTextCache(maxEntries = 128, maxChars = 1_048_576) {
+  const rows = new Map<string, string>();
+  let chars = 0;
+  return {
+    get(key: string) {
+      const text = rows.get(key);
+      if (text !== undefined) {
+        rows.delete(key);
+        rows.set(key, text);
+      }
+      return text;
+    },
+    set(key: string, text: string) {
+      if (!text || maxEntries < 1 || text.length > maxChars) return;
+      chars -= rows.get(key)?.length ?? 0;
+      rows.delete(key);
+      while (rows.size >= maxEntries || chars + text.length > maxChars) {
+        const oldest = rows.keys().next().value;
+        if (oldest === undefined) break;
+        chars -= rows.get(oldest)!.length;
+        rows.delete(oldest);
+      }
+      rows.set(key, text);
+      chars += text.length;
+    },
+  };
+}
+
+const cache = createImageTextCache();
 
 const DARWIN_VISION_SWIFT = `
 import Foundation
@@ -290,7 +320,6 @@ export async function readRasterBatch(items: ReadonlyArray<{ id: string; bytes: 
     }
   } catch {
     for (const item of pending) {
-      cache.set(item.key, "");
       out.set(item.id, "");
     }
   } finally {

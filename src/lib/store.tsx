@@ -72,6 +72,7 @@ import {
   listedChats,
   retainChatPreview as retainPreviewChat,
   applyComposerDrafts,
+  pruneComposerDrafts,
   sameComposerDraft,
   snapComposerDraft,
   type ComposerDraftSnap,
@@ -2662,6 +2663,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const flushDrafts = useCallback(() => {
+    if (draftPersistTimer.current !== null) window.clearTimeout(draftPersistTimer.current);
+    draftPersistTimer.current = null;
+    pruneComposerDrafts(composerDraftsRef.current, stateRef.current.sessions);
+    void window.workhorse?.saveComposerDrafts?.(composerDraftsRef.current);
+  }, []);
+
+  // Unmount can commit once more after a project disappears. Check again at
+  // flush, and avoid building a set on every token while the list is stable.
+  const draftOwners = useRef<string[]>([]);
+  useEffect(() => {
+    if (!ready) return;
+    const ids = draftOwners.current;
+    if (ids.length === state.sessions.length && ids.every((id, i) => id === state.sessions[i]?.id)) return;
+    draftOwners.current = state.sessions.map(session => session.id);
+    if (pruneComposerDrafts(composerDraftsRef.current, state.sessions)) flushDrafts();
+  }, [ready, state.sessions, flushDrafts]);
+
   const setComposerDraft = useCallback((id: string, text: string, images?: import("./types").ChatImage[], commit = false) => {
     const snap = snapComposerDraft(text, images);
     if (sameComposerDraft(composerDraftsRef.current[id], snap)) {
@@ -2671,10 +2690,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!composerDraftsRef.current[id] && !snap.text && !snap.images?.length && !commit) return;
       composerDraftsRef.current[id] = snap;
       if (draftPersistTimer.current) window.clearTimeout(draftPersistTimer.current);
-      draftPersistTimer.current = window.setTimeout(() => {
-        draftPersistTimer.current = null;
-        void window.workhorse?.saveComposerDrafts?.(composerDraftsRef.current);
-      }, 800);
+      draftPersistTimer.current = window.setTimeout(flushDrafts, 800);
     }
     if (!commit) return;
     setState((current) => {
@@ -2688,18 +2704,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ),
       };
     });
-  }, []);
+  }, [flushDrafts]);
 
   useEffect(() => {
     const flush = () => {
-      if (draftPersistTimer.current === null) return;
-      window.clearTimeout(draftPersistTimer.current);
-      draftPersistTimer.current = null;
-      void window.workhorse?.saveComposerDrafts?.(composerDraftsRef.current);
+      if (draftPersistTimer.current !== null) flushDrafts();
     };
     window.addEventListener("beforeunload", flush);
     return () => window.removeEventListener("beforeunload", flush);
-  }, []);
+  }, [flushDrafts]);
 
   const renameSession = useCallback((id: string, title: string) => {
     setState((current) => {

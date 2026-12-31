@@ -1,3 +1,4 @@
+import { restorePrompt } from "../lib/send-ownership";
 import { useDeskCheck } from "../lib/desk-check";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { commandsForSession, composerEnterAction, filterPalette, highlightedSlashCommand, insertSlashCommand, logicalSlashDraft, presentSlashDraft, SLASH_MARK, slashBubbleCommand, slashBubbleLabel, slashDraftParts, slashFillSuffix, slashTokenAtCaret, spaceAroundSlashBubbles } from "../lib/commands";
@@ -433,6 +434,7 @@ export const Composer = memo(function Composer({
   const [waitingFor, setWaitingFor] = useState<typeof intake>();
   const readingFiles = waitingFor === intake && intake.count > 0;
   const [attachNotice, setAttachNotice] = useState("");
+  const appliedRestore = useRef<typeof watchRestore>(null);
   const caretRef = useRef(caret);
   const paintRef = useRef<HTMLDivElement>(null);
   const slashTipClose = useRef<number | null>(null);
@@ -565,12 +567,18 @@ export const Composer = memo(function Composer({
     return () => observer.disconnect();
   }, [sessionId]);
 
-  useEffect(() => {
-    if (!watchRestore) return;
-    setValue(watchRestore.text);
-    setImages(watchRestore.images ?? []);
+  useLayoutEffect(() => {
+    if (!sessionId || watchRestore?.sessionId !== sessionId || appliedRestore.current === watchRestore) return;
+    appliedRestore.current = watchRestore;
+    const next = restorePrompt({ sessionId, text: valueRef.current, images: imagesRef.current }, watchRestore);
+    valueRef.current = next.text;
+    imagesRef.current = next.images ?? [];
+    setValue(next.text);
+    setImages(imagesRef.current);
+    setComposerDraft(sessionId, next.text, imagesRef.current, true);
+    setAttachNotice("Returned an unsent prompt to this draft. Review it before sending.");
     clearWatchRestore();
-  }, [watchRestore, clearWatchRestore]);
+  }, [watchRestore, clearWatchRestore, sessionId, setComposerDraft]);
 
   useEffect(() => {
     if (!stage || stage.sessionId !== sessionId || stagedId.current === stage.id) return;
@@ -1192,15 +1200,19 @@ export const Composer = memo(function Composer({
 
   const submit = (text = value, mode?: "queue" | "steer", queueId?: string) => {
     if (intake.count) return;
+    if (images.length > MAX_IMAGES) { setAttachNotice("Too many attachments. Remove some before sending."); return; }
     const spoken = recordingRef.current ? (field.current?.value ?? valueRef.current) : text;
     if (recordingRef.current || dictationRef.current || startingMicRef.current) void stopMic();
     if (!spoken.trim() && images.length === 0) return;
+    let refused = false;
     send(spoken, {
       sessionId,
+      onRefusal: message => { refused = true; setAttachNotice(message); },
       images,
       steer: running && mode === "steer",
       ...(mode === "queue" && queueId ? { queueId } : {}),
     });
+    if (refused) return;
     valueRef.current = "";
     imagesRef.current = [];
     caretRef.current = 0;

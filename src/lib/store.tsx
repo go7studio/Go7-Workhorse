@@ -28,6 +28,7 @@ import { receipts } from "./turn-receipts";
 import { permissionDelivery, deliverPermission, expirePermission } from "./permission-delivery";
 import { StoreContext, StoreRuntimeContext, useStoreSelector } from "./store-context";
 export { useStore, useStoreReader, useStoreSelector } from "./store-context";
+import { canApplyWatch, localCommandRefusal, type ReturnedPrompt } from "./send-ownership";
 import { commandContinuesToVendor, commandsForSession, filterPalette, insertSlashCommand, matchCommand, slashTokenAtCaret } from "./commands";
 import { driveComposer } from "./composer-drive";
 import {
@@ -696,7 +697,7 @@ export type Store = AppState & {
   forkFrom: (messageId: string, sessionId?: string) => void;
   send: (
     text: string,
-    options?: { replaceUserId?: string; images?: import("./types").ChatImage[]; steer?: boolean; permit?: boolean; sessionId?: string; queueId?: string; vendorText?: string },
+    options?: { replaceUserId?: string; images?: import("./types").ChatImage[]; steer?: boolean; permit?: boolean; sessionId?: string; queueId?: string; vendorText?: string; onRefusal?: (message: string) => void },
   ) => boolean | void;
   dropQueued: (id: string) => void;
   steerQueued: (id: string) => void;
@@ -818,7 +819,7 @@ export type Store = AppState & {
   updateLearning: (patch: Partial<import("./learning-types").LearningSettings>) => void;
   watchNotices: WatchNotice[];
   watchHold: WatchHold | null;
-  watchRestore: { text: string; images?: import("./types").ChatImage[] } | null;
+  watchRestore: ReturnedPrompt | null;
   permitWatchHold: (kind: "once" | "conversation" | "until-reset") => void;
   denyWatchHold: () => void;
   clearWatchRestore: () => void;
@@ -881,6 +882,9 @@ type SendOptions = {
   images?: import("./types").ChatImage[];
   steer?: boolean;
   permit?: boolean;
+  permitKey?: string;
+  fromQueue?: boolean;
+  onRefusal?: (message: string) => void;
   queueId?: string;
   sessionId?: string;
   scheduledRunId?: string;
@@ -1557,8 +1561,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [customMeterHealth, setCustomMeterHealth] = useState<Record<string, CustomMeterHealth | undefined>>({});
   const [vendorPlanKnown, setVendorPlanKnown] = useState<Record<string, boolean>>({});
   const [editMessageId, setEditMessageId] = useState<string | null>(null);
-  const [watchHold, setWatchHold] = useState<WatchHold | null>(null);
-  const [watchRestore, setWatchRestore] = useState<{ text: string; images?: import("./types").ChatImage[] } | null>(null);
+  const [watchHolds, setWatchHolds] = useState<WatchHold[]>([]);
+  const watchHold = watchHolds.find(hold => hold.sessionId === state.activeSessionId) ?? null;
+  const consumedHolds = useRef(new WeakSet<WatchHold>());
+  const [returnedPrompts, setReturnedPrompts] = useState<ReturnedPrompt[]>([]);
+  const watchRestore = returnedPrompts.find(item => item.sessionId === state.activeSessionId) ?? null;
+  useEffect(() => {
+    if (!watchHolds.length && !returnedPrompts.length) return;
+    const ids = new Set(state.sessions.map(session => session.id));
+    if (watchHolds.some(item => !ids.has(item.sessionId))) setWatchHolds(list => list.filter(item => ids.has(item.sessionId)));
+    if (returnedPrompts.some(item => !ids.has(item.sessionId))) setReturnedPrompts(list => list.filter(item => ids.has(item.sessionId)));
+  }, [state.sessions, watchHolds, returnedPrompts]);
   const persistTimer = useRef<number | null>(null);
   /** A worker finished and its write has not gone out yet. */
   const settledPending = useRef(false);
@@ -3385,6 +3398,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!text && images.length === 0) return;
 
     const targetSessionId = options?.sessionId ?? stateRef.current.activeSessionId;
+    const refuse = (message: string) => {
+      options?.onRefusal?.(message);
+      if (targetSessionId && options?.fromQueue && !hideUser) {
+        setReturnedPrompts(list => [...list, { sessionId: targetSessionId, text: originalText, images }]);
+      }
+      return false as const;
+    };
     const teamStop = targetSessionId ? teamRef.current.sendStop(targetSessionId) : null;
     if (teamStop && targetSessionId) {
       setState((current) => ({
@@ -3395,11 +3415,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             : session,
         ),
       }));
-      return false;
+      return refuse(teamStop);
     }
     const liveSession = stateRef.current.sessions.find((item) => item.id === targetSessionId);
     const palette = liveSession ? commandsForSession(liveSession, deskSkillsRef.current) : [];
     const match = originalText.startsWith("/") ? matchCommand(originalText, palette) : undefined;
+    const refusal = localCommandRefusal(match?.run, targetSessionId, stateRef.current.activeSessionId,
+      !!liveSession && (liveSession.status === "running" || liveSession.status === "needs-input" || liveTurnPending.current.has(liveSession.id)),
+      options?.fromQueue === true);
+    if (refusal) return refuse(refusal);
     const prep = prepareVendorSend({
       provider: liveSession?.provider,
       text: originalText,
@@ -3609,7 +3633,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
 
     if (!goalInput && originalText.startsWith("/")) {
-      const live = stateRef.current.sessions.find((item) => item.id === stateRef.current.activeSessionId);
+      const live = liveSession;
       if (match?.run === "new") {
         setState((current) => ({
           ...current,
@@ -3930,16 +3954,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (match?.run === "rename") {
         const title = text.replace(/^\/rename\s*/i, "");
         setState((current) => {
-          if (!current.activeSessionId) return current;
-          const sessions = renameChat(current.sessions, current.activeSessionId, title);
+          if (!targetSessionId) return current;
+          const sessions = renameChat(current.sessions, targetSessionId, title);
           return sessions ? { ...current, sessions } : current;
         });
         return;
       }
       if (match?.run === "delete") {
         setState((current) => {
-          if (!current.activeSessionId) return current;
-          const sessions = deleteChat(current.sessions, current.activeSessionId);
+          if (!targetSessionId) return current;
+          const sessions = deleteChat(current.sessions, targetSessionId);
           if (!sessions) return current;
           stopDeletedWorkerSessions(current.sessions, sessions);
           const leases = releaseDeletedSessionLeases(current.leases ?? [], current.sessions, sessions);
@@ -3950,17 +3974,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             sessions,
             leases,
             pending: current.pending.filter((item) => kept.has(item.sessionId)),
-            activeSessionId: null,
+            activeSessionId: current.activeSessionId === targetSessionId ? null : current.activeSessionId,
           };
         });
         return;
       }
       if (match?.run === "archive") {
         setState((current) => {
-          if (!current.activeSessionId) return current;
-          const sessions = archiveChat(current.sessions, current.activeSessionId, true);
+          if (!targetSessionId) return current;
+          const sessions = archiveChat(current.sessions, targetSessionId, true);
           if (!sessions) return current;
-          return { ...current, sessions, activeSessionId: null };
+          return { ...current, sessions, activeSessionId: current.activeSessionId === targetSessionId ? null : current.activeSessionId };
         });
         return;
       }
@@ -3969,7 +3993,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (match?.run === "copy") {
-        const session = stateRef.current.sessions.find((item) => item.id === stateRef.current.activeSessionId);
+        const session = liveSession;
         const last = [...(session?.messages ?? [])]
           .reverse()
           .find((message) => message.role === "assistant" && message.text.trim());
@@ -3977,7 +4001,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (match?.run === "fork") {
-        const session = stateRef.current.sessions.find((item) => item.id === stateRef.current.activeSessionId);
+        const session = liveSession;
         const last = [...(session?.messages ?? [])]
           .reverse()
           .find(
@@ -4096,7 +4120,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             settings: current.settings,
             plans: plansRef.current,
             permits: current.watchPermits,
-            permitted: options?.permit === true,
+            permitted: options?.permit === true && options.permitKey === watchKeyForSession(candidate),
             usage: current.usage,
             dayMarks: current.watchDayMarks,
           }));
@@ -4223,20 +4247,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     }
     if (!vendorAttachedForSession(session, current.settings)) {
-      setState((latest) => ({ ...latest, panel: "settings", settingsSection: "llms" }));
-      return;
+      if (session.id === current.activeSessionId) setState((latest) => ({ ...latest, panel: "settings", settingsSection: "llms" }));
+      return refuse("Connect the selected provider before sending. Your draft is here.");
     }
     const hold = evaluateWatchHold({
       session,
       settings: current.settings,
       plans: plansRef.current,
       permits: current.watchPermits,
-      permitted: options?.permit === true,
+      permitted: options?.permit === true && options.permitKey === watchKeyForSession(session),
       usage: current.usage,
       dayMarks: current.watchDayMarks,
     });
     if (hold) {
-      setWatchHold({
+      const pendingHold: WatchHold = {
         ...hold,
         sessionId: session.id,
         text,
@@ -4245,7 +4269,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         steer: options?.steer,
         hideUser,
         restoreText: originalText,
-      });
+      };
+      setWatchHolds(list => [...list, pendingHold]);
       return false;
     }
     pendingRoutedCommit?.();
@@ -5107,8 +5132,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [queueWake, setQueueWake] = useState(0);
 
   useEffect(() => {
-    if (watchHold) return;
     for (const session of state.sessions) {
+      if (watchHolds.some(hold => hold.sessionId === session.id)) continue;
       if (session.status === "running" || session.status === "needs-input") {
         flushing.current.delete(session.id);
         liveTurnPending.current.delete(session.id);
@@ -5177,6 +5202,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             promptText = rebuiltJoin;
           }
           const started = sendRef.current(promptText, {
+            fromQueue: true,
             images: item.images,
             sessionId: session.id,
             joinAttempt: item.joinAttempt,
@@ -5193,7 +5219,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (wait === null) return;
     const timer = window.setTimeout(() => setQueueWake((n) => n + 1), wait);
     return () => window.clearTimeout(timer);
-  }, [state.sessions, watchHold, queueWake]);
+  }, [state.sessions, watchHolds, queueWake]);
 
   useEffect(() => {
     if (!ready || !window.workhorse?.onGrokBotLateAnswer) return;
@@ -12298,23 +12324,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const denyWatchHold = useCallback(() => {
-    setWatchHold((current) => {
-      if (current) setWatchRestore({ text: current.restoreText ?? current.text, images: current.images });
-      return null;
-    });
-  }, []);
+    if (!watchHold || consumedHolds.current.has(watchHold)) return;
+    consumedHolds.current.add(watchHold);
+    setWatchHolds(list => list.filter(item => item !== watchHold));
+    if (!watchHold.hideUser) setReturnedPrompts(list => [...list, {
+      sessionId: watchHold.sessionId, text: watchHold.restoreText ?? watchHold.text, images: watchHold.images,
+    }]);
+  }, [watchHold]);
 
   const clearWatchRestore = useCallback(() => {
-    setWatchRestore(null);
-  }, []);
+    setReturnedPrompts(list => list.filter(item => item !== watchRestore));
+  }, [watchRestore]);
 
   const permitWatchHold = useCallback(
     (kind: "once" | "conversation" | "until-reset") => {
       const hold = watchHold;
-      const sessionId = hold?.sessionId ?? stateRef.current.activeSessionId;
-      const key = hold?.key ?? (sessionId
-        ? watchKeyForSession(stateRef.current.sessions.find((item) => item.id === sessionId) ?? { provider: "grok", model: "" })
-        : null);
+      const sessionId = state.activeSessionId;
+      const session = stateRef.current.sessions.find(item => item.id === sessionId);
+      if (!session || !canApplyWatch(hold, stateRef.current.activeSessionId, session)) {
+        if (hold) denyWatchHold();
+        return;
+      }
+      if (hold && consumedHolds.current.has(hold)) return;
+      if (hold) consumedHolds.current.add(hold);
+      const key = watchKeyForSession(session);
       if (kind === "until-reset" && key) {
         setState((current) => ({
           ...current,
@@ -12337,9 +12370,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           },
         }));
       }
-      setWatchHold(null);
+      setWatchHolds(list => list.filter(item => item !== hold));
       if (!hold?.text.trim() && !(hold?.images && hold.images.length > 0)) return;
-      send(hold.text, {
+      send(hold.restoreText ?? hold.text, {
+        sessionId: hold.sessionId,
+        permitKey: key,
+        onRefusal: () => {
+          if (!hold.hideUser) setReturnedPrompts(list => [...list, {
+            sessionId: hold.sessionId, text: hold.restoreText ?? hold.text, images: hold.images,
+          }]);
+        },
         images: hold.images,
         replaceUserId: hold.replaceUserId,
         steer: hold.steer,
@@ -12347,7 +12387,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         hideUser: hold.hideUser,
       });
     },
-    [send, watchHold],
+    [send, watchHold, state.activeSessionId, denyWatchHold],
   );
 
   const watchStatuses = useMemo(

@@ -856,6 +856,7 @@ export function shouldEnqueueInsteadOfLiveSend(input: {
   steer?: boolean;
   replaceUserId?: string;
 }): boolean {
+  if (input.status === "needs-input" && !input.skipQueue && !input.afterGoalHalt) return true;
   if (input.skipQueue || input.afterGoalHalt || input.steer || Boolean(input.replaceUserId)) return false;
   return input.status === "running" || input.liveTurnPending === true;
 }

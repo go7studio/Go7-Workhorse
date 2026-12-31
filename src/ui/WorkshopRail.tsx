@@ -502,6 +502,9 @@ export function WorkshopRail() {
     // every transcript row each time the tab strip measures its active tab.
     const width = room ? liveWidth : fitBrowserWidth(browserRoom(), preferredWidth);
     workspace.style.setProperty("--browser-track", `${width}px`);
+    // A minimized window can defer ResizeObserver indefinitely. Reveal the
+    // selected page once the requested width is in effect, even while covered.
+    revealActive(workspace.querySelector<HTMLElement>(".pane-tabs"));
   }, [closing, closeGen, dragWidth, liveWidth, room, preferredWidth, releaseColumn]);
   useEffect(() => {
     if (!dragWidth) return;

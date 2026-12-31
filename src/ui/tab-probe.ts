@@ -24,6 +24,14 @@ function elementSamples() {
 const tabSamples = elementSamples();
 const settingsSamples = elementSamples();
 const transcriptSamples = elementSamples();
+const composerSamples = elementSamples();
+
+export function sampleChatElements() {
+  return {
+    detachedThreads: transcriptSamples(document.querySelector(".transcript-stack")),
+    detachedComposers: composerSamples(document.querySelector(".composer-wrap textarea")),
+  };
+}
 
 /** Dev bridge only. Exercise the same tab actions as the rail and inspect the committed DOM.
  * No arbitrary selectors, input dispatch, chat text, paths or web navigation. */
@@ -88,7 +96,7 @@ export function tabProbe(message: string, session: string | null | undefined, co
     commitMs: performance.now() - started,
     nodes: document.getElementsByTagName("*").length,
     detachedTabs: tabSamples(active), detachedSettings: settingsSamples(),
-    detachedThreads: transcriptSamples(document.querySelector(".transcript")),
+    ...sampleChatElements(),
     heapBytes: (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize,
     dpr: window.devicePixelRatio, width: window.innerWidth, height: window.innerHeight,
   };

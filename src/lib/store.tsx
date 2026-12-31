@@ -6126,6 +6126,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 flushSync(() => setState(next));
               }
               const committed = performance.now() - started;
+              if (window.workhorse?.development && mode === "fast") {
+                (await import("../ui/tab-probe")).sampleChatElements();
+              }
               let frame: number | undefined;
               if (interactive) {
                 frame = await new Promise<number | undefined>(resolve => {

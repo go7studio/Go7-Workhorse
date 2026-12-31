@@ -635,8 +635,10 @@ export const Composer = memo(function Composer({
     if (place.region === "draft" && !document.querySelector("[aria-modal=true]")) {
       el.focus({ preventScroll: true });
     }
-    el.setSelectionRange(saved.start, saved.end, saved.direction);
-    el.scrollTop = saved.scrollTop;
+    if (el.selectionStart !== saved.start || el.selectionEnd !== saved.end || el.selectionDirection !== saved.direction) {
+      el.setSelectionRange(saved.start, saved.end, saved.direction);
+    }
+    if (el.scrollTop !== saved.scrollTop) el.scrollTop = saved.scrollTop;
     return () => {
       place.selection = {
         length: el.value.length,

@@ -432,7 +432,9 @@ export const Composer = memo(function Composer({
   imagesRef.current = images;
 
   const extras = useMemo(() => commandsForSession(session, deskSkills), [deskSkills, session]);
-  const crewModes = orderedCrewModes(session?.crewModes);
+  // The exit animation retains the last visible modes. A fresh array on
+  // every render would feed its own state update, even on a finished chat.
+  const crewModes = useMemo(() => orderedCrewModes(session?.crewModes), [session?.crewModes]);
   const spawnRows = useMemo(() => spawnPickerRows(settings), [settings]);
   const spawnFiltered = spawnAllowlistActive(session?.spawnAllowlist);
 
@@ -489,7 +491,7 @@ export const Composer = memo(function Composer({
 
   useEffect(() => {
     if (crewModes.length > 0) setShownCrew(crewModes);
-  }, [crewModes]);
+  }, [crewModes, sessionId]);
 
   useEffect(() => {
     const el = crewInner.current;

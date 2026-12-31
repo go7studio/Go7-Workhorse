@@ -78,7 +78,7 @@ export class Receipts {
 
   /** Terminal events close only the identified turn. Background tasks have
    * their own lifetime and can continue reporting independently. */
-  observe(id: string, owner: string | undefined, type: string, stopped = false): boolean {
+  observe(id: string, owner: string | undefined, type: string, stopped = false, draining = false): boolean {
     if (!owner) return true;
     const row = this.read(id);
     if (row.dispatch?.assistantId !== owner) return true;
@@ -86,6 +86,9 @@ export class Receipts {
       type === "permission" ? "approval" : type === "chunk" ? "answering" :
       type === "thought" || type === "tool" ? "working" : type === "finishing" ? "finishing" : undefined;
     if (!phase) return true;
+    // A prompt response may precede the last pipe read. Keep the terminal
+    // receipt intact while the store still owns a pending close for this turn.
+    if (draining && row.phase === "done" && (type === "chunk" || type === "thought" || type === "tool")) return true;
     if (row.phase === "done" || row.phase === "stopped" || row.phase === "failed") {
       this.ignored.repeated++;
       return false;

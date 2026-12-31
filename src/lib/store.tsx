@@ -10058,7 +10058,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         receipts.applied(event.sessionId, event.model, event.requested, event.effective);
         return;
       }
-      if (!receipts.observe(event.sessionId, event.assistantId, event.type, event.type === "done" && event.stopReason === "cancelled")) return;
+      const stopped = event.type === "done" && event.stopReason === "cancelled";
+      const draining = Boolean(pendingIdleClose.current[event.sessionId]);
+      if (!receipts.observe(event.sessionId, event.assistantId, event.type, stopped, draining)) return;
       const redirectedId = event.assistantId ? undefined : redirectedAssistant.current[event.sessionId];
       if (
         shouldIgnoreRedirectedCancel({
@@ -10870,6 +10872,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const closingId = assistantId;
         const closeTurn = () => {
         if (stalePromptEvent("done", closingId, grokAssistantId.current[event.sessionId])) return;
+        // A covered window can still have the final delta waiting for a frame.
+        if (grokChunkQueue.current[event.sessionId] || grokThoughtQueue.current[event.sessionId]) streamCommits.flushNow();
         const idleHandle = turnIdleTimer.current[event.sessionId];
         if (idleHandle) window.clearTimeout(idleHandle);
         delete turnIdleTimer.current[event.sessionId];

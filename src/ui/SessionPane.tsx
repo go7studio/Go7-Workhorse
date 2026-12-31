@@ -1,4 +1,5 @@
 import { useDeskCheck } from "../lib/desk-check";
+import { stageForSession, type ComposerStage } from "../lib/composer-drive";
 import { turnHeadline, useReceipt } from "../lib/turn-receipts";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -327,7 +328,8 @@ function TerminalTab({ sessionId, cwd, visible }: { sessionId: string; cwd: stri
 export function SessionPane() {
   const desk = useStoreSelector(selectSessionPaneDesk, sameSessionPaneDesk);
   const session = desk.session;
-  const receipt = useReceipt(session?.id ?? "");
+  const sessionId = session?.id ?? "";
+  const receipt = useReceipt(sessionId);
   const headline = session && turnHeadline(session, receipt);
   const [setupOpen, setSetupOpen] = useState(false);
   const [open, setOpen] = useState<ProjectEdit | null>(null);
@@ -348,17 +350,17 @@ export function SessionPane() {
   const [activityOpen, setActivityOpen] = useState(false);
   const [activityOut, setActivityOut] = useState(false);
   const [activityWidth, setActivityWidth] = useState(() => ACTIVITY_PANE.fallback);
-  const [chatStage, setChatStage] = useState<{ id: number; text?: string; attachPaths?: string[] } | null>(null);
+  const [chatStage, setChatStage] = useState<ComposerStage | null>(null);
   const stageSeq = useRef(0);
 
   const sendMarksToChat = useCallback((text: string) => {
     stageSeq.current += 1;
-    setChatStage({ id: stageSeq.current, text });
-  }, []);
+    setChatStage({ sessionId, id: stageSeq.current, text });
+  }, [sessionId]);
   const attachFileToChat = useCallback((filePath: string) => {
     stageSeq.current += 1;
-    setChatStage({ id: stageSeq.current, attachPaths: [filePath] });
-  }, []);
+    setChatStage({ sessionId, id: stageSeq.current, attachPaths: [filePath] });
+  }, [sessionId]);
   const [hiddenByChat, setHiddenByChat] = useState<Record<string, string[]>>({});
   const [stats, setStats] = useState<Record<string, { added: number; deleted: number }>>({});
   const fetchedStats = useRef<Record<string, string>>({});
@@ -425,7 +427,6 @@ export function SessionPane() {
     if (!session || !editsIdle) return extraEdits;
     return mergeEdits(projectEdits([session], roots), extraEdits);
   }, [session?.id, writesKey, roots, extraEdits, editsIdle]);
-  const sessionId = session?.id ?? "";
   const viewer = useSessionViewer(sessionId, cwd, session?.previewUsed);
   const { open: viewerOpen, refreshViewer } = viewer;
   const previewPath = useRef<string | undefined>(undefined);
@@ -1302,7 +1303,7 @@ export function SessionPane() {
         dropRoot={pane}
         setupOpen={setupOpen}
         onToggleSetup={toggleSetup}
-        stage={chatStage}
+        stage={stageForSession(chatStage, session.id)}
       />
       </div>
       {open && !browser.host ? (

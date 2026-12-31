@@ -1,7 +1,7 @@
 import { useDeskCheck } from "../lib/desk-check";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { commandsForSession, composerEnterAction, filterPalette, highlightedSlashCommand, insertSlashCommand, logicalSlashDraft, presentSlashDraft, SLASH_MARK, slashBubbleCommand, slashBubbleLabel, slashDraftParts, slashFillSuffix, slashTokenAtCaret, spaceAroundSlashBubbles } from "../lib/commands";
-import { takeComposerDrive, subscribeComposerDrive } from "../lib/composer-drive";
+import { takeComposerDrive, subscribeComposerDrive, type ComposerStage } from "../lib/composer-drive";
 import { applyPaste } from "../lib/edit-menu";
 import { draftSelection, readingPlace } from "../lib/reading-place";
 import {
@@ -358,7 +358,7 @@ export const Composer = memo(function Composer({
   setupOpen?: boolean;
   onToggleSetup?: () => void;
   dropRoot?: RefObject<HTMLElement | null>;
-  stage?: { id: number; text?: string; attachPaths?: string[] } | null;
+  stage?: ComposerStage | null;
 }) {
   const {
     session,
@@ -573,7 +573,7 @@ export const Composer = memo(function Composer({
   }, [watchRestore, clearWatchRestore]);
 
   useEffect(() => {
-    if (!stage || stagedId.current === stage.id) return;
+    if (!stage || stage.sessionId !== sessionId || stagedId.current === stage.id) return;
     stagedId.current = stage.id;
     const stageText = stage.text;
     if (stageText) {
@@ -591,7 +591,7 @@ export const Composer = memo(function Composer({
     if (attachPaths && attachPaths.length > 0) {
       void stageFiles(droppedFromDiskPaths(attachPaths));
     }
-  }, [stage]);
+  }, [stage, sessionId]);
 
   useEffect(() => {
     const onNote = (event: Event) => {
@@ -1196,11 +1196,13 @@ export const Composer = memo(function Composer({
     if (recordingRef.current || dictationRef.current || startingMicRef.current) void stopMic();
     if (!spoken.trim() && images.length === 0) return;
     send(spoken, {
+      sessionId,
       images,
       steer: running && mode === "steer",
       ...(mode === "queue" && queueId ? { queueId } : {}),
     });
     valueRef.current = "";
+    imagesRef.current = [];
     caretRef.current = 0;
     setValue("");
     setCaret(0);

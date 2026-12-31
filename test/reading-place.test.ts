@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { applyPaste } from "../src/lib/edit-menu";
+import { stageForSession } from "../src/lib/composer-drive";
 import {
   draftSelection, markRead, readingPlace, readingWindow, resultStep, resultTurn, transcriptWindow, TRANSCRIPT_LIMIT,
   turnId, unreadTurns, windowAtTurn, type ReadingPlace,
@@ -171,6 +172,22 @@ test("work completion does not expand previous thoughts or render closed worker 
   assert.ok(!popout.includes("reveal={review || active}"), "only active rows auto-expand");
   assert.ok(popout.includes("open ? subagentTurns("), "closed worker threads do not format chat history");
   assert.ok(popout.includes("earlierOpen ? earlier.map("), "closed Earlier does not mount hidden work");
+});
+
+test("a chat switch before layout cleanup cannot stage another chat's prompt or files", () => {
+  for (const stage of [
+    { id: 1, sessionId: "a", text: "recover the previous instruction" },
+    { id: 2, sessionId: "a", attachPaths: ["example.txt"] },
+  ]) {
+    assert.equal(stageForSession(stage, "a"), stage);
+    assert.equal(stageForSession(stage, "b"), null);
+    assert.equal(stageForSession(null, "a"), null);
+  }
+  assert.ok(source("ui/SessionPane.tsx").includes("stage={stageForSession(chatStage, session.id)}"));
+  const composer = source("ui/Composer.tsx");
+  const submit = composer.slice(composer.indexOf("const submit ="), composer.indexOf("pressEnterRef.current = (alt"));
+  assert.match(submit, /send\(spoken, \{\s*sessionId,/);
+  assert.match(submit, /imagesRef\.current = \[\];/, "submit and unmount in one commit must not restore a file");
 });
 
 test("type-to-focus inserts at the restored selection and never appends via a stale frame", () => {

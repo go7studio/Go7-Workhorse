@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { applyStreamQueues, createStreamCommitScheduler } from "../src/lib/stream-commit";
+import type { Session } from "../src/lib/types";
 import { Receipts, turnHeadline, type Dispatch, type WindowAck } from "../src/lib/turn-receipts";
 import { stalePromptEvent } from "../src/lib/vendor-send";
 
@@ -57,6 +59,51 @@ test("one identified terminal closes a turn, leaving owned background activity i
   assert.equal(label(), "Starting");
   assert.equal(desk.observe("one", "b", "done", true), true);
   assert.equal(label(), "Stopping");
+});
+
+test("a completed promise accepts its final pipe reads only while the close is pending", () => {
+  const desk = new Receipts();
+  desk.dispatch(request);
+  assert.equal(desk.observe("one", "a", "done"), true);
+  for (const kind of ["thought", "tool", "chunk"]) {
+    assert.equal(desk.observe("one", "a", kind, false, true), true);
+    assert.equal(turnHeadline({ status: "running" }, desk.read("one")), "Finishing");
+    assert.equal(stalePromptEvent(kind, "a", "b"), true, "a replacement turn still rejects the prior owner");
+  }
+  for (const kind of ["done", "error", "permission"]) {
+    assert.equal(desk.observe("one", "a", kind, false, true), false);
+  }
+  for (const kind of ["thought", "tool", "chunk"]) {
+    assert.equal(desk.observe("one", "a", kind, false, false), false);
+  }
+  for (const ending of ["done", "error"]) {
+    desk.dispatch(request);
+    desk.observe("one", "a", ending, ending === "done");
+    assert.equal(desk.observe("one", "a", "chunk", false, true), false, "no drain after cancellation or failure");
+  }
+});
+
+test("a covered chat settles the last pending delta without waiting for an animation frame", () => {
+  for (const prefix of ["", "Part one. "]) {
+    const desk = new Receipts();
+    desk.dispatch(request);
+    let session = { id: "one", messages: [
+      { id: "a", role: "assistant", text: prefix, createdAt: 1 },
+    ] } as Session;
+    const chunkQueue: Record<string, string> = {};
+    const commits = createStreamCommitScheduler(() => {
+      session = applyStreamQueues({
+        sessions: [session], chunkQueue, chunkTextModes: { one: "delta" }, thoughtQueue: {}, assistantIdFor: () => "a",
+      }).sessions[0];
+    }, { frame: () => 1, cancelFrame: () => {} });
+    desk.observe("one", "a", "done");
+    if (desk.observe("one", "a", "chunk", false, true)) {
+      chunkQueue.one = "Last words.";
+      commits.request();
+    }
+    commits.flushNow();
+    assert.equal(session.messages[0].text, prefix + "Last words.");
+  }
 });
 
 test("receipt history is bounded independently of stored chat history", () => {

@@ -13,6 +13,18 @@ export type ComposerDrive = {
   attachPaths?: string[];
 };
 
+export type ComposerStage = {
+  id: number;
+  sessionId: string;
+  text?: string;
+  attachPaths?: string[];
+};
+
+/** A newly keyed composer can mount before its parent's layout cleanup. */
+export function stageForSession(stage: ComposerStage | null, sessionId: string): ComposerStage | null {
+  return stage?.sessionId === sessionId ? stage : null;
+}
+
 let current: ComposerDrive | null = null;
 let seq = 0;
 const listeners = new Set<(drive: ComposerDrive) => void>();

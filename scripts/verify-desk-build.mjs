@@ -11,12 +11,12 @@ const resources = path.resolve(process.argv[2] || "");
 const bundle = path.join(resources, "app.asar");
 const files = listPackage(bundle).map(name => name.replaceAll("\\", "/").replace(/^\//, ""));
 for (const file of ["dist/index.html", "dist-electron/main.js", "dist-electron/preload.mjs", "dist-electron/workhorse-mcp.js"]) {
-  assert.ok(files.includes(file) && extractFile(bundle, file).length > 128, "Missing or empty " + file);
+  assert.ok(files.includes(file) && extractFile(bundle, path.normalize(file)).length > 128, "Missing or empty " + file);
 }
 const main = extractFile(bundle, "dist-electron/main.js").toString();
 assert.ok(main.includes("workhorse:development"));
 const web = files.find(name => /^dist\/assets\/history\.worker-.*\.js$/.test(name));
-assert.ok(web && extractFile(bundle, web).length > 400, "Missing history worker");
+assert.ok(web && extractFile(bundle, path.normalize(web)).length > 400, "Missing history worker");
 assert.ok(files.some(name => name.includes("tab-probe-") && name.endsWith(".js")));
 function entry(name) {
   const target = path.join(resources, "app.asar.unpacked", "dist-electron", name + ".mjs");

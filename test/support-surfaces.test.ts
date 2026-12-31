@@ -125,3 +125,22 @@ test("unknown leftover stays an ellipsis with an Unknown title, never 0 or 100",
   assert.doesNotMatch(usage, /value=\{ring \? ring\.value : 0\}/);
   assert.doesNotMatch(usage, /value=\{ring \? ring\.value : 1\}/);
 });
+
+test("bounded search keeps stable ties, newest matches and header priority across batches", () => {
+  const chats = Array.from({ length: 8 }, (_, i) => ({
+    ...session, id: "chat" + i, title: "find",
+    messages: Array.from({ length: 101 }, (_, j) => ({
+      ...session.messages[0], id: i + "/" + j, createdAt: (i + 5 * j) % 41, text: "  FIND   in   chat  ",
+    })),
+  }));
+  const reference = chats.flatMap(chat => [
+    { at: 40, sessionId: chat.id, messageId: undefined as string | undefined },
+    ...chat.messages.map(m => ({ at: m.createdAt, sessionId: chat.id, messageId: m.id })),
+  ]).sort((a, b) => b.at - a.at);
+  for (const limit of [0, 1, 5, 30, 85, 500, 1000]) {
+    const matches = searchChats(chats, [], "find", limit);
+    assert.deepEqual(matches.map(({ at, sessionId, messageId }) => ({ at, sessionId, messageId })),
+      reference.slice(0, Math.max(1, limit)));
+    for (const hit of matches) if (hit.messageId) assert.equal(hit.snippet, "FIND in chat");
+  }
+});

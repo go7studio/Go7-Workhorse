@@ -15,8 +15,11 @@ let current: ComposerDrive | null = null;
 let seq = 0;
 const listeners = new Set<(drive: ComposerDrive) => void>();
 
-export function currentComposerDrive(): ComposerDrive | null {
-  return current;
+/** A remount must never replace a newer draft or send the same Enter again. */
+export function takeComposerDrive(id: number): boolean {
+  if (current?.id !== id) return false;
+  current = null;
+  return true;
 }
 
 export function driveComposer(input: Omit<ComposerDrive, "id">): ComposerDrive {
@@ -28,6 +31,7 @@ export function driveComposer(input: Omit<ComposerDrive, "id">): ComposerDrive {
 
 export function subscribeComposerDrive(listener: (drive: ComposerDrive) => void): () => void {
   listeners.add(listener);
+  if (current) listener(current);
   return () => {
     listeners.delete(listener);
   };

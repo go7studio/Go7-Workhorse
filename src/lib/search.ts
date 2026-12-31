@@ -33,7 +33,19 @@ export function searchChats(
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
   const names = new Map(projects.map((project) => [project.id, project.name]));
+  // Only format snippets that can be shown. Keep a bounded, stable shortlist:
+  // an older row cannot displace an equal timestamp already in the list.
+  const take = Math.max(1, Math.floor(limit) || 1);
   const rows: ChatSearchResult[] = [];
+  const latest = (a: ChatSearchResult, b: ChatSearchResult) => b.at - a.at;
+  let cutoff = -Infinity;
+  const keep = (row: ChatSearchResult) => {
+    rows.push(row);
+    if (rows.length < 2 * take) return;
+    rows.sort(latest);
+    rows.length = take;
+    cutoff = rows[take - 1].at;
+  };
   for (const session of sessions) {
     if (session.hidden || session.linkBridge) continue;
     const project = session.projectId ? names.get(session.projectId) ?? "" : "Loose chats";
@@ -42,27 +54,27 @@ export function searchChats(
     if (header.toLowerCase().includes(needle)) {
       let at = 0;
       for (const message of session.messages) at = Math.max(at, message.createdAt);
-      rows.push({
+      if (at > cutoff) keep({
         sessionId: session.id,
         title,
         project,
         provider: session.provider,
-        snippet: clip(header, needle),
+        snippet: header,
         at,
       });
     }
     for (const message of session.messages) {
-      if (!message.text.toLowerCase().includes(needle)) continue;
-      rows.push({
+      if (message.createdAt <= cutoff || !message.text.toLowerCase().includes(needle)) continue;
+      keep({
         sessionId: session.id,
         messageId: message.id,
         title,
         project,
         provider: message.provider ?? session.provider,
-        snippet: clip(message.text, needle),
+        snippet: message.text,
         at: message.createdAt,
       });
     }
   }
-  return rows.sort((a, b) => b.at - a.at).slice(0, Math.max(1, limit));
+  return rows.sort(latest).slice(0, take).map(row => ({ ...row, snippet: clip(row.snippet, needle) }));
 }

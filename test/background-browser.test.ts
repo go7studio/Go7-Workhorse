@@ -26,8 +26,9 @@ import {
   type BackgroundBrowserSession,
 } from "../src/lib/background-browser";
 
-function fakeChild(pid = 42_001): EventEmitter & { pid: number; killed: boolean } {
-  return Object.assign(new EventEmitter(), { pid, killed: false });
+// A made-up PID can belong to an unrelated process on a live machine.
+function fakeChild(): EventEmitter & { pid: undefined; killed: boolean } {
+  return Object.assign(new EventEmitter(), { pid: undefined, killed: false });
 }
 
 function recordingLauncher(children: Array<ReturnType<typeof fakeChild>> = []): BackgroundBrowserLauncher {
@@ -37,7 +38,7 @@ function recordingLauncher(children: Array<ReturnType<typeof fakeChild>> = []): 
     const expected = groupSpawnOptions(process.platform);
     assert.equal(request.spawnOptions.detached, expected.detached);
     assert.equal(request.spawnOptions.windowsHide, expected.windowsHide);
-    const child = fakeChild(50_000 + children.length);
+    const child = fakeChild();
     children.push(child);
     return { child: child as unknown as import("node:child_process").ChildProcess };
   };
@@ -192,7 +193,7 @@ test("a packaged Windows desk looks beside the app for Chromium", () => {
 
 test("Playwright Chrome for Testing is the background browser", async () => {
   const spawned: string[] = [];
-  const child = fakeChild(99_010);
+  const child = fakeChild();
   const executable =
     "/Users/test/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
   const result = await defaultBackgroundBrowserLauncher(
@@ -221,7 +222,7 @@ test("the person's installed Chrome is not the background browser", async () => 
         launchRequest("background-headless", true),
         (() => {
           spawned += 1;
-          return fakeChild(99_011);
+          return fakeChild();
         }) as unknown as typeof import("node:child_process").spawn,
         {
           loadDriver: async () => ({
@@ -244,7 +245,7 @@ test("the person's Windows chrome.exe is not the background browser", async () =
         launchRequest("background-headless", true),
         (() => {
           spawned += 1;
-          return fakeChild(99_012);
+          return fakeChild();
         }) as unknown as typeof import("node:child_process").spawn,
         {
           loadDriver: async () => ({
@@ -263,7 +264,7 @@ test("the person's Windows chrome.exe is not the background browser", async () =
         launchRequest("background-headless", true),
         (() => {
           spawned += 1;
-          return fakeChild(99_013);
+          return fakeChild();
         }) as unknown as typeof import("node:child_process").spawn,
         {
           loadDriver: async () => ({
@@ -280,7 +281,7 @@ test("the person's Windows chrome.exe is not the background browser", async () =
 
 test("Windows Playwright chromium is the background browser", async () => {
   const spawned: string[] = [];
-  const child = fakeChild(99_014);
+  const child = fakeChild();
   const executable =
     "C:\\Users\\ada\\AppData\\Local\\ms-playwright\\chromium-1234\\chrome-win64\\chrome.exe";
   const result = await defaultBackgroundBrowserLauncher(
@@ -303,7 +304,7 @@ test("Windows Playwright chromium is the background browser", async () => {
 
 test("Windows headless Chromium disables GPU, hides the console, and uses a desk userData dir", async () => {
   const spawned: Array<{ command: string; args: readonly string[]; options: SpawnOptions }> = [];
-  const child = fakeChild(99_015);
+  const child = fakeChild();
   const userDataDir = "C:\\Users\\ada\\AppData\\Roaming\\Go7 Workhorse\\background-browser\\chat\\bb";
   const executable =
     "C:\\Users\\ada\\AppData\\Local\\ms-playwright\\chromium-1234\\chrome-win64\\chrome.exe";
@@ -364,7 +365,7 @@ test("declined Windows session stays under Workhorse userData and stop kills the
       assert.equal(request.spawnOptions.windowsHide, true);
       assert.equal(request.spawnOptions.detached, false);
       assert.equal(request.spawnOptions.shell, false);
-      const child = fakeChild(50_100 + children.length);
+      const child = fakeChild();
       children.push(child);
       return {
         child: child as unknown as ChildProcess,
@@ -397,7 +398,7 @@ test("declined Windows session stays under Workhorse userData and stop kills the
 test("decline spawns a desk-owned headless browser with the console hidden", async () => {
   const spawned: Array<{ command: string; args: readonly string[]; options: SpawnOptions }> = [];
   let stopped = 0;
-  const child = fakeChild(99_001);
+  const child = fakeChild();
   const request = launchRequest("background-headless", false);
   const result = await defaultBackgroundBrowserLauncher(
     request,
@@ -441,7 +442,7 @@ test("a driver that cannot attach is stopped and is not returned as a session", 
     () =>
       defaultBackgroundBrowserLauncher(
         launchRequest("background-headless", true),
-        (() => fakeChild(99_002)) as unknown as typeof import("node:child_process").spawn,
+        (() => fakeChild()) as unknown as typeof import("node:child_process").spawn,
         {
           loadDriver: async () => ({
             executablePath: () => "workhorse-chromium-test",

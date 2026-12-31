@@ -1,3 +1,4 @@
+import { enqueueSession } from "./session-queue";
 import fs from "node:fs";
 import path from "node:path";
 import { deskRoleOf } from "../src/lib/subagents";
@@ -205,7 +206,7 @@ export class GrokSessionHost {
   liveSessionIds(): string[] {
     return [...this.slots.keys()];
   }
-  private tails = new Map<string, Promise<unknown>>();
+  private readonly tails = new Map<string, Promise<void>>();
   /**
    * Sessions whose vendor is still starting, and the ones Stop reached then.
    * Until `session/new` answers there is no vendor session to cancel, so a
@@ -217,19 +218,7 @@ export class GrokSessionHost {
   constructor(private readonly spawn: GrokSpawnFn = spawnGrokProcess) {}
 
   async prompt(input: GrokPromptInput, emit: GrokEventSink): Promise<GrokPromptResult> {
-    const previous = this.tails.get(input.sessionId) ?? Promise.resolve();
-    const run = previous.then(
-      () => this.promptUnlocked(input, emit),
-      () => this.promptUnlocked(input, emit),
-    );
-    this.tails.set(
-      input.sessionId,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return run;
+    return enqueueSession(this.tails, input.sessionId, () => this.promptUnlocked(input, emit));
   }
 
   private async promptUnlocked(input: GrokPromptInput, emit: GrokEventSink): Promise<GrokPromptResult> {
@@ -270,19 +259,7 @@ export class GrokSessionHost {
   }
 
   async compact(input: GrokCompactInput, emit: GrokEventSink): Promise<import("./grok-agent").GrokCompactEvent> {
-    const previous = this.tails.get(input.sessionId) ?? Promise.resolve();
-    const run = previous.then(
-      () => this.compactUnlocked(input, emit),
-      () => this.compactUnlocked(input, emit),
-    );
-    this.tails.set(
-      input.sessionId,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return run;
+    return enqueueSession(this.tails, input.sessionId, () => this.compactUnlocked(input, emit));
   }
 
   private async compactUnlocked(input: GrokCompactInput, emit: GrokEventSink) {

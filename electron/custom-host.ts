@@ -1,3 +1,4 @@
+import { enqueueSession } from "./session-queue";
 import type { ChatImage, CrewMode, EffortLevel, McpServerConfig, PermissionGrant, PermissionMode, SandboxProfile, SessionSecurityPolicy } from "../src/lib/types";
 import { buildPolicyContext } from "../src/lib/context-preface";
 import { isDeskNoticeText } from "../src/lib/custom-history";
@@ -420,7 +421,7 @@ function positiveLimit(value: number | undefined, fallback: number): number {
 
 /** Custom HTTP has no session_info / generated_title. Models rename via workhorse_rename_chat. */
 export class CustomSessionHost {
-  private tails = new Map<string, Promise<unknown>>();
+  private readonly tails = new Map<string, Promise<void>>();
   private aborts = new Map<string, AbortController>();
   /**
    * Open permission cards, each with the chat it belongs to. One host serves
@@ -470,19 +471,7 @@ export class CustomSessionHost {
   }
 
   async prompt(input: CustomPromptInput, emit: GrokEventSink): Promise<GrokPromptResult> {
-    const previous = this.tails.get(input.sessionId) ?? Promise.resolve();
-    const run = previous.then(
-      () => this.promptUnlocked(input, emit),
-      () => this.promptUnlocked(input, emit),
-    );
-    this.tails.set(
-      input.sessionId,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return run;
+    return enqueueSession(this.tails, input.sessionId, () => this.promptUnlocked(input, emit));
   }
 
   private async promptUnlocked(input: CustomPromptInput, emit: GrokEventSink): Promise<GrokPromptResult> {

@@ -124,6 +124,15 @@ type Slot = {
   profile?: "desk" | "real";
 };
 
+function releaseBrowser(slot: Slot) {
+  try {
+    void Promise.resolve(slot.close?.()).catch(() => {});
+  } catch {
+    /* Still stop the owned process tree if the client cannot close. */
+  }
+  if (slot.child) stopProcessTree(slot.child);
+}
+
 function profileDir(userData: string, sessionId: string, browserId: string): string {
   return path.join(userData, "background-browser", sessionId, browserId);
 }
@@ -320,6 +329,7 @@ export async function defaultBackgroundBrowserLauncher(
  */
 export class BackgroundBrowserHost {
   private readonly slots = new Map<string, Slot>();
+  private readonly launching = new Map<string, string>();
   private readonly chromeAccess = new Map<string, ChromeAccessState>();
   /** Saved desk switch. Same decision on macOS and Windows. */
   private deskAlways = false;
@@ -488,6 +498,7 @@ export class BackgroundBrowserHost {
       ...groupSpawnOptions(this.platform),
     };
 
+    this.launching.set(id, sessionId);
     try {
       const launched = await this.launcher({
         mode,
@@ -512,6 +523,11 @@ export class BackgroundBrowserHost {
         tools: launched.tools,
         profile: launched.profile ?? "desk",
       };
+      if (!this.launching.has(id)) {
+        releaseBrowser(slot);
+        return { ok: false, message: "Browser stopped during launch." };
+      }
+      this.launching.delete(id);
       this.slots.set(id, slot);
       launched.child.once("exit", () => {
         const current = this.slots.get(id);
@@ -521,6 +537,7 @@ export class BackgroundBrowserHost {
       emit({ type: "session", session });
       return { ok: true, session };
     } catch (error) {
+      if (!this.launching.delete(id)) return { ok: false, message: "Browser stopped during launch." };
       const failed: BackgroundBrowserSession = {
         ...session,
         status: "failed",
@@ -626,6 +643,9 @@ export class BackgroundBrowserHost {
   stopSession(sessionId: string, emit?: (event: BackgroundBrowserEvent) => void): number {
     const id = sessionId.trim();
     let stopped = 0;
+    for (const [browserId, owner] of this.launching) {
+      if (owner === id && this.launching.delete(browserId)) stopped += 1;
+    }
     for (const [browserId, slot] of [...this.slots.entries()]) {
       if (slot.session.sessionId !== id) continue;
       if (slot.session.status !== "running") continue;
@@ -635,6 +655,7 @@ export class BackgroundBrowserHost {
   }
 
   disposeAll(): void {
+    this.launching.clear();
     for (const id of [...this.slots.keys()]) this.finish(id, "killed");
     this.slots.clear();
   }
@@ -647,23 +668,14 @@ export class BackgroundBrowserHost {
     const slot = this.slots.get(browserId);
     if (!slot) return false;
     if (slot.session.status !== "running") return false;
-    const child = slot.child;
-    const close = slot.close;
-    slot.child = undefined;
-    slot.close = undefined;
-    try {
-      void close?.();
-    } catch {
-      /* close best-effort */
-    }
-    if (child) stopProcessTree(child);
     const ended: BackgroundBrowserSession = {
       ...slot.session,
       status,
       endedAt: this.now(),
     };
-    slot.session = ended;
-    this.slots.set(browserId, slot);
+    // Keep history without retaining the tool client, page and console buffers.
+    this.slots.set(browserId, { session: ended });
+    releaseBrowser(slot);
     emit?.({ type: "session", session: ended });
     return true;
   }

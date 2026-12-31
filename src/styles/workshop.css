@@ -87,7 +87,9 @@ html.pane-dragging .workshop-rail {
   flex: 0 1 auto;
   min-width: 0;
   max-width: calc(100% - 36px);
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
   padding: 0;
   background: transparent;
   border: 0;
@@ -95,7 +97,7 @@ html.pane-dragging .workshop-rail {
 .pane-tab {
   display: flex;
   align-items: center;
-  min-width: 0;
+  min-width: 80px;
   max-width: 11rem;
   flex: 0 1 auto;
   height: 30px;

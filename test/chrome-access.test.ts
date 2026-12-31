@@ -31,8 +31,9 @@ import {
 
 const DESK = path.join("/tmp", "workhorse-chrome-test");
 
-function fakeChild(): EventEmitter & { pid: number; killed: boolean } {
-  return Object.assign(new EventEmitter(), { pid: 42_010, killed: false });
+// A made-up PID can belong to an unrelated process on a live machine.
+function fakeChild(): EventEmitter & { pid: undefined; killed: boolean } {
+  return Object.assign(new EventEmitter(), { pid: undefined, killed: false });
 }
 
 function toolClient(calls: string[]): ChromeToolClient {

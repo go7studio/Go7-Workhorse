@@ -1,3 +1,4 @@
+import { enqueueSession } from "./session-queue";
 import { spawnCwd } from "./spawn-cwd";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { groupSpawnOptions } from "./process-registry";
@@ -88,7 +89,7 @@ export class ClaudeSessionHost {
   liveSessionIds(): string[] {
     return [...this.slots.keys()];
   }
-  private tails = new Map<string, Promise<unknown>>();
+  private readonly tails = new Map<string, Promise<void>>();
   /** Sessions still starting, and the ones Stop reached then. See GrokSessionHost. */
   private starting = new Set<string>();
   private stoppedWhileStarting = new Set<string>();
@@ -99,19 +100,7 @@ export class ClaudeSessionHost {
   ) {}
 
   async prompt(input: ClaudePromptInput, emit: ClaudeEventSink): Promise<GrokPromptResult> {
-    const previous = this.tails.get(input.sessionId) ?? Promise.resolve();
-    const run = previous.then(
-      () => this.promptUnlocked(input, emit),
-      () => this.promptUnlocked(input, emit),
-    );
-    this.tails.set(
-      input.sessionId,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return run;
+    return enqueueSession(this.tails, input.sessionId, () => this.promptUnlocked(input, emit));
   }
 
   private async promptUnlocked(input: ClaudePromptInput, emit: ClaudeEventSink): Promise<GrokPromptResult> {

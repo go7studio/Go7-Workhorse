@@ -1495,6 +1495,7 @@ export class GrokAgent {
   private advertisedWindows: number[] = [];
   /** Last size this process actually handed the session, so a repeat pick does not ask again. */
   private appliedContextWindow?: number;
+  private windowTail = Promise.resolve();
   private closed = false;
   private promptTail: Promise<unknown> = Promise.resolve();
   private promptAccepted = false;
@@ -1525,7 +1526,14 @@ export class GrokAgent {
    * Ask a live Grok session for this chat's window without starting a new one.
    * A size the session does not advertise is left alone.
    */
-  async preferContextWindow(tokens: number | undefined): Promise<void> {
+  preferContextWindow(tokens: number | undefined): Promise<void> {
+    // A second choice may arrive before the first vendor acknowledgement.
+    const run = this.windowTail.then(() => this.setContextWindow(tokens));
+    this.windowTail = run.catch(() => {});
+    return run;
+  }
+
+  private async setContextWindow(tokens: number | undefined): Promise<void> {
     const next = typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0 ? Math.round(tokens) : undefined;
     if (next) {
       this.spec.contextWindow = next;
@@ -1534,7 +1542,7 @@ export class GrokAgent {
       return;
     }
     if (!this.sessionId) return;
-    await this.applyAdvertisedContextWindow(this.sessionId, this.configOptions);
+    await this.applyAdvertisedContextWindow(this.sessionId, this.configOptions, ACP_HANDSHAKE_TIMEOUT_MS);
   }
 
   async start(options?: { vendorSessionId?: string; handshakeTimeoutMs?: number }): Promise<GrokStartResult> {
@@ -1751,10 +1759,10 @@ export class GrokAgent {
     const value = matchContextWindowValue(tokens, option);
     if (!value) return false;
     const wanted = Math.round(tokens);
-    if (
-      option.currentValue === value ||
-      (typeof option.currentValue === "string" && parseWindowLabel(option.currentValue) === wanted)
-    ) {
+    // currentValue describes the handshake, before any live changes.
+    const initialMatch = option.currentValue === value ||
+      (typeof option.currentValue === "string" && parseWindowLabel(option.currentValue) === wanted);
+    if (this.appliedContextWindow === wanted || (this.appliedContextWindow === undefined && initialMatch)) {
       this.appliedContextWindow = wanted;
       return true;
     }

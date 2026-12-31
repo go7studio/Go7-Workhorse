@@ -286,6 +286,24 @@ export function WorkshopRail() {
     update({ browserWidth: width });
   }, [update]);
   const live = useBrowserSnap();
+  const strip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const bar = strip.current;
+    if (!bar || !live.pages.length) return;
+    // Only move the strip. Scrolling an ancestor would also move the chat.
+    const reveal = () => {
+      const tab = bar.querySelector(".is-active");
+      if (!tab || bar.clientWidth === 0) return;
+      const box = bar.getBoundingClientRect();
+      const item = tab.getBoundingClientRect();
+      if (item.left < box.left) bar.scrollLeft -= box.left - item.left;
+      else if (item.right > box.right) bar.scrollLeft += item.right - box.right;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [live.activeId, live.pages.length, live.workshop]);
   const on = packs.filter((pack) => pack.on);
   // The column width is the same kind of track as the sidebar. The aside fills it.
   const dragWidth =
@@ -436,7 +454,7 @@ export function WorkshopRail() {
             label="Resize browser"
           />
           <div className="pane-tabbar">
-            <div className="pane-tabs" role="tablist" aria-label="Open panes">
+            <div ref={strip} className="pane-tabs" role="tablist" aria-label="Open panes">
               {tabs.map((tab) => (
                 <PaneTab key={tab.id} tab={tab} active={active} />
               ))}
@@ -533,7 +551,7 @@ export function WorkshopRail() {
           />
         ) : null}
         <div className="pane-tabbar">
-          <div className="pane-tabs" role="tablist" aria-label="Open panes">
+          <div ref={strip} className="pane-tabs" role="tablist" aria-label="Open panes">
             {tabs.map((tab) => (
               <PaneTab key={tab.id} tab={tab} active={active} />
             ))}

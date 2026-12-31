@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { commandsForSession, composerEnterAction, filterPalette, highlightedSlashCommand, insertSlashCommand, logicalSlashDraft, presentSlashDraft, SLASH_MARK, slashBubbleCommand, slashBubbleLabel, slashDraftParts, slashFillSuffix, slashTokenAtCaret, spaceAroundSlashBubbles } from "../lib/commands";
-import { currentComposerDrive, subscribeComposerDrive } from "../lib/composer-drive";
+import { takeComposerDrive, subscribeComposerDrive } from "../lib/composer-drive";
 import { applyPaste } from "../lib/edit-menu";
 import {
   collectDroppedFiles,
@@ -94,11 +94,12 @@ function bytesToBase64(bytes: Uint8Array): string {
 export function isEditableKeyTarget(el: EventTarget | null): boolean {
   if (!(el instanceof Element)) return false;
   if (el instanceof HTMLElement && el.isContentEditable) return true;
-  if (el.closest("textarea, select, [contenteditable='true'], [data-keep-keys], .terminal-pane")) return true;
-  const input = el instanceof HTMLInputElement ? el : el.closest("input");
-  if (!input) return false;
-  const type = input.type;
-  return !["button", "submit", "checkbox", "radio", "file", "reset", "range", "color", "hidden"].includes(type);
+  // Document capture runs before the control. In particular Space belongs
+  // to the focused button, checkbox, disclosure or tab.
+  return Boolean(el.closest(
+    "button, a[href], summary, input, textarea, select, [contenteditable='true'], [data-keep-keys], " +
+    ".terminal-pane, [role='dialog'], [role='menu'], [role='tab'], [role='button']",
+  ));
 }
 
 export function isComposerTypeToFocus(event: {
@@ -452,7 +453,7 @@ export const Composer = memo(function Composer({
 
   useEffect(() => {
     const apply = (drive: { id: number; sessionId: string; text: string; caret: number; enter?: boolean; highlight?: number; tip?: boolean }) => {
-      if (drive.sessionId !== sessionId) return;
+      if (drive.sessionId !== sessionId || !takeComposerDrive(drive.id)) return;
       valueRef.current = drive.text;
       caretRef.current = drive.caret;
       setValue(drive.text);
@@ -483,8 +484,6 @@ export const Composer = memo(function Composer({
         });
       });
     };
-    const pending = currentComposerDrive();
-    if (pending) apply(pending);
     return subscribeComposerDrive(apply);
   }, [sessionId]);
 

@@ -53,8 +53,8 @@ import {
  * the next launch, through a desk quit. The desk had only ever killed a pid,
  * and a pid is the one process a runaway shell is not.
  *
- * Every process this file starts is bounded twice: the grandchild is a five
- * second sleeper, the stub agent exits on its own after twenty seconds
+ * Every process this file starts is bounded twice: the grandchild sleeps for five
+ * seconds (fifteen on Windows), the stub agent exits on its own after twenty seconds
  * whatever happens here, and every test kills its own group in a `finally`.
  */
 
@@ -80,14 +80,16 @@ function scratch(label: string): string {
  * and `session/prompt` over newline-framed JSON-RPC so a real vendor host can
  * drive it.
  *
- * The sleeper is five seconds and the stub exits after twenty whatever the
+ * The sleeper self-expires and the stub exits after twenty seconds whatever the
  * test does, so a failed assertion cannot leave anything on the machine.
  */
 const STUB_CLI = `
 const fs = require("node:fs");
 const { spawn } = require("node:child_process");
 const out = process.argv[2];
-const sleeper = spawn("/bin/sh", ["-c", "sleep 5"], { stdio: "ignore" });
+const sleeper = process.platform === "win32"
+  ? spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], { stdio: "ignore", windowsHide: true })
+  : spawn("/bin/sh", ["-c", "sleep 5"], { stdio: "ignore" });
 fs.writeFileSync(out, JSON.stringify({ child: process.pid, grandchild: sleeper.pid }));
 let buffer = "";
 process.stdin.setEncoding("utf8");
@@ -177,7 +179,7 @@ async function until(check: () => boolean, budgetMs: number): Promise<boolean> {
 }
 
 async function readPids(file: string): Promise<{ child: number; grandchild: number }> {
-  const found = await until(() => fs.existsSync(file), 5_000);
+  const found = await until(() => fs.existsSync(file) && fs.readFileSync(file, "utf8").endsWith("}"), 5_000);
   assert.ok(found, "the stub CLI never reported its pids");
   return JSON.parse(fs.readFileSync(file, "utf8")) as { child: number; grandchild: number };
 }
@@ -264,7 +266,7 @@ const VENDOR_SPAWNS: { name: string; spawn: (spec: never) => ChildProcessWithout
 ];
 
 for (const vendor of VENDOR_SPAWNS) {
-  test(`${vendor.name}: stopping the CLI stops the shell the CLI started`, { skip: !POSIX, timeout: 25_000 }, async () => {
+  test(`${vendor.name}: stopping the CLI stops the shell the CLI started`, { timeout: 25_000 }, async () => {
     const dir = scratch(`proc-${vendor.name.toLowerCase()}`);
     const grokBin = process.env.GROK_BIN;
     let child: ChildProcessWithoutNullStreams | undefined;
@@ -277,14 +279,16 @@ for (const vendor of VENDOR_SPAWNS) {
       child.stderr.resume();
       const pids = await readPids(stub.report);
       assert.ok(alive(pids.grandchild), "the sleeper was not running to begin with");
+      assert.equal(pids.child, child.pid);
       stopProcessGroup(child);
-      const gone = await until(() => !alive(pids.grandchild), PROC_KILL_GRACE_MS + 2_000);
+      const gone = await until(() => !alive(pids.child) && !alive(pids.grandchild), PROC_KILL_GRACE_MS + 2_000);
       assert.ok(
         gone,
         `${vendor.name}: the shell the CLI started outlived the stop — a pid was killed where a group was needed`,
       );
     } finally {
-      trap(child?.pid);
+      if (POSIX) trap(child?.pid);
+      else if (child && child.exitCode === null) child.kill();
       if (grokBin === undefined) delete process.env.GROK_BIN;
       else process.env.GROK_BIN = grokBin;
       fs.rmSync(dir, { recursive: true, force: true });
@@ -297,13 +301,15 @@ for (const vendor of VENDOR_SPAWNS) {
  * through the same agent, and disposing used to call `child.kill()` — the pid,
  * and only the pid. This drives a real vendor host end to end.
  */
-test("a worker's end reaps the whole group, and so does the quit hook", { skip: !POSIX, timeout: 25_000 }, async () => {
+test("a worker's end reaps the whole group, and so does the quit hook", { timeout: 25_000 }, async () => {
   const dir = scratch("proc-worker");
   const userData = scratch("proc-worker-data");
+  const home = process.env.GROK_HOME;
   let child: ChildProcessWithoutNullStreams | undefined;
   try {
     const stub = writeStub(dir);
     configureProcRegistry(userData, process.pid);
+    process.env.GROK_HOME = userData;
     const host = new GrokSessionHost((() => {
       child = spawnGrokProcessFromStub(stub);
       return child;
@@ -320,13 +326,16 @@ test("a worker's end reaps the whole group, and so does the quit hook", { skip: 
     };
     await host.prompt(input as never, () => {});
     const pids = await readPids(stub.report);
-    const gone = await until(() => !alive(pids.grandchild), PROC_KILL_GRACE_MS + 2_000);
+    const gone = await until(() => !alive(pids.child) && !alive(pids.grandchild), PROC_KILL_GRACE_MS + 2_000);
     assert.ok(gone, "the worker ended and the shell it started kept running");
     // The record goes with the group, so the next boot has nothing to chase.
     assert.equal(trackedProcessGroupCount(), 0);
     assert.equal(stopTrackedProcessGroups(), 0, "the quit hook found a group nothing had cleaned up");
   } finally {
-    trap(child?.pid);
+    if (home === undefined) delete process.env.GROK_HOME;
+    else process.env.GROK_HOME = home;
+    if (POSIX) trap(child?.pid);
+    else if (child && child.exitCode === null) child.kill();
     resetProcRegistry();
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(userData, { recursive: true, force: true });

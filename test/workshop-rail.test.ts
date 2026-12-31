@@ -751,3 +751,18 @@ test("feel pass: quiet marks/headers, Refresh not between rows, Available action
   assert.doesNotMatch(block, /workshop-section-title workshop-advanced-title/);
 });
 
+
+test("closing all New tabs keeps the remaining page selected without a phantom Workshop", () => {
+  closeBrowser();
+  try {
+    openBrowserPage({ id: "review", title: "Review" });
+    for (let i = 0; i < 32; i++) openNewBrowserTab();
+    closeBrowserPages("start");
+    assert.deepEqual(browserDebugSnap().pages, ["review"]);
+    assert.equal(browserDebugSnap().activeId, "review");
+    closeBrowserPage("review");
+    assert.equal(browserHeaderPressed(), false);
+  } finally {
+    closeBrowser();
+  }
+});

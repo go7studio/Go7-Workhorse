@@ -177,6 +177,20 @@ test("a warm Grok session is asked for the window this chat picked", async () =>
     assert.deepEqual(configCalls(vendor.seen), [{ sessionId: "saved", configId: "context_window", value: "500k" }]);
     await agent.preferContextWindow(500_000);
     assert.equal(configCalls(vendor.seen).length, 1);
+    await agent.preferContextWindow(256_000);
+    assert.deepEqual(configCalls(vendor.seen).map((call) => call?.value), ["500k", "256000"]);
+  } finally {
+    agent.dispose();
+  }
+});
+
+test("quick opposite window picks finish at the last choice", async () => {
+  const vendor = vendorWith(WINDOWS);
+  const agent = new GrokAgent(grokSpec({ contextWindow: 256_000 }), () => vendor.child);
+  try {
+    await agent.start();
+    await Promise.all([agent.preferContextWindow(500_000), agent.preferContextWindow(256_000)]);
+    assert.deepEqual(configCalls(vendor.seen).map((call) => call?.value), ["500k", "256000"]);
   } finally {
     agent.dispose();
   }

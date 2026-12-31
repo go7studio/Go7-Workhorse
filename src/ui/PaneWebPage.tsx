@@ -1,13 +1,12 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   chromeNavigationUrl,
-  clearPanePage,
   readPanePage,
   showPanePage,
   subscribePanePage,
   type PanePage,
 } from "../lib/browser-access";
-import { openBrowserPage, subscribeBrowserClose } from "./pane-browser";
+import { openBrowserPage } from "./pane-browser";
 
 export function usePanePage(): PanePage | null {
   return useSyncExternalStore(subscribePanePage, readPanePage, readPanePage);
@@ -64,13 +63,6 @@ export function PaneAddress({ initial = "" }: { initial?: string }) {
 /** The web page painted in the browser pane. */
 export function PaneWebPage() {
   const page = usePanePage();
-  useEffect(
-    () =>
-      subscribeBrowserClose((id) => {
-        if (id === "web" || id.startsWith("web:")) clearPanePage();
-      }),
-    [],
-  );
   if (!page) return <PaneAddress />;
   return (
     <div className="pane-web-page">

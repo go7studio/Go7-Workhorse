@@ -428,7 +428,7 @@ export function SessionPane() {
     closeBrowserPage("preview");
     closeBrowserPage("blender");
     closeBrowserPage("media");
-    closeBrowserPage("start");
+    closeBrowserPages("start");
     closeBrowserPage("workshop");
     previewSeen.current = false;
     terminalSeen.current = false;

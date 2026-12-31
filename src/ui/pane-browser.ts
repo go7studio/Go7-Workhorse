@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { clearPanePage } from "../lib/browser-access";
 
 /** One open page in the chat's right-hand pane. Workshop is a built-in tab; these are the rest. */
 export type BrowserPage = { id: string; title: string };
@@ -38,6 +39,12 @@ export function openNewBrowserTab() {
   openBrowserPage({ id, title: "New tab" });
 }
 
+function notifyClose(id: string) {
+  // The web view unmounts when another tab is selected. Its snapshot lives longer.
+  if (isBrowserWeb(id) && !snap.pages.some((page) => isBrowserWeb(page.id))) clearPanePage();
+  for (const listener of closeListeners) listener(id);
+}
+
 function emit() {
   for (const listener of listeners) listener();
 }
@@ -58,10 +65,12 @@ export function closeBrowserPages(prefix: string) {
   const ids = snap.pages.filter((page) => page.id.startsWith(prefix)).map((page) => page.id);
   if (ids.length === 0) return;
   const pages = snap.pages.filter((page) => !page.id.startsWith(prefix));
-  const activeId = ids.includes(snap.activeId) ? "workshop" : snap.activeId;
+  const activeId = ids.includes(snap.activeId)
+    ? (snap.workshop ? "workshop" : pages[0]?.id ?? "start")
+    : snap.activeId;
   replace({ ...snap, pages, activeId });
   for (const id of ids) {
-    for (const listener of closeListeners) listener(id);
+    notifyClose(id);
   }
 }
 
@@ -84,7 +93,7 @@ export function closeBrowserPage(id: string) {
     ? neighbor?.id ?? (snap.workshop ? "workshop" : pages[0]?.id ?? "start")
     : snap.activeId;
   replace({ ...snap, pages, activeId });
-  for (const listener of closeListeners) listener(id);
+  notifyClose(id);
 }
 
 export function closeBrowser() {
@@ -92,7 +101,7 @@ export function closeBrowser() {
   if (ids.length === 0 && !snap.workshop) return;
   replace({ ...snap, pages: [], workshop: false, activeId: "start" });
   for (const id of ids) {
-    for (const listener of closeListeners) listener(id);
+    notifyClose(id);
   }
 }
 

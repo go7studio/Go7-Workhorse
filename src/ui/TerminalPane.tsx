@@ -2,6 +2,19 @@ import { useEffect, useRef, useState } from "react";
 
 const MAX_OUTPUT = 120_000;
 
+// Keep unsent text through Hide or chat changes. This cache never feeds
+// initialCommand and never leaves this renderer.
+const commands = new Map<string, { cwd: string; value: string }>();
+export function terminalDraft(id: string, cwd: string) {
+  const row = commands.get(id);
+  return row?.cwd === cwd ? row.value : "";
+}
+export function rememberCommand(id: string, cwd: string, value: string) {
+  commands.delete(id);
+  if (value) commands.set(id, { cwd, value });
+  if (commands.size > 32) commands.delete(commands.keys().next().value!);
+}
+
 export function TerminalPane({
   sessionId,
   cwd,
@@ -15,7 +28,7 @@ export function TerminalPane({
   initialCommand?: string;
 }) {
   const [output, setOutput] = useState("");
-  const [command, setCommand] = useState("");
+  const [command, setCommand] = useState(() => initialCommand ? "" : terminalDraft(sessionId, cwd));
   const [message, setMessage] = useState("");
   const [status, setStatus] = useState<"starting" | "ready" | "stopping" | "failed" | "ended">("starting");
   const generation = useRef(0);
@@ -75,10 +88,21 @@ export function TerminalPane({
     const text = command.trim();
     if (!text) return;
     setOutput((current) => `${current}> ${text}\n`.slice(-MAX_OUTPUT));
+    const current = generation.current;
     setCommand("");
-    void window.workhorse?.terminalWrite?.(sessionId, text).then((result) => {
-      if (!result.ok) setMessage(result.message || "Could not write to terminal.");
-    });
+    if (!initialCommand) rememberCommand(sessionId, cwd, "");
+    const failed = () => {
+      // A write failure must not replace a newer command.
+      if (generation.current !== current) return;
+      setMessage("Could not write to terminal. Check the shell before retrying.");
+      if (!initialCommand && !terminalDraft(sessionId, cwd)) {
+        rememberCommand(sessionId, cwd, text);
+        setCommand(text);
+      }
+    };
+    const result = window.workhorse?.terminalWrite?.(sessionId, text);
+    if (!result) failed();
+    else void result.then(reply => { if (!reply.ok) failed(); }, failed);
   };
 
   return (
@@ -113,7 +137,10 @@ export function TerminalPane({
           autoFocus
           readOnly={status !== "ready"}
           value={command}
-          onChange={(event) => setCommand(event.target.value)}
+          onChange={event => {
+            setCommand(event.target.value);
+            if (!initialCommand) rememberCommand(sessionId, cwd, event.target.value);
+          }}
           placeholder="Run a command"
           aria-label="Terminal command"
         />

@@ -6,6 +6,7 @@ import { readPanePage } from "../src/lib/browser-access";
 import * as width from "../src/lib/pane";
 import * as pane from "../src/ui/pane-browser";
 import { openPaneWebPage } from "../src/ui/PaneWebPage";
+import { rememberCommand, terminalDraft } from "../src/ui/TerminalPane";
 import { WorkshopRail } from "../src/ui/WorkshopRail";
 
 const rail = () => renderToStaticMarkup(createElement(WorkshopRail));
@@ -184,4 +185,45 @@ test("workspace sizing starts even and keeps the preferred width as room shrinks
   assert.equal(width.fitBrowserWidth(1400, 810), 810);
   assert.equal(width.fitBrowserWidth(500, 1100), 360);
   assert.equal(width.fitBrowserWidth(3200, 1400), 1100);
+});
+
+test("chat changes preserve separate tab drafts and undo without restarting any shell or network page", () => {
+  pane.switchBrowserOwner("A");
+  pane.openNewBrowserTab();
+  pane.writeStartAddress("start", "address A");
+  pane.openNewBrowserTab();
+  pane.writeStartAddress("start:1", "undo A");
+  pane.closeBrowserPage("start:1");
+  pane.openBrowserPage({ id: "terminal", title: "Terminal" });
+  openPaneWebPage("https://example.org/");
+  pane.switchBrowserOwner("B");
+  assert.equal(pane.readStartAddress("start"), "");
+  assert.equal(pane.undoBrowserClose(), false);
+  pane.openNewBrowserTab();
+  pane.writeStartAddress("start", "address B");
+  pane.switchBrowserOwner("A");
+  assert.deepEqual(pane.browserDebugSnap().pages, ["start"]);
+  assert.equal(pane.browserHeaderPressed(), false);
+  assert.equal(pane.readStartAddress("start"), "address A");
+  assert.equal(pane.undoBrowserClose(), true);
+  assert.equal(pane.readStartAddress("start:1"), "undo A");
+  assert.equal(readPanePage(), null);
+  pane.closeBrowser();
+  pane.switchBrowserOwner("B");
+  assert.equal(pane.readStartAddress("start"), "address B");
+  pane.closeBrowser();
+  pane.switchBrowserOwner("A");
+  assert.deepEqual(pane.browserDebugSnap().pages, []);
+  pane.switchBrowserOwner(undefined);
+});
+
+test("terminal commands only return to the same folder and chat and are bounded", () => {
+  rememberCommand("first", "one", "draft");
+  assert.equal(terminalDraft("first", "two"), "");
+  assert.equal(terminalDraft("second", "one"), "");
+  assert.equal(terminalDraft("first", "one"), "draft");
+  for (let i = 0; i < 32; i++) rememberCommand(String(i), "one", "text");
+  assert.equal(terminalDraft("first", "one"), "");
+  rememberCommand("31", "one", "");
+  assert.equal(terminalDraft("31", "one"), "");
 });

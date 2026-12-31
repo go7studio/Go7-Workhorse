@@ -63,7 +63,7 @@ import { TerminalPane } from "./TerminalPane";
 const WorkshopPanel = lazy(() =>
   import("./WorkshopPanel").then((mod) => ({ default: mod.WorkshopPanel })),
 );
-import { browserHeaderClass, closeBrowser, closeBrowserPage, getSessionBrowserSnap, openBrowserPage, openBrowserPages, pressHeaderBrowser, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, undoBrowserClose, useSessionBrowserSnap, type BrowserAdd } from "./pane-browser";
+import { browserHeaderClass, switchBrowserOwner, closeBrowserPage, getSessionBrowserSnap, openBrowserPage, openBrowserPages, pressHeaderBrowser, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, undoBrowserClose, useSessionBrowserSnap, type BrowserAdd } from "./pane-browser";
 import { visualChatExcerpt } from "../lib/visualize";
 import { VisualizePane } from "./VisualizePane";
 import { PaneMedia } from "./PaneMedia";
@@ -619,7 +619,7 @@ export function SessionPane() {
 
   useLayoutEffect(() => {
     paneOwner.current = session?.id;
-    closeBrowser();
+    switchBrowserOwner(session?.id);
     setOpen(null);
     setOpenFiles([]);
     previewSeen.current = false;
@@ -1411,7 +1411,7 @@ export function SessionPane() {
       ) : null}
       {terminalInBrowser && browser.slot && cwd
         ? createPortal(
-            <TerminalTab key={cwd} sessionId={session.id} cwd={cwd} visible={browser.open && browser.activeId === "terminal"} />,
+            <TerminalTab key={JSON.stringify([session.id, cwd])} sessionId={session.id} cwd={cwd} visible={browser.open && browser.activeId === "terminal"} />,
             browser.slot,
           )
         : null}

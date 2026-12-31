@@ -5,6 +5,7 @@ import { clearPanePage } from "../lib/browser-access";
 export type BrowserPage = { id: string; title: string };
 
 type Snap = {
+  owner?: string;
   pages: BrowserPage[];
   activeId: string;
   workshop: boolean;
@@ -171,6 +172,37 @@ export function closeBrowser() {
   undo = null;
   replace({ ...snap, pages: [], workshop: false, activeId: "start", hidden: false, menu: false, undoTitle: undefined });
   for (const id of ids) notifyClose(id, true);
+}
+
+// A chat switch releases heavy pages. Keep a small renderer-only list of
+// inert tabs so returning to a draft never navigates or starts a process.
+type StoredTabs = Pick<Snap, "pages" | "hidden" | "activeId"> & {
+  drafts: Map<string, string>; undo: typeof undo; serial: number;
+};
+const savedTabs = new Map<string, StoredTabs>();
+
+export function switchBrowserOwner(next: string | undefined) {
+  if (next === snap.owner) return;
+  if (snap.owner) {
+    const pages = snap.pages.filter(page => isBrowserStart(page.id));
+    savedTabs.delete(snap.owner);
+    if (pages.length || undo) {
+      savedTabs.set(snap.owner, {
+        pages, hidden: snap.hidden || !isBrowserStart(snap.activeId),
+        activeId: pages.some(page => page.id === snap.activeId) ? snap.activeId : pages[0]?.id ?? "start",
+        drafts: new Map(addresses), undo, serial: startSerial,
+      });
+      if (savedTabs.size > 32) savedTabs.delete(savedTabs.keys().next().value!);
+    }
+  }
+  closeBrowser();
+  const saved = next ? savedTabs.get(next) : undefined;
+  if (next) savedTabs.delete(next);
+  for (const [id, value] of saved?.drafts ?? []) addresses.set(id, value);
+  startSerial = saved?.serial ?? 0;
+  undo = saved?.undo ?? null;
+  replace({ ...snap, owner: next, pages: saved?.pages ?? [], activeId: saved?.activeId ?? "start",
+    hidden: !!saved?.hidden && !!saved.pages.length, undoTitle: undo?.page.title, menu: false });
 }
 
 export function browserHeaderPressed(): boolean {

@@ -400,7 +400,7 @@ export function WorkshopRail() {
   const [manageOpen, setManageOpen] = useState(false);
   const [availableFirst, setAvailableFirst] = useState(false);
   const manageOpenerRef = useRef<HTMLButtonElement | null>(null);
-  const heldColumn = useRef<{ pages: BrowserPage[]; workshop: boolean; activeId: string } | null>(null);
+  const heldColumn = useRef<{ owner?: string; pages: BrowserPage[]; workshop: boolean; activeId: string } | null>(null);
   const closingRef = useRef(false);
   const columnOpenRef = useRef(false);
   const closeTimer = useRef(0);
@@ -439,8 +439,8 @@ export function WorkshopRail() {
   const dragWidth = !live.hidden && (live.pages.length > 0 || (on.length === 0 && live.workshop));
   const reducedMotion = (typeof document !== "undefined" && document.hidden) || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
   if (dragWidth) {
-    heldColumn.current = { pages: live.pages, workshop: live.workshop, activeId: live.activeId };
-  } else if (reducedMotion || live.hidden) {
+    heldColumn.current = { owner: live.owner, pages: live.pages, workshop: live.workshop, activeId: live.activeId };
+  } else if (reducedMotion || live.hidden || heldColumn.current?.owner !== live.owner) {
     heldColumn.current = null;
   }
   const closing = !dragWidth && heldColumn.current != null;
@@ -657,7 +657,7 @@ export function WorkshopRail() {
               </Module>
             ))
           ) : isBrowserStart(active) && !closing ? (
-            <BrowserStart id={active} />
+            <BrowserStart key={live.owner} id={active} />
           ) : isBrowserWeb(active) && !live.hidden && !closing ? (
             <PaneWebPage />
           ) : null}

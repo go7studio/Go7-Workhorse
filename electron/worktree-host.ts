@@ -1705,6 +1705,7 @@ function releaseWorktree(
   target: string,
   managedRoot: string,
   force: boolean,
+  admitted?: () => boolean,
 ): { ok: true } | { ok: false; reason: string } {
   if (!force) {
     const status = gitSync(["-C", target, "status", "--porcelain", "--ignore-submodules=none"]);
@@ -1720,6 +1721,7 @@ function releaseWorktree(
   } catch {
     return { ok: false, reason: "the desk could not make a place to set it aside" };
   }
+  if (admitted && !admitted()) return { ok: false, reason: "the active desk changed during inspection" };
   const moved = gitSync(["-C", repo, "worktree", "move", target, aside]);
   if (fs.existsSync(target) || !fs.existsSync(aside)) {
     return { ok: false, reason: moved.out.replace(/^fatal:\s*/i, "").split("\n")[0] || "git declined to move it" };
@@ -1785,6 +1787,8 @@ type DropOptions = {
   /** An interrupted worker's folder: kept as a ref even when clean, so resuming finds exactly where it stopped. */
   resumable: boolean;
   sessionName: string;
+  cleanOnly?: boolean;
+  admitted?: () => boolean;
 };
 
 function dropManagedWorktree(
@@ -1825,6 +1829,9 @@ function dropManagedWorktree(
     // Not saved, or a worker that may be picked up again: keep its work in its
     // repository first, proven exact, or keep the folder.
     let rescued: string | undefined;
+    if (options.cleanOnly && (!saved || options.resumable)) {
+      return { dropped: false, reason: "automatic cleanup retains changed, unsaved and resumable work" };
+    }
     if (!saved || options.resumable) {
       const rescue = rescueFolder(target, {
         sessionName: options.sessionName,
@@ -1850,7 +1857,7 @@ function dropManagedWorktree(
     // Git refuses a dirty folder without --force. Only a folder the rescue
     // just proved it holds byte for byte, and read again unchanged, is given
     // it, and only once nothing but rebuildable caches is left beside it.
-    const released = releaseWorktree(repo, target, options.managedRoot, Boolean(rescued && status.held));
+    const released = releaseWorktree(repo, target, options.managedRoot, Boolean(rescued && status.held), options.admitted);
     if (released.ok) return { dropped: true, reason: "", ...(rescued ? { rescued } : {}) };
     return { dropped: false, reason: released.reason, ...(rescued ? { rescued } : {}) };
   }
@@ -1885,7 +1892,11 @@ function dropManagedWorktree(
     };
   }
   try {
-    fs.rmSync(target, { recursive: true });
+    if (options.admitted && !options.admitted()) return { dropped: false, reason: "the active desk changed during inspection" };
+    // At startup only remove genuinely empty folders. A file arriving between
+    // inspection and rmdir makes the OS refuse the operation.
+    if (options.cleanOnly) fs.rmdirSync(target);
+    else fs.rmSync(target, { recursive: true });
     return { dropped: true, reason: "" };
   } catch {
     if (!fs.existsSync(target)) return { dropped: true, reason: "" };
@@ -1939,7 +1950,13 @@ export async function folderLeftBehind(sessionId: string, managedRoot: string): 
 export function pruneOrphanWorktrees(
   managedRoot: string,
   liveSessionIds: string[],
-  options: { resumable?: ReadonlySet<string>; tempRoot?: string; budgetMs?: number } = {},
+  options: {
+    resumable?: ReadonlySet<string>;
+    tempRoot?: string;
+    budgetMs?: number;
+    cancelled?: () => boolean;
+    cleanOnly?: boolean;
+  } = {},
 ): WorktreePruneResult {
   const removed: string[] = [];
   const kept: WorktreePruneResult["kept"] = [];
@@ -1954,6 +1971,7 @@ export function pruneOrphanWorktrees(
   }
   const deadline = Date.now() + sweepBudgetMs(options.budgetMs);
   for (const name of names) {
+    if (options.cancelled?.()) break;
     const id = safeSegment(name);
     if (!id || live.has(id)) continue;
     const target = path.join(managedRoot, name);
@@ -1987,7 +2005,19 @@ export function pruneOrphanWorktrees(
       continue;
     }
 
+    const admitted = () => {
+      if (Date.now() > deadline || options.cancelled?.()) return false;
+      try {
+        if (!fs.lstatSync(managedRoot).isDirectory() || !fs.lstatSync(target).isDirectory() ||
+            !containedPath(canonicalPath(managedRoot), canonicalPath(target)) || madeWithin(target, PRUNE_YOUNGEST_MS)) return false;
+        const trash = worktreeTrashDir(managedRoot);
+        if (fs.existsSync(trash) && !fs.lstatSync(trash).isDirectory()) return false;
+        return !options.cancelled?.();
+      } catch { return false; }
+    };
     const outcome = dropManagedWorktree(target, {
+      admitted: options.cleanOnly ? admitted : undefined,
+      cleanOnly: options.cleanOnly,
       managedRoot,
       tempRoot: options.tempRoot ?? os.tmpdir(),
       deadline,
@@ -2000,6 +2030,6 @@ export function pruneOrphanWorktrees(
     } else kept.push({ name, reason: outcome.reason });
   }
   // The files of every folder let go, and any a quit cut short last time.
-  void emptyWorktreeTrash(managedRoot);
+  if (!options.cancelled?.()) void emptyWorktreeTrash(managedRoot);
   return { removed, kept, rescued };
 }

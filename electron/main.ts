@@ -51,7 +51,7 @@ import { drainInboundJsonl } from "../src/lib/learning-inbound";
 import { learningInboundPath } from "../src/lib/learning-paths";
 import { peerAskTimeoutMs, watchPeerInbox, writeBridgeRecord, type PeerAsk } from "./peer-inbox";
 import { existingPeerReply } from "../src/lib/session-bridge";
-import { listDropBatch } from "./drop-files";
+import { coalesceReads, runDeskJob, SweepGuard } from "./desk-jobs-host";
 import { attachDialogProperties, attachDialogTitle, windowsNeedsAttachChoice } from "./attach-pick";
 import {
   getMicrophoneAccessStatus,
@@ -79,14 +79,13 @@ import {
   exportChatToFolder,
   exportVendorBundle,
   importSkillFromPath,
-  listDeskSkills,
+  resolveShippedWorkhorseSkills,
   pushSkillToVendor,
-  readDeskSkill,
 } from "./desk-export-host";
 import { showDesktopNotice } from "./notify";
 import { applyAppUpdate, checkAppUpdate } from "./app-update";
 import { deskToolEnv, ensureDeskRipgrep } from "./desk-path";
-import { ensureManagedWorktree, folderLeftBehind, pruneOrphanWorktrees, type EnsureWorktreeInput, type WorktreeSweepReport } from "./worktree-host";
+import { ensureManagedWorktree, folderLeftBehind, type EnsureWorktreeInput, type WorktreeSweepReport } from "./worktree-host";
 import { offloadStateAttachments } from "./attachment-store";
 import {
   CredentialStore,
@@ -105,7 +104,7 @@ import { grokBotWakePath, inspectGrokBotWake, saveGrokBotWake } from "./grok-bot
 import { LINK_HOSTS, type LinkHost } from "../src/lib/workhorse-link";
 import { buildSupportReport } from "./diagnostics";
 import { APP_VERSION } from "../src/lib/app-info";
-import { measureWorktreeStore, sweepAgedStateBackups, sweepStaleUserData, WORKTREE_MAX_TREES } from "./user-data-hygiene";
+import { measureWorktreeStore, sweepStaleUserData, WORKTREE_MAX_TREES } from "./user-data-hygiene";
 import { faultDetail, memoryDetail, nullMainLog, openMainLog, startMemoryLog } from "./main-log";
 import {
   configureProcRegistry,
@@ -928,6 +927,14 @@ async function writeState(state: Persistable): Promise<boolean> {
  * of the first frames and still well inside a session anybody would call short.
  */
 const HOUSEKEEPING_DELAY_MS = 30_000;
+const deskJobEntry = app.isPackaged
+  ? path.join(process.resourcesPath, "app.asar.unpacked", "dist-electron", "desk-jobs.mjs")
+  : path.join(__dirname, "desk-jobs.mjs");
+const sweepGuard = new SweepGuard();
+const skillReads = coalesceReads(folders => runDeskJob(deskJobEntry, {
+  type: "skills", folders, home: os.homedir(), shipped: resolveShippedWorkhorseSkills(),
+}));
+let selectionQueue: Promise<unknown> = Promise.resolve();
 let housekeepingScheduled = false;
 
 /**
@@ -956,11 +963,8 @@ function scheduleHousekeeping(sessions: readonly unknown[]) {
   if (housekeepingScheduled) return;
   housekeepingScheduled = true;
   const timer = setTimeout(() => {
-    try {
-      withPerfCause("housekeeping", () => runHousekeeping(latestSavedSessions ?? sessions));
-    } catch (error) {
-      mainLog.record("housekeeping", `failed ${faultDetail(error)}`);
-    }
+    void runHousekeeping(latestSavedSessions ?? sessions)
+      .catch(error => mainLog.record("housekeeping", `deferred ${faultDetail(error)}`));
     // Sidecars an earlier build bloated by retiring the same worker on every
     // save. Bounded, yielded between files, and logged only when it did work.
     void repairRetiredSidecars(sessions, app.getPath("userData"))
@@ -976,26 +980,21 @@ function scheduleHousekeeping(sessions: readonly unknown[]) {
   timer.unref?.();
 }
 
-function runHousekeeping(sessions: readonly unknown[]) {
+async function runHousekeeping(sessions: readonly unknown[]) {
   const userData = app.getPath("userData");
-  const root = path.join(userData, "worktrees");
-
-  /*
-   * The live set, and the reason the reaper collected nothing.
-   *
-   * `state:load` handed the sweep every session id in the desk. Hidden workers
-   * are sessions, so every worker's tree named a chat that still existed and
-   * the sweep skipped all of them: 626 hidden rows, 624 of them finished, 137
-   * trees, 59 GB — 98% of userData — and a prune that had never removed
-   * anything. `worktreeKeepSet` is the same list minus the finished workers
-   * whose age floor has passed; every one of `worktree-host`'s refusals still
-   * has to agree before a single folder goes.
-   */
-  const keep = worktreeKeepSet(sessions);
-  const resumable = new Set(worktreeResumableSet(sessions));
-  const before = measureWorktreeStore(root);
-  const pruned = pruneOrphanWorktrees(root, keep, { resumable });
-  const after = measureWorktreeStore(root);
+  if (quitDrained || process.env.WORKHORSE_DEFER_SWEEP === "1") return;
+  // Never send credentials or transcripts to the maintenance worker. A more
+  // recent in-memory desk can only add guards, not authorize a removal.
+  const current = Array.isArray(residentDesk?.sessions) ? residentDesk.sessions : [];
+  const keep = [...new Set([...worktreeKeepSet(sessions), ...worktreeKeepSet(current)])];
+  const resumable = [...new Set([...worktreeResumableSet(sessions), ...worktreeResumableSet(current)])];
+  if (!keep.length) return;
+  const result = await sweepGuard.start(stop => runDeskJob(deskJobEntry, {
+    type: "maintenance", userData, keep, resumable, stop,
+  }));
+  if (!result) return;
+  const { before, after, pruned, backups } = result;
+  if (result.cancelled) mainLog.record("housekeeping", "cancelled during desk activity");
   mainLog.record(
     "prune:run",
     `sessions=${sessions.length} keep=${keep.length} trees_before=${before.trees} removed=${pruned.removed.length} kept=${pruned.kept.length} trees_after=${after.trees} over_ceiling=${after.overTrees}`,
@@ -1023,7 +1022,6 @@ function runHousekeeping(sessions: readonly unknown[]) {
     held: pruned.kept.map(({ name, reason }) => ({ name, reason })),
   };
 
-  const backups = sweepAgedStateBackups(userData);
   if (backups.removed.length) {
     mainLog.record("hygiene", `aged state backups removed=${backups.removed.length} bytes=${backups.bytes}`);
   }
@@ -1836,7 +1834,7 @@ app.whenReady().then(async () => {
     const folders = Array.isArray(projectFolders)
       ? projectFolders.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
       : [];
-    return listDeskSkills(folders);
+    return skillReads.read(folders);
   });
 
   ipcMain.handle("desk:export-vendor", (_event, payload: unknown) => {
@@ -1873,16 +1871,17 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("desk:import-skill", (_event, from: unknown) => {
     if (typeof from !== "string" || !from.trim()) return { ok: false, message: "Pick a skill folder." };
+    skillReads.invalidate();
     return importSkillFromPath(from);
   });
 
-  ipcMain.handle("desk:read-skill", (_event, query: unknown, projectFolders: unknown) => {
+  ipcMain.handle("desk:read-skill", async (_event, query: unknown, projectFolders: unknown) => {
     if (typeof query !== "string" || !query.trim()) return { ok: false, message: "Skill name is required." };
     const folders = Array.isArray(projectFolders)
       ? projectFolders.filter((item): item is string => typeof item === "string")
       : [];
     try {
-      return { ok: true, skill: readDeskSkill(query, folders) };
+      return { ok: true, skill: await runDeskJob(deskJobEntry, { type: "readSkill", query, folders, home: os.homedir(), shipped: resolveShippedWorkhorseSkills(), }) };
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) };
     }
@@ -1890,6 +1889,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("desk:delete-skill", (_event, dir: unknown) => {
     if (typeof dir !== "string" || !dir.trim()) return { ok: false, message: "Skill folder is required." };
+    skillReads.invalidate();
     return deleteDeskSkill(dir);
   });
 
@@ -1901,6 +1901,7 @@ app.whenReady().then(async () => {
     ) {
       return { ok: false, message: "Push needs a skill folder and Grok, Codex, Claude, or Cursor." };
     }
+    skillReads.invalidate();
     return pushSkillToVendor({
       dir: record.dir,
       name: typeof record.name === "string" ? record.name : undefined,
@@ -1908,7 +1909,12 @@ app.whenReady().then(async () => {
     });
   });
 
-  ipcMain.handle("drop:list", (_event, paths: unknown) => withPerfCause("drop:list", () => listDropBatch(paths)));
+  ipcMain.handle("drop:list", (_event, paths: unknown) => {
+    const selected = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === "string") : [];
+    const run = selectionQueue.then(() => runDeskJob(deskJobEntry, { type: "selection", paths: selected }));
+    selectionQueue = run.then(() => undefined, () => undefined);
+    return run;
+  });
 
   ipcMain.handle("file:pick", async () => {
     const result = await dialog.showOpenDialog({
@@ -2271,13 +2277,13 @@ app.whenReady().then(async () => {
       return { ok: false, message: "Invalid worktree request." };
     }
     const record = raw as Partial<EnsureWorktreeInput>;
-    return ensureManagedWorktree(
+    return sweepGuard.open(() => ensureManagedWorktree(
       {
         sessionId: typeof record.sessionId === "string" ? record.sessionId : "",
         root: typeof record.root === "string" ? record.root : "",
       },
       path.join(app.getPath("userData"), "worktrees"),
-    );
+    ));
   });
 
   /*
@@ -2299,6 +2305,7 @@ app.whenReady().then(async () => {
   ipcMain.handle("state:load", () => {
     const load = readStateWithSource();
     const loaded = load.state;
+    sweepGuard.cancel();
     residentDesk = loaded;
     liveSettings = normalizeSettings(loaded.settings);
     liveSettingsLoaded = true;
@@ -2383,6 +2390,7 @@ app.whenReady().then(async () => {
     // what it sent and ships the whole desk next.
     if (merged.refuse) return { written: false, reset: true };
     state = merged.state;
+    sweepGuard.cancel();
     residentDesk = state;
     const saved = (state as { sessions?: unknown }).sessions;
     if ("settings" in state) {
@@ -3527,6 +3535,7 @@ app.on("before-quit", (event) => {
   // through, and so does a second Cmd-Q while the first drain is still going.
   if (quitDrained) return;
   quitDrained = true;
+  sweepGuard.cancel();
   stopMacDictation();
   learningCloser?.pause();
   learningCloser?.close();

@@ -90,9 +90,13 @@ test("state:load routes the sweep through that decision and logs the skip", () =
   );
   const scheduled = main.indexOf("function scheduleHousekeeping");
   // The call may pass options (the resumable set); the rule is where it sits.
-  const pruneCall = main.indexOf("pruneOrphanWorktrees(root, keep");
-  assert.ok(scheduled > 0 && pruneCall > scheduled, "the only prune call must be the one the timer reaches");
-  assert.equal(main.split("pruneOrphanWorktrees(").length - 1, 1, "exactly one call site, and the timer owns it");
+  const worker = fs.readFileSync(new URL("../electron/desk-jobs.ts", import.meta.url), "utf8");
+  const submit = main.indexOf('type: "maintenance", userData, keep, resumable, stop');
+  assert.ok(scheduled > 0 && submit > scheduled);
+  assert.equal(main.split('type: "maintenance"').length - 1, 1);
+  assert.doesNotMatch(main, /pruneOrphanWorktrees\(/);
+  assert.match(worker, /pruneOrphanWorktrees\(root, keep, [\s\S]*?cleanOnly: true/);
+  assert.equal(worker.split("pruneOrphanWorktrees(").length - 1, 1);
   assert.match(main, /const load = readStateWithSource\(\)/, "the handler must read the source, not just the state");
 });
 

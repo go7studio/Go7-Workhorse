@@ -1122,7 +1122,7 @@ test("the boot sweep does not take the named backup, and Lane 0's gates stay", (
     assert.match(hygiene, /STATE_TEMP_MIN_AGE_MS/, "Lane 0's one-hour temp gate");
     const main = source("electron", "main.ts");
     assert.match(main, /if \(isPrimaryInstance && !isMcpHelper\) \{/, "Lane 0 put the boot sweep below the lock");
-    assert.match(main, /sweepAgedStateBackups\(userData\)/);
+    assert.match(source("electron", "desk-jobs.ts"), /sweepAgedStateBackups\(userData\)/);
     assert.match(main, /function runHousekeeping/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

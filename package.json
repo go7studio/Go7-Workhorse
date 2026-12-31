@@ -100,6 +100,7 @@
     "productName": "Go7 Workhorse",
     "copyright": "Copyright © 2026 Go7 Studio",
     "asar": true,
+    "asarUnpack": ["dist-electron/desk-jobs.mjs"],
     "afterPack": "scripts/after-pack.cjs",
     "afterSign": "scripts/after-sign.cjs",
     "directories": {

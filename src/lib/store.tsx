@@ -11240,9 +11240,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [linkedFolderKey, projectFolders, applyMissingFolders]);
 
+  const skillRequest = useRef(0);
   const listDeskSkills = useCallback(async () => {
     if (!window.workhorse?.listDeskSkills) return deskSkillsRef.current;
-    const rows = await window.workhorse.listDeskSkills(projectFolders());
+    const request = ++skillRequest.current;
+    const folders = projectFolders();
+    const rows = await window.workhorse.listDeskSkills(folders);
+    if (request !== skillRequest.current || JSON.stringify(projectFolders()) !== JSON.stringify(folders)) {
+      return deskSkillsRef.current;
+    }
     if (sameDeskSkills(deskSkillsRef.current, rows)) return deskSkillsRef.current;
     deskSkillsRef.current = rows;
     setDeskSkills(rows);
@@ -11255,8 +11261,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready) return;
-    void listDeskSkills();
-  }, [ready, listDeskSkills]);
+    void listDeskSkills().catch(() => { /* Keep the last catalog. Settings offers a retry. */ });
+  }, [ready, listDeskSkills, linkedFolderKey]);
 
   const massSendVendor = useCallback(
     async (

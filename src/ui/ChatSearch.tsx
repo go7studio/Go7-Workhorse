@@ -2,10 +2,11 @@ import { LOOKUP, useDeskCheck } from "../lib/desk-check";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { HistorySearch } from "../lib/history-search";
 import { requestSearchLanding } from "../lib/search-landing";
-import type { ChatSearchResult } from "../lib/search";
+import { visibleHeaders, type ChatSearchResult } from "../lib/search";
+import { combineOlder, type OlderResults } from "../lib/older-search";
 import { useStoreReader, useStoreSelector } from "../lib/store";
 
-type Results = { query: string; rows: ChatSearchResult[]; mode: "worker" | "fallback" };
+type Results = { query: string; rows: ChatSearchResult[]; mode: "worker" | "fallback"; older: number };
 
 /** Subscribe to message changes only while search is open. A stream can
  * schedule another refresh but cannot starve the current query. */
@@ -30,7 +31,8 @@ function Lookup({ query, update }: { query: string; update: (value: Results) => 
       const { sessions, projects } = read();
       index.find({ sessions, projects }, query, (rows, mode) => {
         running = false;
-        update({ query, rows, mode });
+        const older = sessions.filter(s => !s.hidden && !s.linkBridge && s.transcriptOffloaded).length;
+        update({ query, rows, mode, older });
         if (changed) { scheduled = true; timer = setTimeout(run, 180); }
       });
     };
@@ -59,14 +61,44 @@ export const ChatSearch = memo(function ChatSearch() {
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const query = value.trim();
-  const current = result?.query === query ? result : undefined;
+  const [archive, setArchive] = useState<{ query: string; result?: OlderResults | null }>();
+  const sequence = useRef(0);
+  const previous = archive?.query === query ? archive : undefined;
+  useEffect(() => {
+    setArchive(undefined);
+    return () => {
+      sequence.current++;
+      if (pending.current) void window.workhorse?.searchOlder?.("", []).catch(() => {});
+      pending.current = false;
+    };
+  }, [query]);
+  const pending = useRef(false);
+  const searchOlder = () => {
+    if (pending.current || !window.workhorse?.searchOlder) return;
+    const ids = read().sessions.filter(s => !s.hidden && !s.linkBridge && s.transcriptOffloaded).map(s => s.id);
+    const request = ++sequence.current;
+    pending.current = true;
+    setArchive({ query });
+    void window.workhorse.searchOlder(query, ids).catch(() => null).then(response => {
+      if (request !== sequence.current) return;
+      pending.current = false;
+      setArchive({ query, result: response });
+    });
+  };
+  let current = result?.query === query ? result : undefined;
+  if (current && previous?.result) {
+    const { sessions, projects } = read();
+    const chats = sessions.filter(session => session.transcriptOffloaded);
+    const visible = new Map(Array.from(visibleHeaders(chats, projects), ({ meta }) => [meta.id, meta] as const));
+    current = { ...current, rows: combineOlder(current.rows, previous.result.hits, visible) };
+  }
   const clear = useCallback(() => { setValue(""); setResult(undefined); }, []);
   const choose = useCallback((row: ChatSearchResult) => {
     const store = read();
     const chat = store.sessions.find(s => s.id === row.sessionId && !s.hidden && !s.linkBridge);
     if (!chat) return;
     if (row.messageId) {
-      if (!chat.messages.some(m => m.id === row.messageId)) return;
+      if (!chat.transcriptOffloaded && !chat.messages.some(m => m.id === row.messageId)) return;
       requestSearchLanding(chat.id, row.messageId);
     }
     store.selectSession(chat.id);
@@ -95,7 +127,7 @@ export const ChatSearch = memo(function ChatSearch() {
           onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (event.key === "Escape" && value) clear();
-            else if (event.key === "ArrowDown" && current?.rows.length) list.current?.querySelector("button")?.focus();
+            else if (event.key === "ArrowDown" && current?.rows.length) list.current?.querySelector("button[data-result]")?.focus();
             else if (event.key === "Enter" && current?.rows[0]) choose(current.rows[0]);
             else return;
             event.preventDefault();
@@ -123,14 +155,28 @@ export const ChatSearch = memo(function ChatSearch() {
             event.stopPropagation();
           }}>
           <Lookup query={query} update={setResult} />
+          {!!current?.older && (
+            previous?.result ? (
+              <p className="row-meta" role="status">{previous.result.unavailable
+                ? "Older history unavailable in " + previous.result.unavailable + " chats."
+                : "Older history included."}</p>
+            ) : (
+              <button type="button" disabled={!!previous && previous.result === undefined} onClick={searchOlder}>
+                {previous ? previous.result === null ? "Retry older history" : "Searching older history…"
+                  : "Include older history (" + current.older + ")"}
+              </button>
+            )
+          )}
           {current?.rows.length ? current.rows.map(row => (
-            <button key={JSON.stringify([row.sessionId, row.messageId])}
+            <button data-result key={JSON.stringify([row.sessionId, row.messageId])}
               type="button" onClick={() => choose(row)}>
               <strong>{row.title}</strong>
               <span>{row.project} / {row.provider}</span>
               <em>{row.snippet}</em>
             </button>
-          )) : <p className="row-meta" role="status">{current ? "No chat or message matches." : "Searching…"}</p>}
+          )) : <p className="row-meta" role="status">{!current || (previous && previous.result === undefined) ? "Searching…"
+              : current.older && (!previous?.result || previous.result.unavailable)
+                ? "No matches in the history searched." : "No chat or message matches."}</p>}
         </div>
       )}
     </>

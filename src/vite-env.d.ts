@@ -236,6 +236,7 @@ type WorkhorseBridge = {
   /** One routing:decision line in main.log. Optional, like every other bridge method. */
   recordRoutingDecision?: (detail: string) => Promise<void>;
   /** Optional, like every other bridge method: an older shell simply shows the prose. */
+  searchOlder?: (query: string, ids: string[]) => Promise<import("./lib/older-search").OlderResults | null>;
   loadTranscript?: (sessionId: string) => Promise<import("./lib/transcript-sidecar").TranscriptSidecar | null>;
   saveComposerDrafts?: (drafts: Record<string, { text?: string; images?: import("./lib/types").ChatImage[] }>) => Promise<void>;
   syncJobs?: (sessions: import("./lib/types").Session[]) => Promise<import("../electron/job-engine").DurableJobEvent[]>;

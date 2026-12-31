@@ -2319,6 +2319,22 @@ app.whenReady().then(async () => {
    * back; the chat already holds its prose, and the renderer merges the two
    * halves with the same function this process does.
    */
+  let searchStop: Int32Array | undefined;
+  let searchQueue = Promise.resolve();
+  ipcMain.handle("transcript:lookup", (event, query: unknown, ids: unknown) => {
+    if (!fromDesk(event)) return null;
+    if (searchStop) Atomics.store(searchStop, 0, 1);
+    if (typeof query !== "string" || !query.trim() || !Array.isArray(ids) ||
+        !ids.length || !ids.every(id => typeof id === "string" && id.length > 0)) return null;
+    const stop = searchStop = new Int32Array(new SharedArrayBuffer(4));
+    const task = searchQueue.then(async () => {
+      if (Atomics.load(stop, 0)) return null;
+      return runDeskJob(deskJobEntry, { type: "older", userData: app.getPath("userData"), ids, query, stop });
+    });
+    searchQueue = task.then(() => {}, () => {});
+    return task;
+  });
+
   ipcMain.handle("transcript:load", (_event, sessionId: unknown) => {
     if (typeof sessionId !== "string" || !sessionId.trim()) return null;
     return withPerfCause("transcript:load", () =>

@@ -10,12 +10,14 @@ export type MeterJob =
   | { type: "cursorLedger"; startDate?: number; endDate?: number };
 
 export type DeskJob =
+  | { type: "older"; userData: string; ids: string[]; query: string; stop: Int32Array }
   | { type: "selection"; paths: string[] }
   | { type: "readSkill"; query: string; folders: string[]; home: string; shipped?: string }
   | { type: "skills"; folders: string[]; home: string; shipped?: string }
   | { type: "maintenance"; userData: string; keep: string[]; resumable: string[]; stop: Int32Array };
 
 type Results = {
+  older: import("../src/lib/older-search").OlderResults | null;
   claudePlan: Awaited<ReturnType<typeof import("./claude-plan").fetchClaudePlanUsage>> | null;
   cursorPlan: Awaited<ReturnType<typeof import("./cursor-plan").fetchCursorPlanUsage>> | null;
   cursorLedger: Awaited<ReturnType<typeof import("./cursor-plan").fetchCursorLedgerEvents>> | null;

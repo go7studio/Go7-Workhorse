@@ -193,6 +193,8 @@ contextBridge.exposeInMainWorld("workhorse", {
   /** One routing:decision line in the desk's own main.log. Identities and numbers only. */
   recordRoutingDecision: (detail: string) => ipcRenderer.invoke("routing:record-decision", detail),
   /** A finished worker's offloaded thinking and tool rows, each with the seat it held. */
+  searchOlder: (query: string, ids: string[]) =>
+    ipcRenderer.invoke("transcript:lookup", query, ids) as Promise<import("../src/lib/older-search").OlderResults | null>,
   loadTranscript: (sessionId: string) =>
     ipcRenderer.invoke("transcript:load", sessionId) as Promise<
       import("../src/lib/transcript-sidecar").TranscriptSidecar | null

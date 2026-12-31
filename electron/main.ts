@@ -116,6 +116,7 @@ import {
   stopTrackedProcessGroups,
 } from "./process-registry";
 import { RuntimeLeases, type RuntimeAction } from "./runtime-leases";
+import { sampleStartup } from "./startup-samples";
 import { clearPerfCause, setPerfBackgrounded, setPerfCause, perfTraceEnabled, stallThresholdMs, startPerfHeartbeat, withPerfCause } from "./perf-heartbeat";
 import { offloadStateTranscripts, readTranscriptSidecar, repairRetiredSidecars, transcriptSidecarPath } from "./transcript-store";
 import { createHotDeskMemory, mergeDeskSave, prepareDeskSaveText, type HotDeskMemory } from "./hot-desk-save";
@@ -316,6 +317,12 @@ const traceSync = !isMcpHelper && perfTraceEnabled()
       mainLog.record("perf:sync", `step=${name} ms=${ms.toFixed(1)} uptime=${Math.round(process.uptime() * 1000)}`);
     }
   : undefined;
+
+if (traceSync && runtimeIdentity.install === "development" && isInstalledDevExe() &&
+    process.env.WORKHORSE_SAMPLE_STARTUP === "1") {
+  void sampleStartup(import.meta.url, message => mainLog.record("perf:startup", message));
+}
+delete process.env.WORKHORSE_SAMPLE_STARTUP;
 
 function bootStep<T>(name: string, run: () => T): T {
   if (!traceSync) return run();
@@ -1101,6 +1108,21 @@ function syncPerfBackgrounded(): void {
   );
 }
 
+let archiveScheduled = false;
+function scheduleWorkerArchive() {
+  if (archiveScheduled) return;
+  archiveScheduled = true;
+  const timer = setTimeout(() => {
+    void bootStep("archive", () => archiveWorkhorseWorkerThreads())
+      .then((result) => {
+        if (result.archived > 0) console.info(`Archived ${result.archived} Workhorse Codex worker logs.`);
+      })
+      .catch((error) => console.warn("Workhorse Codex worker cleanup failed", error));
+  }, 10_000);
+  timer.unref();
+  disposeAtQuit("worker-archive", () => clearTimeout(timer));
+}
+
 function createWindow() {
   const dark = nativeTheme.shouldUseDarkColors;
   const development = isInstalledDevExe();
@@ -1141,6 +1163,9 @@ function createWindow() {
     else win.show();
     syncPerfBackgrounded();
     traceSync?.("boot:ready-to-show", 0);
+    // Listing old worker threads starts a vendor CLI. Keep it off the path
+    // to the first usable chat, and skip it entirely for short launches.
+    scheduleWorkerArchive();
   });
   if (development && runtimeIdentity.install === "development") {
     const session = devRecording(win, devCaptureDir);
@@ -1286,11 +1311,6 @@ app.whenReady().then(async () => {
   ipcMain.on("workhorse:development", (event) => {
     event.returnValue = isInstalledDevExe();
   });
-  void bootStep("archive", () => archiveWorkhorseWorkerThreads())
-    .then((result) => {
-      if (result.archived > 0) console.info(`Archived ${result.archived} Workhorse Codex worker logs.`);
-    })
-    .catch((error) => console.warn("Workhorse Codex worker cleanup failed", error));
   if (process.platform === "win32") {
     app.setAppUserModelId(windowsAppUserModelId);
   }

@@ -98,7 +98,7 @@ function Select-TestChat($Chat) {
   $reply = Invoke-DeskAction @{ action='select-chat'; chat=$Chat; name='fast' }
   $state = Read-TabState
   if ($state.session -ne $reply.sessionId -or $null -eq $reply.samples[0].gap) { throw 'Chat did not render.' }
-  if ($reply.sessionId -ne $Chat -and $Chat -eq $initial.session) { throw 'Original chat could not be restored.' }
+  if ($reply.sessionId -cne $Chat) { throw 'The selected chat is not the requested ID.' }
   $steps.Add([ordered]@{
     action='switch'; cycle=$cycle; count=$state.pages.Count; gap=$reply.samples[0].gap
     landed=$reply.settled; roundTripMs=[math]::Round($clock.Elapsed.TotalMilliseconds-$start,2)
@@ -108,6 +108,15 @@ function Select-TestChat($Chat) {
 
 $initial = Read-TabState
 if ($initial.pages.Count -or $initial.rendered -or !$initial.session) { throw 'Select an idle chat with no tabs open.' }
+if ($OtherChat) {
+  $reply = Invoke-RestMethod -Uri "$($record.url)/link/chats" -TimeoutSec 8 -MaximumRedirection 0 -Headers @{
+    Authorization = "Bearer $($record.token)"
+  }
+  $idle = @(($reply.text | ConvertFrom-Json).sessions | Where-Object { !$_.archivedAt -and $_.status -eq 'idle' })
+  if ($OtherChat -ceq $initial.session -or $OtherChat -cnotin $idle.id -or $initial.session -cnotin $idle.id) {
+    throw 'Choose two distinct idle, unarchived chat IDs.'
+  }
+}
 $cycle = 0
 $passed = $false
 $switched = $false

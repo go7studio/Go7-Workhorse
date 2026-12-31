@@ -91,15 +91,11 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export function isEditableKeyTarget(el: EventTarget | null): boolean {
-  if (!(el instanceof Element)) return false;
-  if (el instanceof HTMLElement && el.isContentEditable) return true;
-  // Document capture runs before the control. In particular Space belongs
-  // to the focused button, checkbox, disclosure or tab.
-  return Boolean(el.closest(
-    "button, a[href], summary, input, textarea, select, [contenteditable='true'], [data-keep-keys], " +
-    ".terminal-pane, [role='dialog'], [role='menu'], [role='tab'], [role='button']",
-  ));
+export function keepsComposerKey(el: Pick<Element, "closest">, key: string): boolean {
+  if (el.closest("input, textarea, select, [contenteditable='true'], [data-keep-keys], " +
+    ".terminal-pane, [role='dialog'], [role='menu']")) return true;
+  // Document capture runs first. Preserve Space activation and normal type-to-focus after chat selection.
+  return key === " " && Boolean(el.closest("button, a[href], summary, [role='tab'], [role='button']"));
 }
 
 export function isComposerTypeToFocus(event: {
@@ -603,7 +599,8 @@ export const Composer = memo(function Composer({
     if (!sessionId) return;
     const onKey = (event: KeyboardEvent) => {
       if (!isComposerTypeToFocus(event) || event.defaultPrevented) return;
-      if (isEditableKeyTarget(event.target)) return;
+      if (event.target instanceof HTMLElement && event.target.isContentEditable) return;
+      if (event.target instanceof Element && keepsComposerKey(event.target, event.key)) return;
       const el = field.current;
       if (!el || event.target === el) return;
       event.preventDefault();

@@ -187,7 +187,7 @@ import { citedAbsolutePaths, editSearchRoots, fileFolderFromPath, formatEditWhen
 import { autoTitleForSend, isWorkhorseInstructionTitle, looksLikeIntentTitle, looksLikePing, looksLikePromptSlice, suggestedTitleForSession, titleAcceptsVendor, titleFromIntent, titleFromPrompt, titleNeedsUpgrade } from "../src/lib/titles";
 import { isVendorRateLimitError, vendorFailedMessage } from "../src/lib/vendor-bridge";
 import { BROWSER_PANE, clampPaneWidth, FILE_PANE, SIDEBAR_PANE, THREAD_PANE, WORKSHOP_PANE } from "../src/lib/pane";
-import { composerMaxHeightPx, fitComposerField, isComposerTypeToFocus, pinComposerInput } from "../src/ui/Composer";
+import { composerMaxHeightPx, fitComposerField, isComposerTypeToFocus, keepsComposerKey, pinComposerInput } from "../src/ui/Composer";
 import { selectSurface, titlebarLabel } from "../src/lib/surface";
 import {
   applyCut,
@@ -3494,6 +3494,16 @@ test("intent titles reduce pings and filler without calling a model", () => {
 });
 
 test("typing outside an input focuses the composer", () => {
+  const target = (selector: string) => ({
+    closest: (list: string) => list.split(", ").includes(selector) ? {} : null,
+  } as Pick<Element, "closest">);
+  for (const key of [" ", "/", "h"]) {
+    for (const selector of ["input", "textarea", "select", "[role='dialog']", "[role='menu']"]) {
+      assert.equal(keepsComposerKey(target(selector), key), true);
+    }
+    assert.equal(keepsComposerKey(target("button"), key), key === " ");
+    assert.equal(keepsComposerKey(target("div"), key), false);
+  }
   assert.equal(isComposerTypeToFocus({ key: "h", ctrlKey: false, metaKey: false, altKey: false }), true);
   assert.equal(isComposerTypeToFocus({ key: "/", ctrlKey: false, metaKey: false, altKey: false }), true);
   assert.equal(isComposerTypeToFocus({ key: " ", ctrlKey: false, metaKey: false, altKey: false }), true);

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, symlinkS
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { exportVendorBundle, importSkillFromPath, listDeskSkills, pushSkillToVendor, readDeskSkill, resolveShippedWorkhorseSkills, seedWorkhorseSkills } from "../electron/desk-export-host";
 import { chatExportFiles, defaultExportRoot, sessionToMarkdown, slugTitle } from "../src/lib/desk-export";
 import { commandsForSession } from "../src/lib/commands";
@@ -12,6 +12,17 @@ import { suggestDeskSkills, withSkillDiscoveryHint } from "../src/lib/skill-sugg
 import { deleteDeskSkill } from "../electron/desk-export-host";
 import { isSettingsSection } from "../src/lib/settings";
 import type { Session } from "../src/lib/types";
+
+// These fixtures build isolated vendor folders under the injected home.
+const overrides = ["GROK_HOME", "CODEX_HOME", "CLAUDE_HOME", "CLAUDE_CONFIG_DIR"] as const;
+const savedHomes = new Map(overrides.map(key => [key, process.env[key]]));
+before(() => { for (const key of overrides) delete process.env[key]; });
+after(() => {
+  for (const [key, value] of savedHomes) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 

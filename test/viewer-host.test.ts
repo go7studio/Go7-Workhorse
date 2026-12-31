@@ -48,7 +48,7 @@ test("preview annotation IO is bounded, validates its chat, and preserves unread
   } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
 });
 
-test("preview storage refuses directory and file symlink escapes", (t) => {
+test("preview storage refuses directory symlink escapes", (t) => {
   const f = fixture();
   try {
     const external = path.join(f.directory, "outside");
@@ -58,19 +58,34 @@ test("preview storage refuses directory and file symlink escapes", (t) => {
     catch (error) { if ((error as NodeJS.ErrnoException).code === "EPERM") { t.skip("symlinks require permission on this Windows host"); return; } throw error; }
     assert.throws(() => store.save("chat", []), /symlinks/);
     assert.throws(() => store.load("chat"), /symlinks/);
-    fs.unlinkSync(path.join(f.userData, "viewer-annotations"));
+    fs.symlinkSync(external, path.join(f.project, ".workhorse"), process.platform === "win32" ? "junction" : "dir");
+    assert.throws(() => resolveViewerWatchFolder(f.state, "chat", path.join(f.project, ".workhorse", "preview")), /outside/);
+  } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
+});
+
+test("preview storage refuses file symlink escapes", (t) => {
+  const f = fixture();
+  try {
+    const external = path.join(f.directory, "outside");
+    fs.mkdirSync(external);
+    const store = createViewerAnnotationStore(f.userData);
     fs.mkdirSync(path.join(f.userData, "viewer-annotations"));
     const outside = path.join(external, "private.json");
     fs.writeFileSync(outside, "private fixture");
-    fs.symlinkSync(outside, path.join(f.userData, "viewer-annotations", "chat.json"));
+    try {
+      fs.symlinkSync(outside, path.join(f.userData, "viewer-annotations", "chat.json"));
+    } catch (error) {
+      // Windows directory junctions can work even when file symlinks are unavailable.
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+      t.skip("file symlinks require permission on this Windows host");
+      return;
+    }
     assert.throws(() => store.load("chat"), /regular file/);
     assert.throws(() => store.save("chat", []), /regular file/);
     assert.equal(fs.readFileSync(outside, "utf8"), "private fixture");
     const assetLink = path.join(f.project, "escaped.glb");
     fs.symlinkSync(outside, assetLink);
     assert.throws(() => resolveViewerAsset(f.state, "chat", assetLink), /outside/);
-    fs.symlinkSync(external, path.join(f.project, ".workhorse"), process.platform === "win32" ? "junction" : "dir");
-    assert.throws(() => resolveViewerWatchFolder(f.state, "chat", path.join(f.project, ".workhorse", "preview")), /outside/);
   } finally { fs.rmSync(f.directory, { recursive: true, force: true }); }
 });
 

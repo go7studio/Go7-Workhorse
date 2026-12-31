@@ -1904,8 +1904,8 @@ fd2872c1c4ba  .workshop-rail.is-browser.is-closing
 b703dc3b8817  @keyframes browser-pane-out
 d50ca3ac0cb0  @media (prefers-reduced-motion: reduce) { .workshop-rail.is-browser.is-closing
 d08a4a64563e  .pane-tabbar
-f872ef486df8  .pane-tabs
-03f0ccc42d12  .pane-tab
+aead6b518843  .pane-tabs
+0c206712ca8f  .pane-tab
 6d21ea3019d4  .pane-tab.is-active
 c1c893edce8d  .pane-tab button
 44b22d5dac9a  .pane-tab button[role="tab"]

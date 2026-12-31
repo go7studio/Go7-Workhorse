@@ -33,6 +33,10 @@ function fixtureState(initial) {
   }];
 }
 
+function fixtureRef(value) {
+  return fixtureState(() => ({ current: value }))[0];
+}
+
 let effects;
 function fixtureEffect(effect, deps) {
   effects.push({ effect, deps });
@@ -81,6 +85,7 @@ export async function loadControls(watch) {
           const keep = [], inject = [];
           for (const name of names.split(",").map(item => item.trim()).filter(Boolean)) {
             if (name === "useState") inject.push("const useState = globalThis.__deskFixture.fixtureState;");
+            else if (name === "useRef") inject.push("const useRef = globalThis.__deskFixture.fixtureRef;");
             else if (name === "useEffect") inject.push("const useEffect = globalThis.__deskFixture.fixtureEffect;");
             else keep.push(name);
           }
@@ -92,7 +97,7 @@ export async function loadControls(watch) {
       return { format: "module", shortCircuit: true, source };
     },
   });
-  globalThis.__deskFixture = { runtime, Fragment, fixtureState, fixtureEffect };
+  globalThis.__deskFixture = { runtime, Fragment, fixtureState, fixtureEffect, fixtureRef };
   try {
     const loaded = {};
     for (const url of urls.keys()) Object.assign(loaded, await import(url));

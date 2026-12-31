@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { check, effectFor, find, fixture, loadControls, render, results, scenario } from "./control-runtime.mjs";
 
-const { SessionSetup, Settings, WorkshopBlock } = await loadControls(["src/ui/SessionSetup.tsx","src/ui/Settings.tsx","src/ui/ComputerSeatCard.tsx","src/ui/SkillsPane.tsx","src/ui/WorkshopBlock.tsx","src/ui/UsagePane.tsx","src/ui/WatchPane.tsx","src/ui/RoutingPane.tsx","src/ui/LearningPane.tsx","src/ui/BotKnowledgePane.tsx","src/ui/RuntimePanel.tsx"]);
+const { SessionSetup, Settings, WorkshopBlock, ApiToolsPane, McpServersPane, LocalComputeBlock } = await loadControls(["src/ui/SessionSetup.tsx","src/ui/Settings.tsx","src/ui/ComputerSeatCard.tsx","src/ui/SkillsPane.tsx","src/ui/WorkshopBlock.tsx","src/ui/UsagePane.tsx","src/ui/WatchPane.tsx","src/ui/RoutingPane.tsx","src/ui/LearningPane.tsx","src/ui/BotKnowledgePane.tsx","src/ui/RuntimePanel.tsx","src/ui/ApiToolsPane.tsx","src/ui/McpServersPane.tsx","src/ui/LocalComputeBlock.tsx"]);
 const { desk, record, calls } = fixture();
 const events = [
   "setUsageRange", "setUsagePlanWindow", "closeUsage", "closeSettings", "setSettingsSection", "setTheme", "updateProfile", "setRetentionDays",
@@ -112,7 +112,7 @@ for (const [word, mode] of Object.entries(policy)) dispatch(text(llms, word), "s
 for (const [word, sandbox] of Object.entries(sandboxes)) dispatch(text(llms, word), "setDeskAccess", [{ sandbox }]);
 for (const word of ["On", "Off"]) dispatch(find(llms, row => row.text === word && row.props.role === "radio"), "setComputerDefault", [word.toLowerCase()]);
 for (const word of ["Ask each chat", "All chats"]) dispatch(text(llms, word), "setChromeAlways", [word === "All chats"]);
-dispatch(text(llms, "Recheck"), "refreshAgentRuntimes");
+dispatch(find(llms, r => r.text === "Recheck" && r.id.includes("/Settings.tsx")), "refreshAgentRuntimes");
 for (const [value, patch] of [["project:p", { inboundProjectId: "p" }], ["chat", { inboundSessionId: "chat" }], ["", {}]]) {
   dispatch(label(llms, "Inbound parent"), "updateAgentSystems", [patch], value);
 }
@@ -280,6 +280,236 @@ await scenario(async () => {
     assert.deepEqual(calls[1], ["enableHere", "chat", ["example"]]);
   });
 });
+
+
+// Repaint controlled inputs after every edit. Save is checked independently
+// so changing the field and then dropping it from the payload fails.
+function field(view, placeholder) {
+  return find(view, r => r.props.placeholder === placeholder);
+}
+const tick = () => new Promise(resolve => setImmediate(resolve));
+function edit(renderForm, pick, value) {
+  const row = pick(renderForm());
+  const key = typeof value === "boolean" ? "checked" : "value";
+  assert.ok(!row.props.disabled);
+  row.props.onChange({ target: { [key]: value } });
+  check(row, "reads back edited " + key, () => assert.equal(pick(renderForm()).props[key], value));
+}
+function openForm(view, name, read, expected) {
+  const row = text(view, name);
+  row.props.onClick();
+  check(row, "shows " + expected, () => assert.ok(text(read(), expected)));
+}
+const checksIn = view => view.rows.filter(r => r.props.type === "checkbox");
+const form = component => () => render(desk, component);
+await scenario(async () => {
+  const view = form(McpServersPane);
+  desk.setMcpServers = record("servers", Promise.resolve());
+  openForm(view(), "Add server", view, "Save");
+  const save = text(view(), "Save");
+  calls.length = 0;
+  save.props.onClick();
+  check(save, "requires name and command", () => {
+    assert.deepEqual(calls, []);
+    assert.match(view().html, /Name and command are required/);
+  });
+  edit(view, v => field(v, "codebase-memory"), "test-server");
+  edit(view, v => field(v, "codebase-memory-mcp"), "fixture-command");
+  edit(view, v => find(v, r => r.tag === "textarea" && !r.props.placeholder), "one\ntwo");
+  edit(view, v => checksIn(v)[1], true);
+  edit(view, v => field(v, "GITHUB_TOKEN=…"), "not an entry");
+  text(view(), "Save").props.onClick();
+  assert.deepEqual(calls, []);
+  assert.match(view().html, /NAME=value/);
+  edit(view, v => field(v, "GITHUB_TOKEN=…"), "FIXTURE=one=two");
+  text(view(), "Save").props.onClick();
+  await tick();
+  const [name, [server]] = calls[0];
+  check(save, "saves exact arguments and one runtime", () => {
+    assert.equal(name, "servers");
+    assert.equal(server.command, "fixture-command");
+    assert.deepEqual(server.args, ["one", "two"]);
+    assert.deepEqual(server.env, { FIXTURE: "one=two" });
+    assert.equal(server.runtimeIds.length, 1);
+    assert.equal(server.includeTools, undefined);
+  });
+  desk.settings.mcpServers = [server];
+  openForm(view(), "Edit", view, "Cancel");
+  edit(view, v => checksIn(v)[0], true);
+  edit(view, v => checksIn(v).at(-1), false);
+  blocked(checksIn(view())[0]);
+  openForm(view(), "Cancel", view, "Edit");
+  dispatch(text(view(), "Disable"), "servers", [[{ ...server, enabled: false }]]);
+  calls.length = 0;
+  desk.probeMcpServer = record("probeServer", Promise.resolve({ ok: true, message: "Connected", tools: ["sample"] }));
+  dispatch(text(view(), "Test"), "probeServer", ["test-server"]);
+  await tick();
+  edit(view, v => checksIn(v).at(-1), false);
+  edit(view, v => checksIn(v).at(-1), true);
+  openForm(view(), "Cancel", view, "Delete");
+  calls.length = 0;
+  openForm(view(), "Delete", view, "Delete for good");
+  assert.deepEqual(calls, []);
+  dispatch(text(view(), "Delete for good"), "servers", [[]]);
+  desk.settings.mcpServers = [];
+});
+
+await scenario(async () => {
+  const view = form(ApiToolsPane);
+  desk.setApiTools = record("tools", Promise.resolve());
+  desk.testApiTool = record("testTool", Promise.resolve({ ok: false, message: "Fixture offline" }));
+  openForm(view(), "+ Custom API Tool", view, "Back");
+  const save = text(view(), "Save");
+  calls.length = 0;
+  save.props.onClick();
+  assert.deepEqual(calls, []);
+  assert.match(view().html, /Enter a tool name/);
+  for (const [hint, value] of [
+    ["Lovart", "Example API"], ["https://lgw.lovart.ai", "https://example.invalid"],
+    ["Art & image generation API tool", "Fixture only"], ["Paste API key…", "fixture-only"],
+  ]) edit(view, v => field(v, hint), value);
+  edit(view, v => find(v, r => r.tag === "select" && !r.props["aria-label"]), "header");
+  edit(view, v => field(v, "xi-api-key"), "x-example");
+  edit(view, v => checksIn(v)[0], false);
+  edit(view, v => checksIn(v)[1], !checksIn(view())[1].props.checked);
+  for (const [name, value] of [
+    ["Action name", "sample"], ["HTTP method", "GET"], ["Endpoint path", "/sample"],
+    ["Action description", "Fixture"], ["HTTP method", "POST"], ["Default JSON body", "[]"],
+  ]) edit(view, v => label(v, name), value);
+  text(view(), "Save").props.onClick();
+  assert.deepEqual(calls, []);
+  assert.match(view().html, /must be a JSON object/);
+  edit(view, v => label(v, "Default JSON body"), '{"n":2}');
+  edit(view, v => checksIn(v).at(-1), true);
+  const add = text(view(), "Add action");
+  add.props.onClick();
+  const actions = () => view().rows.filter(r => r.label === "Action name");
+  check(add, "adds second endpoint", () => assert.equal(actions().length, 2));
+  const remove = view().rows.filter(r => r.text === "Remove").at(-1);
+  remove.props.onClick();
+  check(remove, "removes just the second endpoint", () => assert.equal(actions().length, 1));
+  const test = text(view(), "Test");
+  test.props.onClick();
+  await tick();
+  check(test, "exposes test failure without discarding edits", () => assert.match(view().html, /Fixture offline/));
+  text(view(), "Save").props.onClick();
+  await tick();
+  const [tool] = calls[1][1];
+  check(save, "saves tested endpoint, scope and body", () => {
+    assert.equal(calls[1][0], "tools");
+    assert.deepEqual(tool, calls[0][1]);
+    assert.equal(tool.actions[0].path, "/sample");
+    assert.equal(tool.actions[0].method, "POST");
+    assert.equal(tool.actions[0].saveBinaryOutput, true);
+    assert.deepEqual(tool.actions[0].defaultBody, { n: 2 });
+    assert.equal(tool.authHeaderName, "x-example");
+    assert.equal(tool.runtimeIds.length, 1);
+  });
+  desk.settings.apiTools = [tool];
+  dispatch(text(view(), "Disable"), "tools", [[{ ...tool, enabled: false }]]);
+  dispatch(text(view(), "Test"), "testTool", [tool]);
+  await tick();
+  openForm(view(), "Edit", view, "Back");
+  openForm(view(), "Back", view, "Edit");
+  calls.length = 0;
+  openForm(view(), "Delete", view, "Delete for good");
+  assert.deepEqual(calls, []);
+  dispatch(text(view(), "Delete for good"), "tools", [[]]);
+  desk.settings.apiTools = [];
+});
+
+await scenario(async () => {
+  const view = form(LocalComputeBlock);
+  desk.settings.localCompute = { version: 1, hosts: [] };
+  desk.updateLocalCompute = record("local");
+  const local = (hosts) => [{ version: 1, hosts, legacyEnvironmentFallback: false }];
+  blocked(text(view(), "Recheck"));
+  openForm(view(), "Add host", view, "Cancel");
+  blocked(text(view(), "Add"));
+  for (const [hint, value] of [
+    ["Render host", "Fixture"], ["render-host", "example"], ["http://127.0.0.1:8788", "http://127.0.0.1:8788"],
+    ["Choose a private token file", "relative.invalid"],
+  ]) edit(view, v => field(v, hint), value);
+  blocked(text(view(), "Add"));
+  const tokenFile = "/fixture/does-not-exist";
+  window.workhorse.pickLocalComputeTokenFile = record("pick", Promise.resolve(tokenFile));
+  dispatch(text(view(), "Choose…"), "pick");
+  await tick();
+  calls.length = 0;
+  const add = text(view(), "Add");
+  add.props.onClick();
+  const host = calls[0][1].hosts[0];
+  check(add, "new host has no permissions by default", () => {
+    assert.equal(calls[0][0], "local");
+    assert.equal(host.id, "example");
+    assert.equal(host.tokenFile, tokenFile);
+    assert.deepEqual(host.allowedCallerRoles, []);
+    assert.deepEqual(host.allowedCapabilities, []);
+    assert.deepEqual(host.allowedContinuations, []);
+  });
+  desk.settings.localCompute.hosts = [host];
+  for (const [word, role] of [["Workhorse", "desk"], ["Connected apps", "external-runtime"], ["Workers", "worker"], ["Auditors", "auditor"]]) {
+    dispatch(text(view(), word), "local", local([{ ...host, allowedCallerRoles: [role] }]));
+  }
+  dispatch(text(view(), "Disable"), "local", local([{ ...host, enabled: false }]));
+  window.workhorse.probeLocalCompute = record("probeHost", Promise.resolve([{
+    hostId: "example", status: "healthy", checkedAt: 1,
+    capabilities: [{ id: "example.read", description: "Sample capability", profileId: "example", outputRoles: [] }],
+  }]));
+  dispatch(text(view(), "Recheck"), "probeHost", [[host]]);
+  await tick();
+  dispatch(label(view(), "Sample capability"), "local", local([{ ...host, allowedCapabilities: ["example.read"] }]));
+  desk.settings.localCompute.hosts = [{ ...host, allowedCapabilities: ["old"] }];
+  dispatch(find(view(), r => r.props.className?.includes("stale")), "local", local([host]));
+  dispatch(text(view(), "Remove"), "local", local([]));
+  desk.settings.localCompute.hosts = [];
+});
+
+await scenario(async () => {
+  const view = form(McpServersPane);
+  const original = { name: "one", command: "fixture-a", args: [] };
+  desk.settings.mcpServers = [original];
+  let resolve;
+  desk.probeMcpServer = () => new Promise(done => { resolve = done; });
+  text(view(), "Test").props.onClick();
+  openForm(view(), "Add server", view, "Cancel");
+  edit(view, v => field(v, "codebase-memory"), "not-saved-yet");
+  resolve({ ok: true, message: "Connected", tools: [] });
+  await tick();
+  assert.equal(field(view(), "codebase-memory").props.value, "not-saved-yet", "late test discarded the form");
+  desk.settings.mcpServers = [];
+});
+
+await scenario(async () => {
+  const view = form(McpServersPane);
+  desk.settings.mcpServers = [{ name: "sample", command: "mock", args: [] }];
+  desk.probeMcpServer = async () => { throw Error("unavailable"); };
+  const test = text(view(), "Test");
+  test.props.onClick();
+  await tick();
+  check(test, "recovers after rejected probe", () => {
+    assert.match(view().html, /test failed/i);
+    assert.ok(!text(view(), "Test").props.disabled);
+  });
+  desk.settings.mcpServers = [];
+});
+await scenario(async () => {
+  const view = form(LocalComputeBlock);
+  desk.settings.localCompute.hosts = [{
+    id: "sample", enabled: true, allowedCallerRoles: [], allowedCapabilities: [], allowedContinuations: [],
+  }];
+  window.workhorse.probeLocalCompute = async () => { throw Error("unavailable"); };
+  const test = text(view(), "Recheck");
+  test.props.onClick();
+  await tick();
+  check(test, "re-enables Recheck after rejection", () => {
+    assert.match(view().html, /check failed/i);
+    assert.ok(!text(view(), "Recheck").props.disabled);
+  });
+  desk.settings.localCompute.hosts = [];
+});
+
+
 
 
 process.stdout.write(JSON.stringify(results()) + "\n");

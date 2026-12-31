@@ -208,6 +208,9 @@ export function ApiToolsPane() {
       setEditor(null);
       setNote(`${config.name} saved.`);
       setNoteOk(true);
+    } catch {
+      setNote("Could not confirm the save. Check your settings and try again.");
+      setNoteOk(false);
     } finally {
       setSaving(false);
     }
@@ -221,6 +224,9 @@ export function ApiToolsPane() {
       const result = await store.testApiTool(tool);
       setNote(result.message);
       setNoteOk(result.ok);
+    } catch {
+      setNote("Test failed. Try again.");
+      setNoteOk(false);
     } finally {
       setTestingId(null);
     }

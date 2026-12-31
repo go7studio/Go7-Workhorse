@@ -1,3 +1,4 @@
+import { collectAudio, discardAudio, finishAudio, releaseTracks, restartDictation, stopRecognition } from "../lib/mic-session";
 import { restorePrompt } from "../lib/send-ownership";
 import { useDeskCheck } from "../lib/desk-check";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -400,6 +401,7 @@ export const Composer = memo(function Composer({
   const [recording, setRecording] = useState(false);
   const [listenStatus, setListenStatus] = useState("");
   const [listenLevel, setListenLevel] = useState(0);
+  const [micChanging, setMicChanging] = useState(false);
   const [micMenuOpen, setMicMenuOpen] = useState(false);
   const [micDevices, setMicDevices] = useState<Array<{ id: string; name: string; default?: boolean }>>([]);
   const [micDeviceName, setMicDeviceName] = useState("");
@@ -774,36 +776,29 @@ export const Composer = memo(function Composer({
     filePicker.current?.click();
   };
 
-  useEffect(() => {
-    micEpoch.current += 1;
-    setAttachNotice("");
-    startingMicRef.current = false;
-    setPlusOpen(false);
-    setSpawnOpen(false);
-    setPreserveVoiceDraft(false);
-    recordingRef.current = false;
+  const pauseDictation = () => {
+    if (!dictationRef.current) return;
     dictationRef.current = false;
-    voiceLockRef.current = beginVoiceDraft("");
-    voiceCaretMovedRef.current = false;
-    setRecording(false);
-    setListenStatus("");
-    setListenLevel(0);
-    void window.workhorse?.micDictateStop?.();
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      /* closed */
-    }
+    void window.workhorse?.micDictateStop?.().catch(() => {});
+  };
+
+  const cancelMic = () => {
+    micEpoch.current += 1;
+    startingMicRef.current = false;
+    recordingRef.current = false;
+    pauseDictation();
+    stopRecognition(recognitionRef.current);
     recognitionRef.current = null;
-    try {
-      recorderRef.current?.stop();
-    } catch {
-      /* closed */
-    }
+    discardAudio(recorderRef.current);
     recorderRef.current = null;
-    streamRef.current?.getTracks().forEach((track) => track.stop());
+    chunksRef.current = [];
+    releaseTracks(streamRef.current);
     streamRef.current = null;
-  }, [sessionId]);
+  };
+
+  // The next chat mounts with new refs. Release this chat's devices *before*
+  // another composer can start using the same native dictation helper.
+  useLayoutEffect(() => cancelMic, [sessionId]);
 
   const openSpawnPicker = () => {
     setPlusOpen(false);
@@ -921,7 +916,7 @@ export const Composer = memo(function Composer({
   };
 
   const releaseMic = () => {
-    streamRef.current?.getTracks().forEach((track) => track.stop());
+    releaseTracks(streamRef.current);
     streamRef.current = null;
   };
 
@@ -967,21 +962,14 @@ export const Composer = memo(function Composer({
       return;
     }
     micEpoch.current += 1;
+    const epoch = micEpoch.current;
+    startingMicRef.current = false;
     recordingRef.current = false;
-    dictationRef.current = false;
+    pauseDictation();
     setRecording(false);
     setListenLevel(0);
-    void window.workhorse?.micDictateStop?.();
-    const rec = recognitionRef.current;
+    stopRecognition(recognitionRef.current);
     recognitionRef.current = null;
-    if (rec) {
-      rec.onend = null;
-      try {
-        rec.stop();
-      } catch {
-        /* already stopped */
-      }
-    }
     const recorder = recorderRef.current;
     recorderRef.current = null;
     const chunks = chunksRef.current;
@@ -992,29 +980,67 @@ export const Composer = memo(function Composer({
     voiceCaretMovedRef.current = false;
     finalSpeechRef.current = "";
     if (sessionId) setComposerDraft(sessionId, current, imagesRef.current, true);
-    if (recorder && recorder.state !== "inactive") {
-      await new Promise<void>((resolve) => {
-        recorder.onstop = () => resolve();
-        try {
-          recorder.stop();
-        } catch {
-          resolve();
-        }
-      });
-    }
+    const finished = recorder ? finishAudio(recorder) : undefined;
     releaseMic();
-    if (chunks.length === 0) return;
+    if (!recorder || !finished) return;
+    const ok = await finished;
+    if (epoch !== micEpoch.current) return;
+    if (!ok) {
+      setListenStatus("Recording did not finish. Try the microphone again.");
+      return;
+    }
     const transcribe = window.workhorse?.micTranscribeLocal;
-    if (!transcribe) return;
-    const blob = new Blob(chunks, { type: recorder?.mimeType || "audio/webm" });
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    const result = await transcribe({
-      audioBase64: bytesToBase64(bytes),
-      mimeType: blob.type || "audio/webm",
-    });
-    if (result.ok && result.text.trim()) {
-      applyVoiceHypothesis(result.text);
-      setPreserveVoiceDraft(true);
+    if (!chunks.length || !transcribe) return;
+    try {
+      const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (epoch !== micEpoch.current) return;
+      const result = await transcribe({
+        audioBase64: bytesToBase64(bytes),
+        mimeType: blob.type,
+      });
+      if (epoch !== micEpoch.current) return;
+      if (result.ok && result.text.trim()) {
+        applyVoiceHypothesis(result.text);
+        setPreserveVoiceDraft(true);
+      } else {
+        setListenStatus("No transcript returned. Try the microphone again.");
+      }
+    } catch {
+      if (epoch === micEpoch.current) setListenStatus("Transcription failed. Try the microphone again.");
+    }
+  };
+
+  const chooseMic = async (device: { id: string; name: string }) => {
+    setMicMenuOpen(false);
+    setMicChanging(true);
+    const epoch = micEpoch.current;
+    const listening = () => epoch === micEpoch.current && dictationRef.current && recordingRef.current;
+    try {
+      const saved = await window.workhorse?.micChooseDevice?.(device.id);
+      if (!saved) {
+        setListenStatus("Could not save the microphone choice.");
+        return;
+      }
+      setMicDeviceId(device.id);
+      setMicDeviceName(device.name);
+      if (!listening()) return;
+      const draft = field.current?.value ?? valueRef.current;
+      valueRef.current = draft;
+      voiceLockRef.current = beginVoiceDraft(draft, field.current?.selectionStart ?? draft.length);
+      voiceCaretMovedRef.current = false;
+      finalSpeechRef.current = "";
+      const failure = await restartDictation(window.workhorse!, device.id, listening);
+      if (failure && listening()) {
+        await stopMic();
+        setListenStatus(failure);
+      }
+    } catch {
+      if (epoch !== micEpoch.current) return;
+      if (listening()) await stopMic();
+      setListenStatus("Could not switch microphones. Try again.");
+    } finally {
+      setMicChanging(false);
     }
   };
 
@@ -1033,7 +1059,7 @@ export const Composer = memo(function Composer({
 
   useEffect(() => {
     return window.workhorse?.onMicDictation?.((event) => {
-      if (!dictationRef.current && !recordingRef.current) return;
+      if (!dictationRef.current) return;
       if (event.type === "ready") {
         if (event.device) setMicDeviceName(event.device);
         if (event.deviceId) setMicDeviceId(event.deviceId);
@@ -1052,13 +1078,10 @@ export const Composer = memo(function Composer({
         return;
       }
       if (event.type === "error") {
-        micEpoch.current += 1;
-        recordingRef.current = false;
-        dictationRef.current = false;
+        cancelMic();
         setRecording(false);
         setListenLevel(0);
         setListenStatus(event.message);
-        void window.workhorse?.micDictateStop?.();
         if (event.openSettings) {
           const fallback = /Win/.test(navigator.platform) ? WINDOWS_SPEECH_PRIVACY_URL : MAC_SPEECH_PRIVACY_URL;
           void window.workhorse?.openExternal?.(event.settingsUrl || fallback);
@@ -1070,6 +1093,7 @@ export const Composer = memo(function Composer({
   const startMic = async () => {
     if (recordingRef.current || startingMicRef.current) return;
     startingMicRef.current = true;
+    micEpoch.current += 1;
     const epoch = micEpoch.current;
     try {
       const access = await window.workhorse?.micRequestAccess?.();
@@ -1093,10 +1117,7 @@ export const Composer = memo(function Composer({
         setListenLevel(0.08);
         dictationRef.current = true;
         const started = await dictate();
-        if (epoch !== micEpoch.current) {
-          if (started.ok) void window.workhorse?.micDictateStop?.();
-          return;
-        }
+        if (epoch !== micEpoch.current) return;
         if (started.ok) {
           recordingRef.current = true;
           setRecording(true);
@@ -1118,7 +1139,7 @@ export const Composer = memo(function Composer({
         return;
       }
       if (epoch !== micEpoch.current) {
-        stream.getTracks().forEach((track) => track.stop());
+        releaseTracks(stream);
         return;
       }
       streamRef.current = stream;
@@ -1135,7 +1156,7 @@ export const Composer = memo(function Composer({
         rec.interimResults = true;
         rec.lang = navigator.language || "en-US";
         rec.onerror = (event) => {
-          if (!recordingRef.current || !osSpeechGaveUp(event.error)) return;
+          if (epoch !== micEpoch.current || !recordingRef.current || !osSpeechGaveUp(event.error)) return;
           const detail =
             event.error === "network"
               ? "The speech service did not answer."
@@ -1170,19 +1191,11 @@ export const Composer = memo(function Composer({
           () => rec.start(),
           async () => {
             recognitionRef.current = null;
-            rec.onend = null;
-            rec.onresult = null;
-            try {
-              rec.stop();
-            } catch {
-              /* start never began */
-            }
+            stopRecognition(rec);
             return resolveGrantedLocalSpeechHost();
           },
         );
-        if (engine === "os") return;
-        recognitionRef.current = null;
-        rec.onend = null;
+        if (epoch !== micEpoch.current || engine === "os") return;
         if (engine !== "local-compute") {
           recordingRef.current = false;
           setRecording(false);
@@ -1196,14 +1209,17 @@ export const Composer = memo(function Composer({
           ? "audio/webm"
           : "";
       const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-      chunksRef.current = [];
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunksRef.current.push(event.data);
-      };
       recorderRef.current = recorder;
+      chunksRef.current = collectAudio(recorder);
       recorder.start(250);
+    } catch {
+      if (epoch !== micEpoch.current) return;
+      cancelMic();
+      setRecording(false);
+      setListenLevel(0);
+      setListenStatus("Could not start recording. Check your microphone and try again.");
     } finally {
-      startingMicRef.current = false;
+      if (epoch === micEpoch.current) startingMicRef.current = false;
     }
   };
 
@@ -2005,6 +2021,7 @@ export const Composer = memo(function Composer({
           <button
             className="composer-mic-device"
             type="button"
+            disabled={micChanging}
             aria-label="Choose microphone"
             aria-haspopup="menu"
             aria-expanded={micMenuOpen}
@@ -2017,13 +2034,20 @@ export const Composer = memo(function Composer({
               }
               setMicMenuOpen(true);
               void window.workhorse?.micListDevices?.().then((listed) => {
-                if (!listed?.ok) return;
+                if (!listed?.ok) {
+                  setMicMenuOpen(false);
+                  setListenStatus(listed?.reason || "Could not list microphones.");
+                  return;
+                }
                 setMicDevices(listed.devices);
                 const selected = listed.devices.find((device) => device.id === listed.selected);
                 if (selected) {
                   setMicDeviceId(selected.id);
                   setMicDeviceName(selected.name);
                 }
+              }).catch(() => {
+                setMicMenuOpen(false);
+                setListenStatus("Could not list microphones.");
               });
             }}
           >
@@ -2044,19 +2068,7 @@ export const Composer = memo(function Composer({
                   type="button"
                   role="menuitemradio"
                   aria-checked={micDeviceId ? device.id === micDeviceId : device.name === micDeviceName}
-                  onClick={() => {
-                    setMicMenuOpen(false);
-                    setMicDeviceId(device.id);
-                    setMicDeviceName(device.name);
-                    void window.workhorse?.micChooseDevice?.(device.id);
-                    if (!recordingRef.current) return;
-                    const draft = field.current?.value ?? valueRef.current;
-                    valueRef.current = draft;
-                    voiceLockRef.current = beginVoiceDraft(draft, field.current?.selectionStart ?? draft.length);
-                    voiceCaretMovedRef.current = false;
-                    finalSpeechRef.current = "";
-                    void window.workhorse?.micDictateStop?.().then(() => window.workhorse?.micDictateStart?.(device.id));
-                  }}
+                  onClick={() => void chooseMic(device)}
                 >
                   {device.name}
                 </button>
@@ -2067,6 +2079,7 @@ export const Composer = memo(function Composer({
         <button
           className={`composer-mic${recording ? " recording" : ""}`}
           type="button"
+          disabled={micChanging && !recording}
           aria-label={recording ? "Stop listening" : "Listen"}
           aria-pressed={recording}
           title={recording ? "Stop listening" : "Listen"}

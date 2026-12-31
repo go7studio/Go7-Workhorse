@@ -13,7 +13,7 @@ import {
 } from "../lib/chats";
 import { missionRowLook } from "../lib/lineup";
 import { useStoreSelector, type Store } from "../lib/store";
-import { deskPulseLines, visibleUsageEvents } from "../lib/usage";
+import { deskPulseLines, pulseChatCount, rangeStart, visibleUsageEvents } from "../lib/usage";
 import type { Project, Session } from "../lib/types";
 import { ChatRow, type ChatRowDesk } from "./ChatRow";
 import { BrandMenu } from "./LinkInspect";
@@ -400,10 +400,11 @@ function ProjectFolder({
 }
 
 function SettingsPulse({ store }: { store: Pick<SidebarStore, "usage" | "sessions" | "settings"> }) {
-  const lines = deskPulseLines({
-    usage: visibleUsageEvents(store.usage ?? [], store.settings),
-    sessions: store.sessions,
-  });
+  const { usage, settings, sessions } = store;
+  const visible = useMemo(() => visibleUsageEvents(usage ?? [], settings), [usage, settings]);
+  const chats = useMemo(() => pulseChatCount(sessions), [sessions]);
+  const day = rangeStart("today");
+  const lines = useMemo(() => deskPulseLines({ usage: visible, sessions: chats }), [visible, chats, day]);
   const [index, setIndex] = useState(0);
   useEffect(() => {
     if (lines.length < 2) return;

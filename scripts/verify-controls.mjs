@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { check, effectFor, find, fixture, loadControls, render, results, scenario } from "./control-runtime.mjs";
 
-const { SessionSetup, Settings, WorkshopBlock, ApiToolsPane, McpServersPane, LocalComputeBlock, TeamBlock, ChatRow, JoinTeamField } = await loadControls(["src/ui/SessionSetup.tsx","src/ui/Settings.tsx","src/ui/ComputerSeatCard.tsx","src/ui/SkillsPane.tsx","src/ui/WorkshopBlock.tsx","src/ui/UsagePane.tsx","src/ui/WatchPane.tsx","src/ui/RoutingPane.tsx","src/ui/LearningPane.tsx","src/ui/BotKnowledgePane.tsx","src/ui/RuntimePanel.tsx","src/ui/ApiToolsPane.tsx","src/ui/McpServersPane.tsx","src/ui/LocalComputeBlock.tsx","src/ui/TeamBlock.tsx","src/ui/ChatRow.tsx"]);
+const { SessionSetup, Settings, WorkshopBlock, ApiToolsPane, McpServersPane, LocalComputeBlock, TeamBlock, ChatRow, JoinTeamField, CrewTray, ActivityPanel, ReassignMenu, ChildNeedsPill, ActivityHeaderButton, BackgroundBrowserStrip, VendorTasksStrip } = await loadControls(["src/ui/SessionSetup.tsx","src/ui/Settings.tsx","src/ui/ComputerSeatCard.tsx","src/ui/SkillsPane.tsx","src/ui/WorkshopBlock.tsx","src/ui/UsagePane.tsx","src/ui/WatchPane.tsx","src/ui/RoutingPane.tsx","src/ui/LearningPane.tsx","src/ui/BotKnowledgePane.tsx","src/ui/RuntimePanel.tsx","src/ui/ApiToolsPane.tsx","src/ui/McpServersPane.tsx","src/ui/LocalComputeBlock.tsx","src/ui/TeamBlock.tsx","src/ui/ChatRow.tsx","src/ui/CrewTray.tsx","src/ui/ActivityPanel.tsx","src/ui/ReassignMenu.tsx","src/ui/BackgroundBrowserStrip.tsx","src/ui/VendorTasksStrip.tsx"]);
 const { desk, record, calls } = fixture();
 const events = [
   "setUsageRange", "setUsagePlanWindow", "closeUsage", "closeSettings", "setSettingsSection", "setTheme", "updateProfile", "setRetentionDays",
@@ -705,5 +705,167 @@ await scenario(async () => {
   blocked(text(read(), "Fork chat"));
 });
 delete globalThis.document;
+
+const parent = fixture({ projectId: "alpha", messages: [{id: "task",role:"user",text:"test",createdAt:1}] }).desk.session;
+const crew = fixture().desk;
+const child = { ...parent, hidden: true, parentId: parent.id, id: "helper", title: "Build", agentRun: { status: "failed", startedAt: 1, finishedAt: 2, isolation: "shared" } };
+crew.sessions = [parent, child];
+crew.session = parent;
+crew.activeSessionId = parent.id;
+crew.pending = [];
+for(const key of ["resumeAgentRun","retryAgentRun","reassignAgentRun","cancelRun","selectSession","send","respond","stopBackgroundBrowser","cancelScheduledRun"]) {
+  crew[key] = record(key, { ok: true, message: "Done" });
+}
+const tray = () => render(crew,CrewTray);
+const activity = () => render(crew,ActivityPanel,{edits:[],stats:{},onOpenFile:record("file"),onClose:record("closePanel")});
+
+crew.settings.llms.codex = { ...crew.settings.llms.codex, enabled:true, connected:true };
+const expand = () => {
+  const toggle = find(tray(),row => row.props.className === "crew-tray-toggle");
+  toggle.props.onClick();
+  check(toggle, "expands crew", () => assert.equal(find(tray(), row => row.props.className === "crew-tray-toggle").props["aria-expanded"], true));
+};
+const dialog = () => {
+  const item = find(tray(), row => row.props.className === "crew-tray-worker");
+  item.props.onClick();
+  check(item, "shows worker dialog", () => assert.ok(label(tray(), "Close worker preview")));
+};
+
+const inDialog = (view, name) => find(view, row => row.text === name && !row.props["aria-label"]);
+const workerDraft = view => find(view, row => row.props.id === "crew-followup");
+function switchProvider(read) {
+  const trigger = find(read(), row => row.props["aria-haspopup"] === "menu");
+  trigger.props.onClick();
+  check(trigger, "lists a connected alternative", () => assert.ok(read().rows.some(r => r.props.role === "menuitem")));
+  const choice = read().rows.find(row => row.props.role === "menuitem");
+  dispatch(choice, "reassignAgentRun", [child.id, { provider: "codex", model: "gpt-5.6-sol", customBotId: undefined }]);
+  check(choice, "closes after reassignment", () => assert.ok(!read().rows.some(r => r.props.role === "menuitem")));
+}
+await scenario(async () => {
+  expand();
+  dispatch(label(tray(), "Retry Build"), "retryAgentRun", [child.id]);
+  switchProvider(tray);
+  dialog();
+  dispatch(inDialog(tray(), "Retry"), "retryAgentRun", [child.id]);
+  blocked(text(tray(), "Send"));
+  edit(tray, workerDraft, " /usage");
+  blocked(text(tray(), "Send"));
+  edit(tray, workerDraft, "check again");
+  crew.send = record("send", false);
+  const submit = find(tray(), row => row.tag === "form");
+  calls.length = 0;
+  submit.props.onSubmit(ev);
+  check(submit, "preserves a rejected follow-up", () => {
+    assert.equal(workerDraft(tray()).props.value, "check again");
+    assert.deepEqual(calls, [["send","check again",{sessionId:child.id}]]);
+  });
+  crew.send = record("send");
+  const draft = workerDraft(tray());
+  calls.length = 0;
+  draft.props.onKeyDown({ ...ev, ctrlKey: true, key: "Enter" });
+  check(draft, "shortcut sends once to selected worker", () => {
+    assert.equal(workerDraft(tray()).props.value, "");
+    assert.deepEqual(calls, [["send","check again",{sessionId:child.id}]]);
+  });
+  const back = label(tray(), "Back to crew");
+  back.props.onClick();
+  check(back, "returns to crew", () => assert.doesNotMatch(tray().html, /<dialog/));
+  dialog();
+  const close = label(tray(), "Close worker preview");
+  close.props.onClick();
+  check(close, "closes preview", () => assert.doesNotMatch(tray().html, /<dialog/));
+  dialog();
+  const modal = find(tray(), row => row.tag === "dialog");
+  modal.props.onClick({target: {},currentTarget: {}});
+  check(modal, "interior click keeps preview", () => assert.match(tray().html, /<dialog/));
+  modal.props.onCancel();
+  check(modal, "native cancel clears selected worker", () => assert.doesNotMatch(tray().html, /<dialog/));
+  dialog();
+  dispatch(text(tray(), "Open chat ↗"), "selectSession", [child.id]);
+  const root = label(tray(), "Orchestrator crew");
+  root.props.onKeyDown({ ...ev, key: "Escape" });
+  check(root, "Escape collapses history", () => assert.equal(find(tray(), r => r.props.className === "crew-tray-toggle").props["aria-expanded"], false));
+});
+await scenario(async () => {
+  dispatch(label(activity(), "Close activity"), "closePanel");
+  dispatch(text(activity(), "Open ↗"), "selectSession", [child.id]);
+  dispatch(text(activity(), "Retry"), "retryAgentRun", [child.id]);
+  switchProvider(activity);
+});
+await scenario(async () => {
+  child.agentRun.status = "interrupted";
+  expand();
+  dispatch(label(tray(), "Resume Build"), "resumeAgentRun", [child.id]);
+  dialog();
+  dispatch(inDialog(tray(), "Resume"), "resumeAgentRun", [child.id]);
+  dispatch(text(activity(), "Resume"), "resumeAgentRun", [child.id]);
+});
+await scenario(async () => {
+  child.agentRun.status = "running";
+  child.status = "needs-input";
+  expand();
+  dispatch(label(tray(), "Stop Build"), "cancelRun", [child.id]);
+  dispatch(text(tray(), "Stop all workers"), "cancelRun", [child.id]);
+  dispatch(label(tray(), "Answer Build"), "selectSession", [child.id]);
+  expand();
+  dialog();
+  dispatch(inDialog(tray(), "Stop"), "cancelRun", [child.id]);
+  dispatch(inDialog(tray(), "Answer"), "selectSession", [child.id]);
+  dispatch(text(activity(), "Answer"), "selectSession", [child.id]);
+  dispatch(text(activity(), "Stop"), "cancelRun", [child.id]);
+});
+
+crew.pending = [{ id:"request", sessionId:child.id, provider:"grok", tool:"run command", detail:"example", kind:"tool" }];
+crew.answerPermission=record("answer");
+crew.stopVendorTask=record("stopTask");
+crew.dismissVendorTask=record("dismiss");
+parent.backgroundBrowsers=[{sessionId:parent.id,id:"browser",name:"Test",mode:"headless",status:"running",startedAt:1}];
+parent.vendorTasks=[{id:"tool",sessionId:parent.id,kind:"task",name:"Sample task",status:"running",startedAt:1},{id:"finished",sessionId:parent.id,kind:"task",name:"Older task",status:"completed",startedAt:1}];
+child.status="idle";
+child.agentRun.status="completed";
+parent.planRun = { status: "running", objective: "Sample plan", steps: [{ id: "s", title: "Write", assignedSessionId: child.id, status: "running" }] };
+await scenario(async () => {
+  for (const [choice, answer] of [["Deny", "deny"], ["Allow once", "once"], ["Allow session", "session"]]) {
+    dispatch(text(activity(), choice), "answer", ["request", answer]);
+  }
+  dispatch(text(activity(), "Open"), "selectSession", [child.id]);
+  dispatch(text(activity(), "Build"), "selectSession", [child.id]);
+  dispatch(label(render(crew, ChildNeedsPill, { onOpenActivity: record("open") }), "Review subagents waiting for approval or input"), "open");
+  dispatch(label(render(crew, ActivityHeaderButton, { open: false, onToggle: record("expand") }), "Open activity"), "expand");
+  dispatch(label(render(crew, ActivityHeaderButton, { open: true, onToggle: record("collapse") }), "Close activity"), "collapse");
+  blocked(text(activity(), "Stop turn"));
+  parent.status = "running";
+  dispatch(text(activity(), "Stop turn"), "stopTask", [parent.id, "tool"]);
+  dispatch(text(activity(), "Dismiss"), "dismiss", [parent.id, "finished"]);
+  const taskStrip = render(crew, VendorTasksStrip, {
+    tasks: parent.vendorTasks, onStop: record("stopTask"), onDismiss: record("dismiss"),
+  });
+  dispatch(label(taskStrip, "Stop turn running Sample task"), "stopTask", ["tool"]);
+  dispatch(label(taskStrip, "Dismiss Older task"), "dismiss", ["finished"]);
+  const change = { path: "example.ts", name: "example.ts" };
+  const changes = render(crew, ActivityPanel, { edits: [change], stats: {}, onOpenFile: record("file") });
+  dispatch(text(changes, "example.ts"), "file", [change]);
+});
+await scenario(async () => {
+  window.workhorse.backgroundBrowserStop = record("stopBrowser", Promise.resolve(false));
+  const stop = label(activity(), "Stop Test");
+  dispatch(stop, "stopBrowser", ["browser"]);
+  blocked(label(activity(), "Stop Test"));
+  await tick();
+  check(stop, "unconfirmed Stop shows a retryable warning", () => assert.match(activity().html, /Could not confirm Stop/));
+  window.workhorse.backgroundBrowserStop = record("stopBrowser", Promise.resolve(true));
+  dispatch(label(activity(), "Stop Test"), "stopBrowser", ["browser"]);
+  await tick();
+  check(stop, "retry clears warning after acknowledgement", () => assert.doesNotMatch(activity().html, /Could not confirm Stop/));
+});
+await scenario(async () => {
+  const strip = () => render(crew, BackgroundBrowserStrip, {
+    sessions: parent.backgroundBrowsers, onStop: () => Promise.reject(Error("closed")),
+  });
+  const stop = label(strip(), "Stop Test");
+  stop.props.onClick();
+  await tick();
+  check(stop, "rejected Stop stays visible", () => assert.match(strip().html, /Could not confirm Stop/));
+});
 
 process.stdout.write(JSON.stringify(results()) + "\n");

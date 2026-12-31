@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useElapsedClock } from "./useElapsedClock";
 import { formatWorked } from "../lib/turns";
 import {
   groupVendorTasks,
@@ -65,12 +65,7 @@ export function VendorTasksStrip({
 }) {
   const grouped = groupVendorTasks(tasks);
   const live = grouped.tasks.some((item) => item.status === "running") || grouped.watchers.some((item) => item.status === "running");
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!live) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [live]);
+  const now = useElapsedClock(live);
   if (grouped.tasks.length === 0 && grouped.watchers.length === 0) return null;
   return (
     <div className="vendor-tasks" role="region" aria-label="Tasks and watchers">

@@ -1,3 +1,4 @@
+import { useElapsedClock } from "./useElapsedClock";
 import { useDeskCheck } from "../lib/desk-check";
 import { stageForSession, type ComposerStage } from "../lib/composer-drive";
 import { turnHeadline, useReceipt } from "../lib/turn-receipts";
@@ -327,12 +328,7 @@ function TerminalTab({ sessionId, cwd, visible }: { sessionId: string; cwd: stri
 
 /** Tick only this label, and only while waiting for the first model output. */
 function ResponseWait({ since }: { since: number }) {
-  const elapsed = () => Math.max(0, Math.floor((Date.now() - since) / 1000));
-  const [seconds, setSeconds] = useState(elapsed);
-  useEffect(() => {
-    const tick = window.setInterval(() => setSeconds(elapsed()), 1000);
-    return () => window.clearInterval(tick);
-  }, [since]);
+  const seconds = Math.max(0, Math.floor((useElapsedClock(true) - since) / 1000));
   return seconds >= 5 ? <span aria-hidden="true"> · {seconds}s</span> : null;
 }
 
@@ -1309,9 +1305,7 @@ export function SessionPane() {
         />
         <BackgroundBrowserStrip
           sessions={session.backgroundBrowsers}
-          onStop={(id) => {
-            void window.workhorse?.backgroundBrowserStop?.(id);
-          }}
+          onStop={id => window.workhorse?.backgroundBrowserStop?.(id)}
         />
         <ChatPresence session={session} />
         <CrewTray key={session.id} />

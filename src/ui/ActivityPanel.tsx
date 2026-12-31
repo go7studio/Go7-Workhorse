@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useElapsedClock } from "./useElapsedClock";
+import { BrowserStopButton } from "./BackgroundBrowserStrip";
 import { crewActivity, crewIsLive } from "../lib/crew-tray";
 import { effortLabel, modelName } from "../lib/models";
 import { permissionCardSubject, workerCanReassign, workerCanRetry } from "../lib/orchestration-ui";
@@ -168,14 +169,9 @@ export function ActivityPanel({
   onClose: () => void;
 }) {
   const desk = useStoreSelector(selectActivityPanelDesk, sameActivityPanelDesk);
-  const [now, setNow] = useState(Date.now());
   const runningTasks = (desk.vendorTasks ?? []).some((task) => task.status === "running");
 
-  useEffect(() => {
-    if (!runningTasks) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [runningTasks]);
+  const now = useElapsedClock(runningTasks);
 
   if (!desk.sessionId) return null;
 
@@ -420,13 +416,7 @@ export function ActivityPanel({
                   <p className="activity-detail">{browserSession.detail}</p>
                 ) : null}
                 <div className="activity-actions">
-                  <button
-                    type="button"
-                    className="tiny"
-                    onClick={() => void window.workhorse?.backgroundBrowserStop?.(browserSession.id)}
-                  >
-                    Stop
-                  </button>
+                  <BrowserStopButton session={browserSession} onStop={id => window.workhorse?.backgroundBrowserStop?.(id)} />
                 </div>
               </div>
             ))}

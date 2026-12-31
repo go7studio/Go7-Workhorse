@@ -511,7 +511,7 @@ export async function checkCustomConnection(
   },
 ) {
   const { baseUrl, apiKey, model, api } = connection;
-  const stale = { ok: false, message: "The connection changed. Test the current settings again." };
+  const stale: ProbeResult = { ok: false, message: "The connection changed. Test the current settings again." };
   let result: ProbeResult;
   try {
     result = await bridge.probeCustom({ baseUrl, apiKey, model, api });

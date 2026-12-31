@@ -22,11 +22,9 @@ df5d5d074695  .crash button
 4e09e4e8b038  .app
 e36c94155fb0  .titlebar
 fe8aa9612419  .titlebar span
-6cfe07f6f47e  @property --browser-track
+ad98c8e82dff  @property --browser-track
 51008376914b  .workspace
-c5c14d8c76d2  .workspace.is-browser-open
-426c09a8d022  html.pane-dragging .workspace.is-browser-open, .workspace.is-browser-open.is-browser-snap
-426c09a8d022  @media (prefers-reduced-motion: reduce) { .workspace.is-browser-open
+8a8f3655b6f4  .workspace.is-browser-open
 f0b0ac054a6d  .sidebar
 70ac4986d58d  .split-handle
 aa1aa2cc9498  .split-handle.invert

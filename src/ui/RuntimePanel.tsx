@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RuntimeAction, RuntimeRow, RuntimeSnapshot } from "../../electron/runtime-leases";
 import type { Session } from "../lib/types";
-import "../styles/runtime.css";
 
 const names = {
   grok: "Grok", claude: "Claude", codex: "Codex", cursor: "Cursor",

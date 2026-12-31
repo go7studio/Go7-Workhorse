@@ -60,7 +60,7 @@ test("the desk asks what is live before it decides anything died", () => {
   assert.match(main, /grokHost\.liveSessionIds\(\)/);
   const store = read("src/lib/store.tsx");
   assert.match(store, /window\.workhorse\?\.liveRunIds \? await window\.workhorse\.liveRunIds\(\) : \[\]/, "the store asks on boot");
-  assert.match(store, /hydrate\(saved, new Set\(live\)\)/, "and hydrates with the answer");
+  assert.match(store, /await hydrate\(saved, new Set\(live\), \(\) => cancelled\)/, "and hydrates with the answer");
   assert.match(read("electron/preload.ts"), /liveRunIds: \(\) => ipcRenderer\.invoke\("runs:live"\)/);
 });
 
@@ -72,7 +72,7 @@ test("a vendor event follows the window that is on screen now", () => {
     "a destroyed sender must not swallow work already in flight",
   );
   for (const vendor of ["codex", "claude", "cursor", "custom", "grok"]) {
-    assert.ok(main.includes(`sendToDesk(event.sender, "${vendor}:event", payload)`), `${vendor} events must go through the helper`);
+    assert.ok(main.includes(`sendToDesk(event.sender, "${vendor}:event", input.assistantId ? { ...payload, assistantId: input.assistantId } : payload)`), `${vendor} events must go through the helper`);
   }
   const helper = main.slice(main.indexOf("const sendToDesk ="), main.indexOf("ipcMain.handle(\"state:save\""));
   assert.match(helper, /if \(!origin\.isDestroyed\(\)\)/, "the original window still wins while it lives");

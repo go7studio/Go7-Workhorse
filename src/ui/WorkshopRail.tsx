@@ -544,7 +544,7 @@ export function WorkshopRail() {
     : browser.pages, [browser.pages, browser.workshop]);
 
   // A cold desk hides Workshop. The Browser button still opens its pages with no pack On.
-  if (!browser.workshop && browser.pages.length === 0) return null;
+  if (on.length === 0 && browser.pages.length === 0 && !browser.workshop) return null;
 
   const now = Date.now();
   const first = on[0];

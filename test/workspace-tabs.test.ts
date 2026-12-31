@@ -1,3 +1,4 @@
+import { cssRules, deskSheets, ruleKey } from "./desk-css";
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -241,4 +242,16 @@ test("a rejected write can recover across a hidden shell, unless the draft chang
   stale();
   assert.equal(terminalDraft("shell", "cwd"), "");
   assert.equal(terminalDraft("other", "cwd"), "second");
+});
+
+test("opening and closing the browser never animates the transcript column", () => {
+  const rules = deskSheets().flatMap(sheet => cssRules(sheet.css));
+  const track = rules.find(rule => ruleKey(rule) === ".workspace.is-browser-open");
+  assert.ok(track);
+  assert.doesNotMatch(track.declarations, /transition|animation/);
+  for (const extra of ["", ".is-closing"]) {
+    const key = "@media (prefers-reduced-motion: reduce) { .workshop-rail.is-browser" + extra;
+    const reduced = rules.find(rule => ruleKey(rule) === key);
+    assert.match(reduced?.declarations ?? "", /animation:\s*none/);
+  }
 });

@@ -3912,7 +3912,10 @@ test("parseCodexPlanUsage reads weekly leftover the same way as SuperGrok", () =
   assert.match(preload, /claude:plan-usage/);
   assert.match(preload, /custom:plan-usage/);
   assert.match(main, /fetchCodexPlanUsage/);
-  assert.match(main, /fetchClaudePlanUsage/);
+  assert.match(main, /claudeMeter\.read\(\[\]\)/);
+  assert.match(main, /runDeskJob\(meterEntry, \{ type: "claudePlan" \}\)/);
+  const meter = readFileSync(path.join(ROOT, "electron", "meter-job.ts"), "utf8");
+  assert.match(meter, /case "claudePlan": return fetchClaudePlanUsage\(\)/);
   assert.match(main, /fetchCustomPlanUsage/);
 });
 

@@ -1,4 +1,4 @@
-import type { ChatMessage } from "./types";
+import type { ChatMessage, Session } from "./types";
 
 /**
  * The shape of a finished worker's offloaded steps, and the one function that
@@ -74,7 +74,7 @@ export function normalizeTranscriptSidecar(raw: unknown): TranscriptSidecar | nu
  * The rule the desk's open path runs on, kept out here where it can be driven
  * directly. Only the chat a person is looking at is ever a candidate: a desk
  * with 624 finished workers must not turn a launch, or a scroll of the worker
- * board, into 624 file reads. One ask per chat per launch, hit or miss — a
+ * board, into 624 file reads. One ask per visit, hit or miss — a
  * sidecar that is absent now will still be absent in a second, and asking again
  * on every render is how a miss becomes a spin.
  */
@@ -188,4 +188,44 @@ export function sessionMessagesWithSidecar(
   // to show the prose this chat still holds than another worker's reasoning.
   if (typeof session.id === "string" && session.id && sidecar.sessionId !== session.id) return inline;
   return mergeTranscriptRows(inline, sidecar) ?? inline;
+}
+
+/** A reader may see a shorter full file after a duplicate repair. A partial
+ * file must still account for every offloaded step. */
+export function matchesTranscript(
+  session: Pick<Session, "id" | "transcriptOffloaded">,
+  file: TranscriptSidecar | null,
+): file is TranscriptSidecar {
+  return !!file && file.sessionId === session.id && file.rows.length > 0 &&
+    (file.rows.length === file.total || file.rows.length === session.transcriptOffloaded);
+}
+
+// Reading is reversible until a writer replaces the message array. A fork
+// may share that array, so identity alone is insufficient. Weak keys let
+// navigation release all steps without an eviction timer or a second cache.
+const reads = new WeakMap<ChatMessage[], Pick<Session, "id" | "messages" | "transcriptSidecar" | "transcriptOffloaded">>();
+const originals = new WeakMap<Session, Session>();
+
+export function viewTranscript(inline: Session, messages: ChatMessage[]): Session {
+  const view = { ...inline, messages, transcriptSidecar: undefined, transcriptOffloaded: undefined };
+  reads.set(messages, {
+    id: inline.id, messages: inline.messages,
+    transcriptSidecar: inline.transcriptSidecar, transcriptOffloaded: inline.transcriptOffloaded,
+  });
+  originals.set(view, inline);
+  return view;
+}
+
+/** Keep the visible view during navigation. Omit keepId when saving. */
+export function releaseTranscripts(sessions: Session[], keepId?: string | null): Session[] {
+  let next: Session[] | undefined;
+  for (let i = 0; i < sessions.length; i++) {
+    const row = sessions[i]!;
+    if (row.id === keepId || row.transcriptSidecar || row.transcriptOffloaded) continue;
+    const inline = reads.get(row.messages);
+    if (!inline || inline.id !== row.id) continue;
+    next ??= sessions.slice();
+    next[i] = originals.get(row) ?? { ...row, ...inline };
+  }
+  return next ?? sessions;
 }

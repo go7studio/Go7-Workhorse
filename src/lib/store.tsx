@@ -91,7 +91,7 @@ import { foldersToCount, leftInFolderNote, workerLabel } from "./worker-folders"
 import { createDeleteLane } from "./delete-lane";
 import { deskPersistBodyEqual, hotSavePayload, persistDelayMs } from "./desk-persist";
 import { restoredPanel } from "./restored-panel";
-import { mergeTranscriptRows, normalizeRetentionDays, transcriptFetchPlan, transcriptStillOnDisk, transcriptTailStaysInline } from "./transcript-sidecar";
+import { matchesTranscript, releaseTranscripts, viewTranscript, mergeTranscriptRows, normalizeRetentionDays, transcriptFetchPlan, transcriptStillOnDisk, transcriptTailStaysInline } from "./transcript-sidecar";
 import { autoTitleForSend, firstUserText, suggestedTitleForSession, titleAcceptsVendor } from "./titles";
 import {
   applyPermissionAnswer,
@@ -955,6 +955,15 @@ function emitLearningEvent(draft: {
 }
 
 /** Stable, so a second failed open replaces the note rather than stacking another. */
+function deskForStorage(state: AppState): AppState {
+  const sessions = releaseTranscripts(state.sessions);
+  return sessions === state.sessions ? state : { ...state, sessions };
+}
+
+function storedChats(sessions: Session[]) {
+  return listedChats(releaseTranscripts(sessions));
+}
+
 function missingTranscriptId(sessionId: string): string {
   return `msg_transcript_missing_${sessionId}`;
 }
@@ -1586,8 +1595,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const persistSentRefs = useRef(new Map<string, AppState["sessions"][number]>());
   /** Object identity of the usage array in the last payload that left this window. */
   const persistSentUsageRef = useRef<AppState["usage"] | undefined>(undefined);
-  /** Chats whose sidecar this desk has already asked for. One ask per chat per launch, hit or miss. */
-  const transcriptAsked = useRef<Set<string>>(new Set());
+  const transcriptVisit = useRef<{
+    id: string | null; path?: string; count?: number; asked: Set<string>;
+  } | null>(null);
   const draftPersistTimer = useRef<number | null>(null);
   const composerDraftsRef = useRef<Record<string, ComposerDraftSnap>>({});
   const plansRef = useRef<import("./watch").WatchPlans>({});
@@ -1926,10 +1936,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready || !window.workhorse) return;
     const previous = persistBody.current;
-    persistBody.current = state;
+    const durable = deskForStorage(state);
+    persistBody.current = durable;
     // A chat click only changes the selection. Cloning the whole desk here
     // freezes the renderer so other chats cannot be selected.
-    if (previous && deskPersistBodyEqual(previous, state)) return;
+    if (previous && deskPersistBodyEqual(previous, durable)) return;
     if (persistTimer.current) window.clearTimeout(persistTimer.current);
     const busy = state.sessions.some((session) => session.status === "running" || session.status === "needs-input");
     // A worker reaching a terminal state is the one write an outside caller is
@@ -1956,7 +1967,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     persistTimer.current = window.setTimeout(() => {
       settledPending.current = false;
       persistDirtySince.current = null;
-      const saved = listedChats(applyComposerDrafts(state.sessions, composerDraftsRef.current));
+      const saved = storedChats(applyComposerDrafts(state.sessions, composerDraftsRef.current));
       const activeSessionId =
         state.activeSessionId && saved.some((session) => session.id === state.activeSessionId)
           ? state.activeSessionId
@@ -2003,69 +2014,49 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }, persistDelayMs({ settled: settledPending.current, busy, dirtySince, now }));
   }, [ready, state]);
 
-  /*
-   * A finished worker's steps come back when somebody opens its chat, and only
-   * then.
-   *
-   * The save path moves thinking and tool rows to `userData/transcripts/` and
-   * leaves the chat a pointer, so a worker chat loads holding its prose and
-   * nothing else until this runs. It watches the ACTIVE chat alone: a desk with
-   * 624 finished workers must not turn a launch, or a scroll of the worker
-   * board, into 624 file reads. One ask per chat per launch, whether it worked
-   * or not — a sidecar that is missing now will still be missing in a second,
-   * and retrying on every render is how a miss becomes a spin.
-   *
-   * A miss never blocks the chat. The prose stays exactly as it is, the pointer
-   * stays with it so a later launch can try again, and the chat says plainly
-   * that some of it is on disk and did not load.
-   */
+  // One read per visit. Do not let an old A request win after A → B → A.
+  // The token survives unrelated renders while the same file is in flight.
   useEffect(() => {
     if (!ready) return;
-    const plan = transcriptFetchPlan({
-      activeSessionId: state.activeSessionId,
-      sessions: state.sessions,
-      asked: transcriptAsked.current,
-    });
-    if (!plan) return;
-    const open = state.sessions.find((item) => item.id === plan.sessionId);
-    // The newest steps are already inline. Copying the sidecar onto the session
-    // would make the next save write those rows back. Earlier reads them beside
-    // the session instead.
-    if (open && transcriptTailStaysInline(open.messages)) {
-      transcriptAsked.current.add(plan.sessionId);
-      return;
+    const id = state.activeSessionId;
+    const open = state.sessions.find(item => item.id === id);
+    const prior = transcriptVisit.current;
+    if (!prior || prior.id !== id || prior.path !== open?.transcriptSidecar || prior.count !== open?.transcriptOffloaded) {
+      if (prior?.id && prior.id !== id && releaseTranscripts(state.sessions, id) !== state.sessions) {
+        setState(current => {
+          const sessions = releaseTranscripts(current.sessions, current.activeSessionId);
+          return sessions === current.sessions ? current : { ...current, sessions };
+        });
+      }
+      transcriptVisit.current = { id, path: open?.transcriptSidecar, count: open?.transcriptOffloaded, asked: new Set() };
     }
+    const visit = transcriptVisit.current!;
+    const plan = transcriptFetchPlan({
+      activeSessionId: id,
+      sessions: state.sessions,
+      asked: visit.asked,
+    });
+    if (!plan || !open) return;
+    visit.asked.add(plan.sessionId);
+    // Earlier reads older steps beside the session when a tail is inline.
+    if (transcriptTailStaysInline(open.messages)) return;
     const bridge = window.workhorse?.loadTranscript;
     if (!bridge) return;
     const { sessionId, offloaded } = plan;
-    transcriptAsked.current.add(sessionId);
-    void bridge(sessionId)
-      .then((sidecar) => {
-        setState((current) => {
-          const live = current.sessions.find((item) => item.id === sessionId);
-          if (!live?.transcriptSidecar) return current;
-          const merged = sidecar ? mergeTranscriptRows(live.messages, sidecar) : null;
-          if (!merged) return noteMissingTranscript(current, sessionId, offloaded);
-          return {
-            ...current,
-            sessions: current.sessions.map((item) =>
-              item.id === sessionId
-                ? {
-                    ...item,
-                    messages: merged.filter((message) => message.id !== missingTranscriptId(sessionId)),
-                    // Dropped together, and only now. The pointer is what the
-                    // rows are found by, so it may not go before they are back.
-                    transcriptSidecar: undefined,
-                    transcriptOffloaded: undefined,
-                  }
-                : item,
-            ),
-          };
-        });
-      })
-      .catch(() => {
-        setState((current) => noteMissingTranscript(current, sessionId, offloaded));
+    void bridge(sessionId).catch(() => null).then(sidecar => {
+      setState(current => {
+        if (transcriptVisit.current !== visit || current.activeSessionId !== sessionId) return current;
+        const live = current.sessions.find(item => item.id === sessionId);
+        if (!live?.transcriptSidecar || live.transcriptSidecar !== visit.path || live.transcriptOffloaded !== offloaded) return current;
+        const merged = matchesTranscript(live, sidecar) ? mergeTranscriptRows(live.messages, sidecar) : null;
+        if (!merged) return noteMissingTranscript(current, sessionId, offloaded);
+        const rows = merged.filter(message => message.id !== missingTranscriptId(sessionId));
+        const inline = live.messages.filter(message => message.id !== missingTranscriptId(sessionId));
+        const source = inline.length === live.messages.length ? live : { ...live, messages: inline };
+        const view = viewTranscript(source, rows);
+        return { ...current, sessions: current.sessions.map(item => item === live ? view : item) };
       });
+    });
   }, [ready, state.activeSessionId, state.sessions]);
 
   const createProject = useCallback((name: string, folderPaths: string[] = []) => {
@@ -2880,14 +2871,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const persistDeskNow = useCallback((next: AppState) => {
     stateRef.current = next;
     setState(next);
-    persistBody.current = next;
+    persistBody.current = deskForStorage(next);
     if (persistTimer.current) {
       window.clearTimeout(persistTimer.current);
       persistTimer.current = null;
     }
     persistDirtySince.current = null;
     if (!window.workhorse?.saveState) return;
-    const saved = listedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
+    const saved = storedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
     const activeSessionId =
       next.activeSessionId && saved.some((session) => session.id === next.activeSessionId)
         ? next.activeSessionId
@@ -2999,7 +2990,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       persistTimer.current = null;
     }
     if (!window.workhorse?.saveState) return;
-    const saved = listedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
+    const saved = storedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
     await window.workhorse.saveState({
       ...next,
       sessions: saved,
@@ -3030,7 +3021,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       persistTimer.current = null;
     }
     if (!window.workhorse?.saveState) return;
-    const saved = listedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
+    const saved = storedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
     await window.workhorse.saveState({
       ...next,
       sessions: saved,
@@ -5672,7 +5663,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           void window.workhorse
             ?.saveState({
               ...latest,
-              sessions: listedChats(sessions),
+              sessions: storedChats(sessions),
               leases,
               activeSessionId:
                 latest.activeSessionId && gone.has(latest.activeSessionId) ? null : latest.activeSessionId,
@@ -6689,9 +6680,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               }));
               void window.workhorse
                 ?.saveState({
-                  ...latest,
+                  ...deskForStorage(latest),
                   projects: applied.projects,
-                  sessions: listedChats(applied.sessions),
+                  sessions: storedChats(applied.sessions),
                   activeProjectId: applied.activeProjectId,
                   activeSessionId: nextActive,
                 })
@@ -6774,7 +6765,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               void window.workhorse
                 ?.saveState({
                   ...latest,
-                  sessions: listedChats(sessions),
+                  sessions: storedChats(sessions),
                   activeProjectId: project.id,
                   activeSessionId: session.id,
                 })
@@ -6808,7 +6799,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               void window.workhorse
                 ?.saveState({
                   ...latest,
-                  sessions: listedChats(applied.sessions),
+                  sessions: storedChats(applied.sessions),
                 })
                 .catch(() => undefined);
               const chatTitles = applied.sessions
@@ -6922,7 +6913,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 ?.saveState({
                   ...latest,
                   projects,
-                  sessions: listedChats(sessions),
+                  sessions: storedChats(sessions),
                   leases,
                   activeProjectId: nextActiveProject,
                   activeSessionId: nextActiveSession,
@@ -7294,7 +7285,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               void window.workhorse
                 ?.saveState({
                   ...latest,
-                  sessions: listedChats(withTakeover),
+                  sessions: storedChats(withTakeover),
                 })
                 .catch(() => undefined);
               await replyAsk({ text: JSON.stringify({ ok: true, sessionId, path, title }, null, 2) });
@@ -8681,9 +8672,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
              * rows come back first, and only a merge that lines up is used.
              */
             let priorMessages = priorWorker?.messages;
-            if (priorWorker?.transcriptSidecar && window.workhorse?.loadTranscript) {
-              const sidecar = await window.workhorse.loadTranscript(priorWorker.id).catch(() => null);
-              priorMessages = (sidecar && mergeTranscriptRows(priorWorker.messages, sidecar)) || priorWorker.messages;
+            if (priorWorker?.transcriptSidecar) {
+              const sidecar = await window.workhorse?.loadTranscript?.(priorWorker.id).catch(() => null);
+              const merged = matchesTranscript(priorWorker, sidecar ?? null) && sidecar
+                ? mergeTranscriptRows(priorWorker.messages, sidecar) : null;
+              if (!merged) {
+                await replyAsk({ error: "Could not restore this worker's history. Retry or start a new worker." });
+                return;
+              }
+              priorMessages = merged.filter(row => row.id !== missingTranscriptId(priorWorker.id));
             }
             if (priorWorker) {
               // A reused worker stays where it already worked. Legacy saves
@@ -12185,7 +12182,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       persistTimer.current = null;
     }
     if (!window.workhorse?.saveState) return;
-    const saved = listedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
+    const saved = storedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
     await window.workhorse.saveState({
       ...next,
       sessions: saved,

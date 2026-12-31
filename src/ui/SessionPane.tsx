@@ -392,22 +392,28 @@ export function SessionPane() {
   const editsBarOpenRef = useRef(false);
   const heldEditsRef = useRef<ProjectEdit[]>([]);
   const transcriptGrouper = useRef(createTranscriptGrouper());
-  const [spilled, setSpilled] = useState<{ id: string; sidecar: TranscriptSidecar } | null>(null);
+  const spillOwner = useMemo(() => ({
+    id: sessionId, path: session?.transcriptSidecar, count: session?.transcriptOffloaded,
+  }), [sessionId, session?.transcriptSidecar, session?.transcriptOffloaded]);
+  const [spilled, setSpilled] = useState<{ owner: typeof spillOwner; sidecar: TranscriptSidecar } | null>(null);
   const inlineRef = useRef<ChatMessage[]>([]);
-  const spilledRef = useRef(spilled);
-  spilledRef.current = spilled;
+  const loading = useRef<typeof spillOwner | null>(null);
+  useLayoutEffect(() => {
+    setSpilled(previous => previous?.owner === spillOwner ? previous : null);
+    return () => { loading.current = null; };
+  }, [spillOwner]);
   const revealRef = useRef<() => void>(() => undefined);
   revealRef.current = () => {
-    const current = session;
-    if (!current?.transcriptSidecar || !current.transcriptOffloaded) return;
-    if (spilledRef.current?.id === current.id) return;
-    const sessionId = current.id;
-    const inline = inlineRef.current;
-    void window.workhorse?.loadTranscript?.(sessionId).then((sidecar) => {
-      if (!sidecar || sidecar.sessionId !== sessionId) return;
-      if (!mergeTranscriptRows(inline, sidecar)) return;
-      setSpilled({ id: sessionId, sidecar });
-    }).catch(() => undefined);
+    if (!spillOwner.path || !spillOwner.count || !window.workhorse?.loadTranscript) return;
+    if (spilled?.owner === spillOwner || loading.current === spillOwner) return;
+    loading.current = spillOwner;
+    void window.workhorse.loadTranscript(spillOwner.id).then(sidecar => {
+      if (loading.current !== spillOwner || !sidecar || sidecar.sessionId !== spillOwner.id) return;
+      if (!mergeTranscriptRows(inlineRef.current, sidecar)) return;
+      setSpilled({ owner: spillOwner, sidecar });
+    }).catch(() => undefined).finally(() => {
+      if (loading.current === spillOwner) loading.current = null;
+    });
   };
   const revealSpilled = useCallback(() => revealRef.current(), []);
   const pinLatest = useMemo(
@@ -485,9 +491,9 @@ export function SessionPane() {
   );
   inlineRef.current = inlineMessages;
   const transcriptMessages = useMemo(() => {
-    if (!session || spilled?.id !== session.id) return inlineMessages;
+    if (!session || spilled?.owner !== spillOwner) return inlineMessages;
     return mergeTranscriptRows(inlineMessages, spilled.sidecar) ?? inlineMessages;
-  }, [inlineMessages, session?.id, spilled]);
+  }, [inlineMessages, session?.id, spillOwner, spilled]);
   const blocks = session ? transcriptGrouper.current.group(transcriptMessages) : [];
   const nearby = useMemo(
     () => recentTranscriptText(transcriptMessages),

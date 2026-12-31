@@ -403,52 +403,40 @@ function Transcript({ worker, callerTitle, showingLatest }: { worker: InspectWor
     setShown(INSPECT_MESSAGE_PAGE);
   }, [sessionId]);
 
+  // One initial read and at most one poll in flight per worker. Live
+  // renders change the stamp on every step. A fixed poll still gets a turn
+  // during a stream, and settling triggers a final read immediately.
+  const settledStamp = running ? null : stamp;
   useEffect(() => {
     if (!sessionId || !window.workhorse?.loadTranscript) {
       setLoaded(sessionId ? { id: sessionId, file: null } : null);
       return;
     }
     let stop = false;
+    let pending = false;
     const request = sessionId;
-    void window.workhorse.loadTranscript(request).then((next) => {
-      if (!stop) setLoaded({ id: request, file: next });
-    }).catch(() => {
-      if (!stop) setLoaded({ id: request, file: null });
-    });
+    const load = window.workhorse.loadTranscript;
+    setLoaded(row => row?.id === request ? row : null);
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const file = await load(request);
+        if (!stop && (!file || file.sessionId === request)) setLoaded({ id: request, file });
+        else if (!stop) setLoaded({ id: request, file: null });
+      } catch {
+        if (!stop) setLoaded(row => row?.id === request ? row : { id: request, file: null });
+      } finally {
+        pending = false;
+      }
+    };
+    void refresh();
+    const timer = running ? setInterval(refresh, 2000) : null;
     return () => {
       stop = true;
+      if (timer !== null) clearInterval(timer);
     };
-  }, [sessionId]);
-
-  useEffect(() => {
-    if (!sessionId || !running || !window.workhorse?.loadTranscript) return;
-    let stop = false;
-    const request = sessionId;
-    const timer = setInterval(() => {
-      void window.workhorse?.loadTranscript?.(request).then((next) => {
-        if (!stop) setLoaded({ id: request, file: next });
-      }).catch(() => undefined);
-    }, 2000);
-    return () => {
-      stop = true;
-      clearInterval(timer);
-    };
-  }, [sessionId, running]);
-
-  useEffect(() => {
-    if (!sessionId || !window.workhorse?.loadTranscript) return;
-    let stop = false;
-    const request = sessionId;
-    const timer = setTimeout(() => {
-      void window.workhorse?.loadTranscript?.(request).then((next) => {
-        if (!stop) setLoaded({ id: request, file: next });
-      }).catch(() => undefined);
-    }, running ? 750 : 0);
-    return () => {
-      stop = true;
-      clearTimeout(timer);
-    };
-  }, [sessionId, stamp, running]);
+  }, [sessionId, running, settledStamp]);
 
   if (!worker) {
     return (

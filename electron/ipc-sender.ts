@@ -80,6 +80,7 @@ export function guardIpcSender(
   devServerUrl: string | undefined,
   indexFile?: string,
   platform: NodeJS.Platform = process.platform,
+  traceSync?: (channel: string, elapsedMs: number) => void,
 ): void {
   const original = ipc.handle.bind(ipc);
   ipc.handle = (channel: string, listener: Handler) => {
@@ -87,7 +88,15 @@ export function guardIpcSender(
       if (!senderIsTrusted(event?.senderFrame?.url, devServerUrl, indexFile, platform)) {
         throw new Error(`${UNTRUSTED_SENDER} (${channel})`);
       }
-      return listener(event, ...args);
+      if (!traceSync) return listener(event, ...args);
+      // A slow network response doesn't block the window. Measure only the
+      // synchronous portion, without inspecting arguments, results or errors.
+      const start = performance.now();
+      try {
+        return listener(event, ...args);
+      } finally {
+        try { traceSync(channel, performance.now() - start); } catch { /* diagnostics only */ }
+      }
     });
   };
 }

@@ -116,7 +116,7 @@ import {
   stopTrackedProcessGroups,
 } from "./process-registry";
 import { RuntimeLeases, type RuntimeAction } from "./runtime-leases";
-import { clearPerfCause, setPerfBackgrounded, setPerfCause, stallThresholdMs, startPerfHeartbeat, withPerfCause } from "./perf-heartbeat";
+import { clearPerfCause, setPerfBackgrounded, setPerfCause, perfTraceEnabled, stallThresholdMs, startPerfHeartbeat, withPerfCause } from "./perf-heartbeat";
 import { offloadStateTranscripts, readTranscriptSidecar, repairRetiredSidecars, transcriptSidecarPath } from "./transcript-store";
 import { createHotDeskMemory, mergeDeskSave, prepareDeskSaveText, type HotDeskMemory } from "./hot-desk-save";
 import { appendTeamEvents, readTeamJournal, readTeamPresence, teamDeviceId, writeTeamPresence } from "./team-journal";
@@ -308,6 +308,22 @@ if (!isMcpHelper) startPerfHeartbeat(app.getPath("userData"), { thresholdMs: sta
  */
 const mainLog = isMcpHelper ? nullMainLog() : openMainLog(app.getPath("userData"));
 
+// The heartbeat measures delayed ticks. With tracing enabled, record the
+// synchronous work between ticks separately. Only static labels belong here.
+const traceSync = !isMcpHelper && perfTraceEnabled()
+  ? (name: string, ms: number) => {
+      if (ms < 5 && !name.startsWith("boot:")) return;
+      mainLog.record("perf:sync", `step=${name} ms=${ms.toFixed(1)} uptime=${Math.round(process.uptime() * 1000)}`);
+    }
+  : undefined;
+
+function bootStep<T>(name: string, run: () => T): T {
+  if (!traceSync) return run();
+  const start = performance.now();
+  try { return run(); }
+  finally { traceSync("boot:" + name, performance.now() - start); }
+}
+
 /*
  * Keep the operating system's own crash record.
  *
@@ -426,10 +442,10 @@ if (isPrimaryInstance && !isMcpHelper) {
  */
 if (isPrimaryInstance && !isMcpHelper) {
   try {
-    const swept = sweepStaleUserData(app.getPath("userData"), {
+    const swept = bootStep("cache", () => sweepStaleUserData(app.getPath("userData"), {
       appVersion: APP_VERSION,
       tmpDir: os.tmpdir(),
-    });
+    }));
     if (swept.removed.length) {
       console.info(`Cleared leftover desk cache (${swept.removed.join(", ")}).`);
       mainLog.record("hygiene", `removed=${swept.removed.length} bytes=${swept.bytes}`);
@@ -1124,6 +1140,7 @@ function createWindow() {
     else if (development && process.env.WORKHORSE_QUIET === "1") win.showInactive();
     else win.show();
     syncPerfBackgrounded();
+    traceSync?.("boot:ready-to-show", 0);
   });
   if (development && runtimeIdentity.install === "development") {
     const session = devRecording(win, devCaptureDir);
@@ -1237,7 +1254,7 @@ app.whenReady().then(async () => {
   // is a channel written next month. It sat below attachLearningIpc once, and
   // the eleven learning channels, registered from their own module, answered
   // any frame at all while the test that guards the order read only main.ts.
-  guardIpcSender(ipcMain, process.env.VITE_DEV_SERVER_URL, DESK_INDEX_FILE);
+  guardIpcSender(ipcMain, process.env.VITE_DEV_SERVER_URL, DESK_INDEX_FILE, process.platform, traceSync);
   installDeskMediaPermissions(session.defaultSession, isDeskAppUrl);
   app.on("child-process-gone", (_event, details) => {
     mainLog.record(
@@ -1265,11 +1282,11 @@ app.whenReady().then(async () => {
   protocol.handle("workhorse-media", handleMediaProtocol);
   claimLinkedFolders();
   fileInstances = boundInstances(readStringMapFile(fileInstancesPath()));
-  loadRewindCheckpoints(app.getPath("userData"));
+  bootStep("rewind", () => loadRewindCheckpoints(app.getPath("userData")));
   ipcMain.on("workhorse:development", (event) => {
     event.returnValue = isInstalledDevExe();
   });
-  void archiveWorkhorseWorkerThreads()
+  void bootStep("archive", () => archiveWorkhorseWorkerThreads())
     .then((result) => {
       if (result.archived > 0) console.info(`Archived ${result.archived} Workhorse Codex worker logs.`);
     })
@@ -1277,10 +1294,10 @@ app.whenReady().then(async () => {
   if (process.platform === "win32") {
     app.setAppUserModelId(windowsAppUserModelId);
   }
-  useStoredClaudeToken();
+  bootStep("credentials", useStoredClaudeToken);
   debugStartup("credentials ready");
   try {
-    ensureDeskRipgrep();
+    bootStep("search-tool", ensureDeskRipgrep);
   } catch {
     /* rg copy is best-effort */
   }
@@ -3552,7 +3569,7 @@ app.whenReady().then(async () => {
   });
 
   debugStartup("creating window");
-  createWindow();
+  bootStep("window", createWindow);
   setDockIcon();
 
   app.on("activate", () => {

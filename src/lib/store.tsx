@@ -461,7 +461,6 @@ import {
   customBotDisplayLabel,
   formatChatSidebar,
   normalizeMissionCaps,
-  normalizeSession,
   parsePermissionMode,
   parseSandbox,
   stampUnstampedMessages,
@@ -470,6 +469,7 @@ import {
   applyStandingGrant,
   applySessionElevation,
 } from "./session";
+import { restoreSessions } from "./restore-sessions";
 import { sessionExecutionCwd } from "./session-environment";
 import { parseScheduleCommand } from "./schedule";
 import { withPortableHistory } from "./portable-history";
@@ -1197,7 +1197,7 @@ export function deskMissionForStoreSpawn(input: {
   return input.agentRun;
 }
 
-function hydrate(value: unknown, liveRunIds?: ReadonlySet<string>): AppState {
+async function hydrate(value: unknown, liveRunIds: ReadonlySet<string>, cancelled: () => boolean): Promise<AppState | null> {
   if (!value || typeof value !== "object") return EMPTY;
   const { watchDismissed: _droppedWatchDismissed, ...record } = value as Partial<AppState> & {
     watchDismissed?: unknown;
@@ -1209,8 +1209,9 @@ function hydrate(value: unknown, liveRunIds?: ReadonlySet<string>): AppState {
   const panel = (record as { panel?: unknown }).panel;
   const settings = withBotKnowledgeDepth(normalizeSettings(record.settings), record.settings);
   const normalizedSessions = Array.isArray(record.sessions)
-    ? record.sessions.map((row) => normalizeSession(row, liveRunIds)).filter((item): item is Session => item !== null)
+    ? await restoreSessions(record.sessions, liveRunIds, cancelled)
     : [];
+  if (!normalizedSessions || cancelled()) return null;
   // The ledger is built before the lineups are reconciled, because a wave that
   // was mid-flight when the desk closed joins on restart and that join names
   // each worker's spend. Neither step reads anything reconcile writes: rehoming
@@ -1538,6 +1539,7 @@ export function volatileFolderPath(folder: string): boolean {
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AppState>(EMPTY);
   const [ready, setReady] = useState(false);
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const [appUpdate, setAppUpdate] = useState<AppUpdateOffer | null>(null);
   const [appUpdateBusy, setAppUpdateBusy] = useState(false);
   const [appUpdateError, setAppUpdateError] = useState<string | null>(null);
@@ -1752,9 +1754,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // false death this whole change exists to stop. Nothing can start a run
       // in the gap, because the desk that starts them is the one booting.
       const live = window.workhorse?.liveRunIds ? await window.workhorse.liveRunIds() : [];
+      if (cancelled) return;
       const saved = window.workhorse ? await window.workhorse.loadState() : null;
       if (!cancelled) {
-        const next = hydrate(saved, new Set(live));
+        const next = await hydrate(saved, new Set(live), () => cancelled);
+        if (!next || cancelled) return;
         await restoreChromeAccess(
           { deskAlways: next.settings.chromeAlways === true, grants: chromeGrantsFromSessions(next.sessions) },
           {
@@ -1849,7 +1853,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         })();
       }
     };
-    void load();
+    void load().catch(() => { if (!cancelled) setRestoreFailed(true); });
     return () => {
       cancelled = true;
     };
@@ -12869,6 +12873,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     for (const listener of selectorListeners.current) listener();
   }, [value]);
 
+  // An empty, editable desk during startup could swallow the first chat
+  // when the saved snapshot arrived. Keep actions off the placeholder.
+  if (!ready) {
+    return (
+      <main style={{ display: "grid", placeContent: "center", height: "100vh", textAlign: "center", gap: 12 }}>
+        {restoreFailed ? (
+          <>
+            <p role="alert">Workhorse couldn’t open this desk. Check that its files are available.</p>
+            <button type="button" onClick={() => window.location.reload()}>Try again</button>
+          </>
+        ) : <p role="status">Opening your desk…</p>}
+      </main>
+    );
+  }
   return (
     <StoreRuntimeContext.Provider value={selectorRuntime}>
       <StoreContext.Provider value={value}>{children}</StoreContext.Provider>

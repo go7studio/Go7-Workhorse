@@ -1004,6 +1004,14 @@
   margin: 8px 0 0;
 }
 
+/* A request receipt and its retry action must stay readable in a narrow pane. */
+.setup-request-card .row-meta,
+.setup-compact-stack [data-context-state] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
+
 .setup-context-card .row-meta {
   margin: 4px 0 0;
 }

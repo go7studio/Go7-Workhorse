@@ -42,12 +42,12 @@ export function listDropBatch(roots: unknown) {
   };
   const details = (names: string[]) => names.length ? " (" + names.join(", ") + ")" : "";
   let linkedOnly = 0;
-  let limited = false;
+  let selectionFull = false;
+  let previewLimited = false;
   let sampled = 0;
   let previewBytes = 0;
   function add(abs: string, name: string, folderPath?: string) {
     if (seen.has(abs)) return;
-    if (files.length >= MAX_IMAGES) { limited = true; return; }
     seen.add(abs);
     try {
       const stat = fs.lstatSync(abs);
@@ -69,13 +69,14 @@ export function listDropBatch(roots: unknown) {
       const limit = type ? MAX_IMAGE_BYTES : text ? MAX_FILE_BYTES :
         kind === "document" ? MAX_DOCUMENT_BYTES : kind === "audio" ? MAX_AUDIO_BYTES :
         kind === "video" ? MAX_VIDEO_BYTES : undefined;
-      if (folderPath && (type || text || kind === "document" || kind === "audio")) {
-        if (previewBytes + stat.size > MAX_MODEL_IMAGE_PAYLOAD_BYTES) { limited = true; return; }
-        previewBytes += stat.size;
+      const pathOnly = !stat.size || (limit !== undefined && stat.size > limit);
+      // Excluded files must not consume the byte budget of later preview rows.
+      if (folderPath && pathOnly) return;
+      const counts = folderPath && (type || text || kind === "document" || kind === "audio");
+      if (counts) {
+        if (previewBytes + stat.size > MAX_MODEL_IMAGE_PAYLOAD_BYTES) { previewLimited = true; return; }
       }
-      if (!stat.size || (limit !== undefined && stat.size > limit)) {
-        // The folder itself is linked. Do not waste its preview on unusable rows.
-        if (folderPath) return;
+      if (pathOnly) {
         files.push({ ...base, kind: "file", mimeType: "application/octet-stream" });
         linkedOnly++;
         remember(pathsOnly, name);
@@ -86,31 +87,33 @@ export function listDropBatch(roots: unknown) {
       } else {
         files.push({ ...base, kind, mimeType: attachmentMime({ name }, kind) });
       }
+      if (counts) previewBytes += stat.size;
     } catch { unavailable++; remember(skipped, name); }
   }
 
   for (const raw of Array.isArray(roots) ? roots : []) {
     if (typeof raw !== "string" || !raw.trim()) continue;
-    if (files.length >= MAX_IMAGES) { limited = true; break; }
     const abs = path.resolve(raw);
+    if (seen.has(abs)) continue;
+    if (files.length >= MAX_IMAGES) { selectionFull = true; break; }
     add(abs, path.basename(abs));
   }
   // Read directory entries in bounded batches. A folder full of ignored or
   // empty files must not make the main process walk every descendant.
   const pending = directories.map(root => ({ root, dir: root, name: path.basename(root) || root }));
   for (let i = 0; i < pending.length; i++) {
-    if (files.length >= MAX_IMAGES || sampled >= 512) { limited = true; break; }
+    if (files.length >= MAX_IMAGES || sampled >= 512) { previewLimited = true; break; }
     const { root, dir, name } = pending[i]!;
     let stream: fs.Dir | undefined;
     try {
       stream = fs.opendirSync(dir);
       for (;;) {
-        if (sampled >= 512) { limited = true; break; }
+        if (sampled >= 512) { previewLimited = true; break; }
         const item = stream.readSync();
         if (!item) break;
         sampled++;
         if (shouldSkipDropDir(item.name) || item.isSymbolicLink()) continue;
-        if (files.length >= MAX_IMAGES) { limited = true; break; }
+        if (files.length >= MAX_IMAGES) { previewLimited = true; break; }
         const abs = path.join(dir, item.name);
         const rel = name + "/" + item.name;
         if (item.isDirectory()) pending.push({ root, dir: abs, name: rel });
@@ -121,9 +124,10 @@ export function listDropBatch(roots: unknown) {
     }
   }
   const notice = [
-    unavailable ? `Skipped ${unavailable} unavailable or unreadable items${details(skipped)}. Check the path and permissions.` : "",
-    linkedOnly ? `Linked ${linkedOnly} empty or oversized files by path only${details(pathsOnly)}.` : "",
-    limited ? `Only part of the selection fits. Check attached names and folder previews (up to ${MAX_IMAGES} items).` : "",
+    unavailable ? `Skipped ${unavailable} unavailable or unreadable ${unavailable === 1 ? "item" : "items"}${details(skipped)}. Check the path and permissions.` : "",
+    linkedOnly ? `Linked ${linkedOnly} empty or oversized ${linkedOnly === 1 ? "file" : "files"} by path only${details(pathsOnly)}.` : "",
+    selectionFull ? `The selection exceeds ${MAX_IMAGES} items. Attach the remaining files separately.` : "",
+    previewLimited && !selectionFull ? "Folder preview limited. The folders are still linked. Add specific files to include them directly." : "",
   ].filter(Boolean).join(" ");
   return { files, notice };
 }

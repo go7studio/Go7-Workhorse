@@ -418,7 +418,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
         </section>
 
         <div className="setup-compact-stack">
-          <section className="setup-card" aria-label="Adapter request">
+          <section className="setup-card setup-request-card" aria-label="Adapter request">
             <strong>{changingTurn ? "Current turn" : "Last request"}</strong>
             {dispatched ? <span className="row-meta" data-request-model={dispatched.model}>
               {dispatched.provider} · {dispatched.model} · {dispatched.effort ?? "default effort"} · {dispatched.mode ?? "default mode"} · {dispatched.sandbox ?? "default sandbox"} · {dispatched.servers} MCP {dispatched.servers === 1 ? "server" : "servers"}
@@ -426,7 +426,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
             </span> : <span className="row-meta">No request recorded in this window yet.</span>}
             <span className="row-meta">{changingTurn
               ? "Finish or stop this turn before switching models, speed or effort. Changing access or Blender stops this turn."
-              : "The next request uses your selected model, effort and access settings."}</span>
+              : "Changes apply to the next request."}</span>
           </section>
           <section className="setup-card setup-environment-card">
             <div className="setup-heading compact">

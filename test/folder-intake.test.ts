@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { listDropBatch, listDropFiles } from "../electron/drop-files";
 import { hydrateChatImages, offloadChatImage } from "../electron/attachment-store";
 import { buildVendorPreface } from "../src/lib/context-preface";
-import { buildAcpPrompt, mergeAttachments, filesFromListedDrop, collectDroppedFiles, groupAttachments, MAX_FILE_BYTES, MAX_IMAGES, normalizeImages } from "../src/lib/images";
+import { buildAcpPrompt, mergeAttachments, filesFromListedDrop, collectDroppedFiles, groupAttachments, MAX_FILE_BYTES, MAX_IMAGES, MAX_MODEL_IMAGE_PAYLOAD_BYTES, normalizeImages } from "../src/lib/images";
 import { dropDrafts, listedChats } from "../src/lib/chats";
 import { appendProjectFolder, chatContextFolders, projectFolderPaths, emptyProject, folderFromPath } from "../src/lib/project";
 import { normalizeSession } from "../src/lib/session";
@@ -140,6 +140,8 @@ test("a mixed selection reports missing paths, oversized links and limits", t =>
   assert.match(batch.notice, /unavailable/);
   assert.match(batch.notice, /path only/);
   assert.match(batch.notice, /24 items/);
+  assert.match(batch.notice, /selection exceeds/i);
+  assert.doesNotMatch(batch.notice, /folder preview/i);
 });
 
 test("a deep unicode tree keeps its link across repeated offload and prompt creation", t => {
@@ -257,5 +259,34 @@ test("mixed failed and path-only selections name the affected entries without ex
   const { notice } = listDropBatch(["missing.md", "empty.md"].map(file => path.join(root, file)));
   assert.match(notice, /missing.md/);
   assert.match(notice, /empty.md/);
+  assert.match(notice, /1 unavailable or unreadable item \(/);
+  assert.match(notice, /1 empty or oversized file by path only/);
   assert.equal(notice.includes(root), false);
+});
+
+test("a capped folder preview does not claim an explicit selection was lost", t => {
+  const root = fixture(t);
+  const chosen = path.join(root, "chosen.md");
+  fs.writeFileSync(chosen, "chosen");
+  for (let i = 0; i < MAX_IMAGES + 1; ++i) fs.writeFileSync(path.join(root, i + ".md"), "preview");
+  const batch = listDropBatch([root, chosen]);
+  assert.equal(batch.files.length, MAX_IMAGES);
+  assert.equal(batch.files[0].directory, true);
+  assert.equal(batch.files[1].sourcePath, chosen);
+  assert.match(batch.notice, /folder preview/i);
+  assert.doesNotMatch(batch.notice, /selection/i);
+});
+
+test("an oversized text file cannot exhaust the folder preview before a valid nested file", t => {
+  const root = fixture(t);
+  const large = path.join(root, "large.txt");
+  fs.writeFileSync(large, "");
+  fs.truncateSync(large, MAX_MODEL_IMAGE_PAYLOAD_BYTES);
+  const nested = path.join(root, "nested");
+  fs.mkdirSync(nested);
+  const child = path.join(nested, "small.md");
+  fs.writeFileSync(child, "available");
+  const batch = listDropBatch([root]);
+  assert.ok(batch.files.some(row => row.sourcePath === child && row.text === "available"));
+  assert.ok(!batch.files.some(row => row.sourcePath === large));
 });

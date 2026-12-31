@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][string] $OutputPath,
-  [Parameter(Mandatory)][string] $Folder
+  [Parameter(Mandatory)][string] $Folder,
+  [switch] $SparseFolder
 )
 $ErrorActionPreference = 'Stop'
 if ((Test-Path -LiteralPath $OutputPath) -or (Test-Path -LiteralPath $Folder) -or (Split-Path $Folder -Leaf) -cne 'folder-final') {
@@ -37,7 +38,17 @@ if ($null -eq $before.attachmentChips -or $before.panel) { throw 'Expected the c
 $root = (New-Item -ItemType Directory -Path $Folder).FullName
 $paths = @('one\src','two\src','chosen.md','missing.txt','empty.md') | ForEach-Object { Join-Path $root $_ }
 foreach ($path in $paths[0..1]) { $null = New-Item -ItemType Directory -Path $path -Force }
-1..40 | ForEach-Object { Set-Content -LiteralPath (Join-Path $paths[0] "sample $($_).md") -Value 'Sample' }
+if ($SparseFolder) {
+  # The directory scan stops at 512 entries. A sparse preview should still link the folder.
+  1..640 | ForEach-Object {
+    [IO.File]::WriteAllText((Join-Path $paths[0] ("empty café 試料 [{0:D4}].md" -f $_)), "")
+  }
+  $sub = [IO.Directory]::CreateDirectory([IO.Path]::Combine($paths[0], "level 1", "level 2", "level 3"))
+  [IO.File]::WriteAllText((Join-Path $sub.FullName "beyond.md"), "Outside the scan budget")
+  if ([IO.Directory]::GetFiles($paths[0]).Count -ne 640) { throw 'Unexpected input size.' }
+} else {
+  1..40 | ForEach-Object { Set-Content -LiteralPath (Join-Path $paths[0] "sample $($_).md") -Value 'Sample' }
+}
 Set-Content -LiteralPath $paths[2] -Value 'Explicit selection'
 $null = New-Item -ItemType File -Path $paths[4]
 $name = 'Desk check ' + [guid]::NewGuid().ToString('N').Substring(0,8)
@@ -74,6 +85,7 @@ $saved = $state.sessions | Where-Object id -CEQ $new.sessionId
 $stored = $state.projects | Where-Object id -CEQ $project.projectId
 $report = [ordered]@{
   version = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
+  previewSourceFiles = [IO.Directory]::GetFiles($paths[0]).Count
   staged = $staged.staged
   projectFolders = $stored.folders.Count
   projectReferences = $stored.references.Count
@@ -92,6 +104,7 @@ $report = [ordered]@{
   noSend = $saved.messages.Count -eq 0 -and $saved.status -eq 'idle'
 }
 $report | ConvertTo-Json | Set-Content -LiteralPath $OutputPath -Encoding utf8NoBOM
+$expected = if ($SparseFolder) { 4 } else { 24 }
 if ($report.staged -ne 5 -or $report.projectFolders -ne 1 -or $report.projectReferences -ne 5 -or
-    $report.folderLabels -ne 2 -or $report.folderChips -ne 2 -or $report.allChips -ne 4 -or $report.persisted -ne 24 -or
+    $report.folderLabels -ne 2 -or $report.folderChips -ne 2 -or $report.allChips -ne 4 -or $report.persisted -ne $expected -or
     $report.linked -ne 2 -or ($report.Values -contains $false)) { throw 'Folder check failed. Inspect the output.' }

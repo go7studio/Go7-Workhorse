@@ -61,7 +61,7 @@ import { TerminalPane } from "./TerminalPane";
 const WorkshopPanel = lazy(() =>
   import("./WorkshopPanel").then((mod) => ({ default: mod.WorkshopPanel })),
 );
-import { browserHeaderClass, closeBrowser, closeBrowserPage, closeBrowserPages, openBrowserPage, pressHeaderBrowser, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, useBrowserSnap, type BrowserAdd } from "./pane-browser";
+import { browserHeaderClass, closeBrowser, closeBrowserPage, getSessionBrowserSnap, openBrowserPage, openBrowserPages, pressHeaderBrowser, selectBrowserPage, subscribeBrowserAdd, subscribeBrowserClose, undoBrowserClose, useSessionBrowserSnap, type BrowserAdd } from "./pane-browser";
 import { visualChatExcerpt } from "../lib/visualize";
 import { VisualizePane } from "./VisualizePane";
 import { PaneMedia } from "./PaneMedia";
@@ -300,6 +300,21 @@ function filePageId(path: string) {
   return `file:${path}`;
 }
 
+/** Keep one shell view across tab switches. A newly linked folder in the background
+ * must wait for the terminal to become visible before starting anything. */
+function TerminalTab({ sessionId, cwd, visible }: { sessionId: string; cwd: string; visible: boolean }) {
+  const [started, setStarted] = useState(visible);
+  useEffect(() => {
+    if (visible) setStarted(true);
+  }, [visible]);
+  if (!started && !visible) return null;
+  return (
+    <div className="pane-terminal" hidden={!visible}>
+      <TerminalPane sessionId={sessionId} cwd={cwd} onClose={() => closeBrowserPage("terminal")} />
+    </div>
+  );
+}
+
 export function SessionPane() {
   const desk = useStoreSelector(selectSessionPaneDesk, sameSessionPaneDesk);
   const session = desk.session;
@@ -310,11 +325,12 @@ export function SessionPane() {
   const [openFiles, setOpenFiles] = useState<ProjectEdit[]>([]);
   const browserAddRef = useRef<(kind: BrowserAdd) => void>(() => {});
   const previewSeen = useRef(false);
-  const terminalSeen = useRef(false);
+  const reviewRequest = useRef(0);
+  const browserToggle = useRef<HTMLButtonElement>(null);
+  const paneOwner = useRef(session?.id);
   const [fileOut, setFileOut] = useState(false);
   const [fileWidth, setFileWidth] = useState(() => FILE_PANE.fallback);
   const [extraEdits, setExtraEdits] = useState<ProjectEdit[]>([]);
-  const [terminalOpen, setTerminalOpen] = useState(false);
   const [paneNote, setPaneNote] = useState("");
   const [workshopOpen, setWorkshopOpen] = useState(false);
   const [workshopOut, setWorkshopOut] = useState(false);
@@ -567,21 +583,14 @@ export function SessionPane() {
   editsBarOpenRef.current = editsBarOpen;
   heldEditsRef.current = heldEdits;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    paneOwner.current = session?.id;
+    closeBrowser();
     setOpen(null);
     setOpenFiles([]);
-    closeBrowserPages("file:");
-    closeBrowserPage("terminal");
-    closeBrowserPage("preview");
-    closeBrowserPage("blender");
-    closeBrowserPage("media");
-    closeBrowserPages("start");
-    closeBrowserPage("workshop");
     previewSeen.current = false;
-    terminalSeen.current = false;
     setFileOut(false);
     setExtraEdits([]);
-    setTerminalOpen(false);
     setWorkshopOpen(false);
     setWorkshopOut(false);
     setHeldEdits([]);
@@ -590,7 +599,10 @@ export function SessionPane() {
     fetchedStats.current = {};
     setEditsIdle(false);
     const idle = requestAnimationFrame(() => setEditsIdle(true));
-    return () => cancelAnimationFrame(idle);
+    return () => {
+      reviewRequest.current++;
+      cancelAnimationFrame(idle);
+    };
   }, [session?.id]);
 
   useEffect(() => {
@@ -823,57 +835,51 @@ export function SessionPane() {
     return () => observer.disconnect();
   }, [session?.id]);
 
-  const browser = useBrowserSnap();
+  const browser = useSessionBrowserSnap();
+  const ownsPane = paneOwner.current === session?.id;
   useEffect(() => {
-    if (!browser.host) return;
-    for (const file of openFiles) openBrowserPage({ id: filePageId(file.path), title: file.name }, false);
-  }, [browser.host, openFiles]);
+    if (!ownsPane || !browser.host) return;
+    openBrowserPages(openFiles.map(file => ({ id: filePageId(file.path), title: file.name })), false);
+  }, [ownsPane, browser.host, openFiles]);
   useEffect(() => {
-    if (!viewerOpen) return;
+    if (!ownsPane || !viewerOpen) return;
     const focus = !previewSeen.current;
     previewSeen.current = true;
     openBrowserPage({ id: "preview", title: viewer.asset ? previewFileName(viewer.asset.path) : "3D" }, focus);
-  }, [viewerOpen, viewer.asset]);
-  useEffect(() => {
-    if (!terminalOpen) return;
-    const focus = !terminalSeen.current;
-    terminalSeen.current = true;
-    openBrowserPage({ id: "terminal", title: "Terminal" }, focus);
-  }, [terminalOpen]);
+  }, [ownsPane, viewerOpen, viewer.asset]);
   useEffect(
     () =>
-      subscribeBrowserClose((id) => {
+      subscribeBrowserClose((id, all) => {
         if (id.startsWith("file:")) {
-          setOpenFiles((current) => current.filter((file) => filePageId(file.path) !== id));
-          setOpen((current) => (current && filePageId(current.path) === id ? null : current));
+          setOpenFiles((current) => all ? (current.length ? [] : current) : current.filter((file) => filePageId(file.path) !== id));
+          setOpen((current) => (all || (current && filePageId(current.path) === id) ? null : current));
         }
         if (id === "preview") viewer.close();
-        if (id === "terminal") setTerminalOpen(false);
-        if (id === "blender") desk.setChatPreset("blender", false);
+        if (id === "review") reviewRequest.current++;
         if (id === "media") clearPaneMedia();
       }),
-    [viewer, desk],
+    [viewer],
   );
   useEffect(() => subscribeBrowserAdd((kind) => browserAddRef.current(kind)), []);
 
   if (!session) return null;
   const crewNames = crewNamesFromTitles((session.lineup?.rows ?? []).map((row) => row.title));
-  const previewInBrowser = browser.host && browser.pages.some((page) => page.id === "preview");
-  const terminalInBrowser = browser.host && browser.pages.some((page) => page.id === "terminal");
+  const previewInBrowser = browser.host && browser.preview;
+  const terminalInBrowser = ownsPane && browser.host && browser.terminal;
   const activeFile = openFiles.find((file) => filePageId(file.path) === browser.activeId) ?? null;
   const liveActive = activeFile
     ? (displayEdits.find((item) => sameEditPath(item.path, activeFile.path)) ?? activeFile)
     : null;
   const rememberFile = (file: ProjectEdit) => {
     setOpenFiles((current) => {
-      const known = current.find((item) => sameEditPath(item.path, file.path));
+      const known = current.find((item) => item.path === file.path);
       if (!known) return [...current, file];
-      return current.map((item) => (sameEditPath(item.path, file.path) ? { ...item, ...file, kind: file.kind ?? item.kind } : item));
+      return current.map((item) => (item === known ? { ...item, ...file, kind: file.kind ?? item.kind } : item));
     });
   };
   const revealFile = (file: ProjectEdit) => {
     const id = filePageId(file.path);
-    if (browser.host && browser.activeId === id) {
+    if (browser.open && browser.host && browser.activeId === id) {
       closeBrowserPage(id);
       return;
     }
@@ -900,12 +906,19 @@ export function SessionPane() {
     );
   };
   const reviewChanges = () => {
+    const request = ++reviewRequest.current;
     if (!cwd || !window.workhorse?.listGitChanges) {
       setPaneNote("This chat isn't in a project. Link a folder, then Review lists the changed files.");
       openBrowserPage({ id: "review", title: "Review" });
       return;
     }
+    setPaneNote("Looking for changed files…");
+    openBrowserPage({ id: "review", title: "Review" });
     void window.workhorse.listGitChanges(cwd).then((changes) => {
+      // Another chat or Review, or the user closed the request while Git was working.
+      if (request !== reviewRequest.current) return;
+      const latest = getSessionBrowserSnap();
+      const focus = latest.open && latest.activeId === "review";
       const found = changes.map<ProjectEdit>((change) => ({
         path: change.path,
         name: fileNameFromPath(change.path),
@@ -918,46 +931,27 @@ export function SessionPane() {
       setExtraEdits((current) => mergeEdits(current, found));
       if (found.length === 0) {
         setPaneNote("No changed files in this folder.");
-        openBrowserPage({ id: "review", title: "Review" });
         return;
       }
+      openBrowserPages(found.map(file => ({ id: filePageId(file.path), title: file.name })), focus);
       closeBrowserPage("review");
-      setFileOut(false);
-      setOpen(found[0]);
+      if (focus) {
+        setFileOut(false);
+        setOpen(found[0]);
+      }
       setOpenFiles((current) => {
-        const next = [...current];
-        for (const file of found) {
-          const index = next.findIndex((item) => sameEditPath(item.path, file.path));
-          if (index === -1) next.push(file);
-          else next[index] = { ...next[index], ...file };
-        }
-        return next;
+        // Tab identity is the exact path. Similar suffixes can belong to different files.
+        const next = new Map(current.map(file => [file.path, file]));
+        for (const file of found) next.set(file.path, { ...next.get(file.path), ...file });
+        return [...next.values()];
       });
-      found.forEach((file, index) => openBrowserPage({ id: filePageId(file.path), title: file.name }, index === 0));
+    }).catch(() => {
+      if (request === reviewRequest.current) setPaneNote("Could not read the changed files. Check the folder and try Review again.");
     });
   };
-  const openTerminalTab = () => {
-    if (browser.host && browser.activeId === "terminal") {
-      closeBrowserPage("terminal");
-      return;
-    }
-    if (browser.host && terminalInBrowser) {
-      selectBrowserPage("terminal");
-      return;
-    }
-    if (!cwd) {
-      openBrowserPage({ id: "terminal", title: "Terminal" });
-      return;
-    }
-    setTerminalOpen(true);
-  };
+  const openTerminalTab = () => openBrowserPage({ id: "terminal", title: "Terminal" });
   const openPreviewTab = () => {
-    if (browser.host && browser.activeId === "preview") {
-      closeBrowserPage("preview");
-      return;
-    }
     if (viewerOpen) {
-      selectBrowserPage("preview");
       openBrowserPage({ id: "preview", title: viewer.asset ? previewFileName(viewer.asset.path) : "3D" });
       return;
     }
@@ -965,14 +959,8 @@ export function SessionPane() {
     viewer.show();
     openBrowserPage({ id: "preview", title: viewer.asset ? previewFileName(viewer.asset.path) : "3D" });
   };
-  const openBlenderTab = () => {
-    if (browser.host && browser.activeId === "blender") {
-      closeBrowserPage("blender");
-      return;
-    }
-    if (!blenderOn) desk.setChatPreset("blender", true);
-    openBrowserPage({ id: "blender", title: "Blender" });
-  };
+  // Opening or closing a page must never reset a vendor session.
+  const openBlenderTab = () => openBrowserPage({ id: "blender", title: "Blender" });
   const closeFilePane = () => {
     if (browser.host && browser.activeId.startsWith("file:")) {
       closeBrowserPage(browser.activeId);
@@ -1023,14 +1011,7 @@ export function SessionPane() {
     setActivityOpen(next.open);
     setActivityOut(next.closing);
   };
-  const browserOpen = browser.pages.length > 0 || browser.workshop;
-  const openBrowser = () => {
-    pressHeaderBrowser();
-  };
-  const toggleBrowser = () => {
-    if (browserOpen) closeBrowser();
-    else openBrowser();
-  };
+  const browserOpen = browser.open;
   const dismissFile = (file: ProjectEdit) => {
     setHiddenByChat((current) => {
       const existing = current[session.id] ?? [];
@@ -1109,11 +1090,19 @@ export function SessionPane() {
             className={browserHeaderClass(browserOpen)}
             type="button"
             aria-pressed={browserOpen}
-            title={browserOpen ? "Close the browser" : "Open the browser"}
-            onClick={toggleBrowser}
+            data-browser-toggle
+            ref={browserToggle}
+            title={browserOpen ? "Hide the browser" : browser.hidden ? "Show the browser" : "Open the browser"}
+            onClick={pressHeaderBrowser}
           >
             Browser
           </button>
+          {browser.undoLast ? (
+            <button className="tiny" type="button" title="Reopen the last closed New tab"
+              onClick={() => { browserToggle.current?.focus({ preventScroll: true }); undoBrowserClose(); }}>
+              Undo close
+            </button>
+          ) : null}
           <ContextMeter />
         </div>
       </header>
@@ -1286,7 +1275,6 @@ export function SessionPane() {
         onToggleSetup={toggleSetup}
         stage={chatStage}
       />
-      {project && terminalOpen && cwd && !terminalInBrowser ? <TerminalPane sessionId={session.id} cwd={cwd} onClose={() => setTerminalOpen(false)} /> : null}
       </div>
       {open && !browser.host ? (
         <aside
@@ -1376,9 +1364,9 @@ export function SessionPane() {
           />
         </aside>
       ) : null}
-      {terminalInBrowser && browser.activeId === "terminal" && browser.slot && cwd
+      {terminalInBrowser && browser.slot && cwd
         ? createPortal(
-            <TerminalPane sessionId={session.id} cwd={cwd} onClose={() => closeBrowserPage("terminal")} />,
+            <TerminalTab key={cwd} sessionId={session.id} cwd={cwd} visible={browser.open && browser.activeId === "terminal"} />,
             browser.slot,
           )
         : null}
@@ -1411,19 +1399,20 @@ export function SessionPane() {
             <section className="blender-page" aria-label="Blender">
               <header>
                 <strong>Blender</strong>
-                <button className="tiny" type="button" aria-pressed={blenderOn} onClick={() => desk.setChatPreset("blender", !blenderOn)}>
-                  {blenderOn ? "On" : "Off"}
+                <button className="tiny" type="button" disabled={session.status !== "idle"} onClick={() => desk.setChatPreset("blender", !blenderOn)}>
+                  {blenderOn ? "Turn off" : "Turn on"}
                 </button>
               </header>
-              <p>On hands Blender to the next turn. Off leaves it closed.</p>
+              <p>Blender is {blenderOn ? "on" : "off"} for this chat. Closing the tab keeps this setting.</p>
+              {session.status !== "idle" ? <p>Wait for the current turn to finish before changing Blender.</p> : null}
             </section>,
             browser.slot,
           )
         : null}
-      {browser.host && browser.activeId === "media" && browser.slot
+      {ownsPane && !browser.hidden && browser.host && browser.activeId === "media" && browser.slot
         ? createPortal(<PaneMedia />, browser.slot)
         : null}
-      {browser.host && browser.activeId === "visualize" && browser.slot
+      {ownsPane && !browser.hidden && browser.host && browser.activeId === "visualize" && browser.slot
         ? createPortal(
             <VisualizePane
               title={session.title}
@@ -1468,7 +1457,7 @@ export function SessionPane() {
             browser.slot,
           )
         : null}
-      {previewInBrowser && browser.activeId === "preview" && browser.slot
+      {ownsPane && !browser.hidden && previewInBrowser && browser.activeId === "preview" && browser.slot
         ? createPortal(
             <Suspense fallback={null}>
               <ViewerPanel

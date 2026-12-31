@@ -4900,7 +4900,11 @@ test("project home lists edited files from write tools, not Choose a brain", () 
   assert.match(pane, /customBotId: session.customBotId/);
   assert.match(pane, /sameEditPath/);
   assert.match(pane, /displayEdits\.length > 0 \? \(/);
-  assert.match(pane, /project && terminalOpen && cwd/);
+  assert.match(pane, /terminalInBrowser && browser\.slot && cwd/);
+  assert.match(pane, /const terminalInBrowser = ownsPane && browser\.host && browser\.terminal/);
+  assert.match(pane, /if \(!started && !visible\) return null/);
+  assert.equal(pane.match(/<TerminalPane /g)?.length, 1, "only the owned terminal tab starts a shell");
+  assert.equal(pane.match(/desk\.setChatPreset\("blender"/g)?.length, 1, "only the explicit setting changes Blender");
   assert.doesNotMatch(pane, /FileReview/);
   assert.doesNotMatch(pane, /overlay/);
   assert.doesNotMatch(pane, /if \(open\) \{\s*return \(/);

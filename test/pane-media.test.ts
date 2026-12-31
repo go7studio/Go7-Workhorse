@@ -53,7 +53,8 @@ test("the browser pane plays the same path the chip opens", () => {
   assert.match(body, /openPaneMedia\(part\.text, \{ cwd, vendorSessionId \}\)/);
   assert.match(pane, /browser\.activeId === "media"/);
   assert.match(pane, /<PaneMedia \/>/);
-  assert.match(pane, /closeBrowserPage\("media"\)/);
+  assert.match(pane, /closeBrowser\(\)/);
+  assert.match(pane, /if \(id === "media"\) clearPaneMedia\(\)/);
   assert.match(bridge, /raw\.action === "open-clip"/);
   assert.match(bridge, /raw\.action === "select-chat"/);
   assert.match(store, /action === "open-clip"/);

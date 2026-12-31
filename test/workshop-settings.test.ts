@@ -212,8 +212,8 @@ test("Workshop is a chat basic beside Review and Terminal", () => {
   assert.match(pane, /has-workshop/);
   assert.match(pane, /WORKSHOP_PANE/);
   assert.match(pane, /Resize workshop pane/);
-  assert.match(pane, /setTerminalOpen\(false\);\s+setWorkshopOpen\(false\);/);
-  assert.match(pane, /setFileOut\(false\);\s*setExtraEdits\(\[\]\);\s*setTerminalOpen\(false\);\s*setWorkshopOpen\(false\);\s*setWorkshopOut\(false\);/);
+  assert.match(pane, /paneOwner\.current = session\?\.id;\s*closeBrowser\(\);/);
+  assert.match(pane, /setFileOut\(false\);\s*setExtraEdits\(\[\]\);\s*setWorkshopOpen\(false\);\s*setWorkshopOut\(false\);/);
 
   const css = deskCss();
   assert.match(css, /\.session\.has-workshop/);

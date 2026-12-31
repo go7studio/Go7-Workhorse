@@ -291,11 +291,16 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   folder.
 - A project with several folders runs in the first one still on disk. When none
   is there, the chat names the missing folder.
-- **Browser** in the chat header opens the side pane on a new tab, or closes
-  it. Closing clears the pane's tabs, including Workshop. Review, Terminal,
-  3D, Blender, Workshop, and Visualize open as tabs there. A web tab takes an http or
-  https address and shows that page. Anything else says "Open an http or
-  https address."
+- **Browser** opens the side pane. Press it again to hide the pane and
+  keep its tabs for this chat. The divider remembers its width in this window.
+  Review, Terminal, 3D, Blender, Workshop, and Visualize open as tabs there.
+- **All tabs** lists the open pages. Use Left, Right, Home, and End on the
+  tab strip to switch, or Delete or middle-click to close a tab. **Undo close**
+  restores the last closed New tab and its address draft. **Close all tabs**
+  and switching chats clear the tabs and undo history.
+- A web tab takes an http or https address. Hiding the pane or switching
+  tabs releases the web page. Returning reloads its original address and
+  can lose page edits, navigation history, and scroll position.
 - **Terminal** runs a shell in the chat’s working directory. **Hide terminal**
   leaves the shell running. **Stop** waits for the shell and its observed
   children to exit. A failed check leaves a retry available.
@@ -756,8 +761,9 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   their numbering when a file reloads. glTF buffers and textures stay within
   the project. Preview tools wait for the visible file to load and capture
   an actual PNG of the preview.
-- **Blender** stays off until `/blender on`, or Blender in the browser pane and
-  in This chat. The next turn of that chat then receives `blender-mcp`
+- **Blender** stays off until enabled with `/blender on`, **Turn on** in the
+  Blender tab, or in This chat. Opening or closing the tab leaves the setting
+  alone. The next turn of that chat then receives `blender-mcp`
   (`uvx blender-mcp`). Cursor and a custom bot such as Grok Bot both receive
   it. Workhorse does not launch Blender and does not keep it open. `uvx` and
   Blender have to be installed, and the add-on has to be listening, before

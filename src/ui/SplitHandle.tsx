@@ -7,6 +7,7 @@ export function SplitHandle({
   max,
   reset,
   invert = false,
+  keyboard = false,
   label,
 }: {
   value: number;
@@ -15,6 +16,7 @@ export function SplitHandle({
   max: number;
   reset: number;
   invert?: boolean;
+  keyboard?: boolean;
   label: string;
 }) {
   const start = useRef({ x: 0, width: value });
@@ -37,7 +39,21 @@ export function SplitHandle({
     <button
       className={`split-handle${hot ? " dragging" : ""}${invert ? " invert" : ""}`}
       type="button"
-      tabIndex={-1}
+      tabIndex={keyboard ? 0 : -1}
+      role={keyboard ? "separator" : undefined}
+      aria-orientation={keyboard ? "vertical" : undefined}
+      aria-valuenow={keyboard ? value : undefined}
+      aria-valuemin={keyboard ? min : undefined}
+      aria-valuemax={keyboard ? max : undefined}
+      onKeyDown={keyboard ? (event) => {
+        const step = (invert ? -1 : 1) * (event.shiftKey ? 64 : 16);
+        const next = event.key === "ArrowLeft" ? value - step : event.key === "ArrowRight" ? value + step
+          : event.key === "Home" ? min : event.key === "End" ? max : event.key === "Enter" ? reset : null;
+        if (next == null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onChange(Math.max(min, Math.min(max, next)));
+      } : undefined}
       aria-label={label}
       onDoubleClick={() => onChange(reset)}
       onPointerDown={(event) => {

@@ -1,6 +1,8 @@
 import { flushSync } from "react-dom";
 import { keepsComposerKey } from "./Composer";
-import { browserDebugSnap, closeBrowserPage, isBrowserStart, openNewBrowserTab, selectBrowserPage } from "./pane-browser";
+import { browserDebugSnap, closeBrowser, closeBrowserPage, isBrowserStart, openNewBrowserTab, pressHeaderBrowser,
+  requestBrowserWidth, selectBrowserPage, setBrowserMenu, undoBrowserClose } from "./pane-browser";
+import { readBrowserWidth } from "./WorkshopRail";
 
 /** Dev bridge only. Exercise the same tab actions as the rail and inspect the committed DOM.
  * No arbitrary selectors, input dispatch, chat text, paths or web navigation. */
@@ -10,10 +12,21 @@ export function tabProbe(message: string, session: string | null | undefined, co
   if (busy) return { ok: false, reason: "Close settings, sheets and other panes first." };
   const started = performance.now();
   const [action, target, ...extra] = message.split(" ");
-  if (action === "open" && !target && before.pages.length < 32) {
+  if (message === "open" && before.pages.length < 32) {
     flushSync(() => openNewBrowserTab());
   } else if ((action === "select" || action === "close") && before.pages.includes(target) && !extra.length) {
     flushSync(() => action === "select" ? selectBrowserPage(target) : closeBrowserPage(target));
+  } else if (before.pages.length && ((message === "hide" && !before.hidden) || (message === "show" && before.hidden))) {
+    flushSync(() => pressHeaderBrowser());
+  } else if (before.pages.length && !before.hidden && (message === "overflow" || message === "dismiss")) {
+    flushSync(() => setBrowserMenu(message === "overflow"));
+  } else if (message === "undo" && before.canUndo && before.pages.length < 32) {
+    flushSync(() => undoBrowserClose());
+  } else if (message === "close-all") {
+    flushSync(() => closeBrowser());
+  } else if (action === "width" && before.pages.length && !before.hidden && !extra.length &&
+      (target === "auto" || (/^\d+$/.test(target) && Number(target) >= 360 && Number(target) <= 1100))) {
+    flushSync(() => requestBrowserWidth(target === "auto" ? null : Number(target)));
   } else if (message !== "read") {
     return { ok: false, reason: "Unknown tab action or missing start page." };
   }
@@ -25,12 +38,26 @@ export function tabProbe(message: string, session: string | null | undefined, co
   const viewport = active?.parentElement?.getBoundingClientRect();
   const rect = active?.getBoundingClientRect();
   const address = document.querySelector(".browser-start input[aria-label=Address]");
+  const menu = document.querySelector(".pane-list");
+  const rows = [...(menu?.querySelectorAll("[data-tab-row]") ?? [])];
+  const hit = (selector: string) => {
+    const box = document.querySelector(selector)?.getBoundingClientRect();
+    return box ? Math.min(box.width, box.height) : 0;
+  };
+  const pane = document.querySelector(".workshop-rail");
   return {
     ok: true, session, ...snap, rendered: tabs.length, selected,
+    uniqueLabels: new Set(tabs.map(tab => tab.textContent)).size,
+    tabStops: tabs.filter(tab => tab.getAttribute("tabindex") === "0").length,
+    menuVisible: Boolean(menu?.getClientRects().length), menuRows: rows.length,
+    menuSelection: rows.findIndex(row => row.getAttribute("aria-current") === "page"),
+    menuFocused: Boolean(menu?.contains(document.activeElement)),
+    paneWidth: pane?.getBoundingClientRect().width ?? 0, preferredWidth: readBrowserWidth(),
+    closeSize: hit(".pane-tab-close"), addSize: hit(".pane-tab-add"), listSize: hit(".pane-tab-list"),
     visibility: document.visibilityState, focused: document.hasFocus(),
     headerPressed: header?.getAttribute("aria-pressed") === "true",
     protectedKeys: tabs.every(tab => keepsComposerKey(tab, " ")),
-    activeVisible: Boolean(rect && viewport && rect.left >= viewport.left - 1 && rect.right <= viewport.right + 1),
+    activeVisible: Boolean(rect?.width && viewport?.width && rect.left >= viewport.left - 1 && rect.right <= viewport.right + 1),
     activeWidth: rect?.width ?? 0,
     viewportWidth: viewport?.width ?? 0,
     closeControls: document.querySelectorAll(".pane-tabs .pane-tab-close:enabled").length,

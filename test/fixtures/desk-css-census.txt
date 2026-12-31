@@ -1904,23 +1904,23 @@ fd2872c1c4ba  .workshop-rail.is-browser.is-closing
 b703dc3b8817  @keyframes browser-pane-out
 d50ca3ac0cb0  @media (prefers-reduced-motion: reduce) { .workshop-rail.is-browser.is-closing
 d08a4a64563e  .pane-tabbar
-aead6b518843  .pane-tabs
-0c206712ca8f  .pane-tab
+798b32c6cb27  .pane-tabs
+4ba57e2330fd  .pane-tab
 6d21ea3019d4  .pane-tab.is-active
 c1c893edce8d  .pane-tab button
-44b22d5dac9a  .pane-tab button[role="tab"]
-c803653ab3ba  .pane-tab .pane-tab-close, .pane-tabbar .pane-tab-add
-d200cb6f96b0  .pane-tabbar .pane-tab-add
+c182156fdd8c  .pane-tab button[role="tab"]
+eeeb442de2da  .pane-tabbar .pane-tab-list, .pane-tab .pane-tab-close, .pane-tabbar .pane-tab-add
+e83251fa6558  .pane-tabbar .pane-tab-list, .pane-tabbar .pane-tab-add
 477eb67bcc22  .pane-tab-mark
 a45d00d89394  .pane-tab-mark-ring
 5276bd3db6e8  .pane-tab-mark path
 79b1b5670952  .pane-tab-add:hover, .pane-tab-close:hover
 89676d89f601  .pane-tab-add:hover .pane-tab-mark-ring, .pane-tab-close:hover .pane-tab-mark-ring, .pane-tab-add:focus-visible .pane-tab-mark-ring, .pane-tab-close:focus-visible .pane-tab-mark-ring
-91e59c9d4935  .pane-tab-add:focus-visible, .pane-tab-close:focus-visible
+d621ec266f6e  .pane-tab-add:focus-visible, .pane-tab-close:focus-visible
 ba1b3fbd31ce  .browser-notice
 3b31ad588a92  .browser-notice p
 6e22c58a7a6a  .workshop-rail .pane-browser-slot .file-close-x
-bee27f534441  .browser-start
+612fee5eca8b  .browser-start
 f6869948e164  .browser-start-option
 566952eb2f83  .browser-start-option strong
 234f9b1947ec  .browser-start-option span

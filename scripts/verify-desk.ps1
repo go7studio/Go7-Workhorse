@@ -8,6 +8,7 @@ param(
   [ValidateRange(0,120)][int] $CoolDownSeconds = 5,
   [switch] $Hardware,
   [switch] $Settings,
+  [switch] $Workspace,
   [string] $OtherChat = ""
 )
 $ErrorActionPreference = 'Stop'
@@ -94,6 +95,76 @@ function Test-TabChange($Command, $ExpectedIndex) {
     throw "Unexpected active tab after $Command."
   }
 }
+function Test-WorkspaceStep([string] $Command, [scriptblock] $Ready) {
+  $start = $clock.Elapsed.TotalMilliseconds
+  $view = Read-TabState $Command
+  $commit = $view.commitMs
+  while (!(& $Ready $view) -and $clock.Elapsed.TotalMilliseconds - $start -lt 4000) {
+    Start-Sleep -Milliseconds 100
+    $view = Read-TabState
+  }
+  $steps.Add([ordered]@{
+    action=$Command.Split(' ')[0]; cycle=$cycle; count=$view.pages.Count
+    commitMs=[math]::Round($commit,2); settledMs=[math]::Round($clock.Elapsed.TotalMilliseconds-$start,2)
+    hidden=$view.hidden; headerPressed=$view.headerPressed; activeVisible=$view.activeVisible
+    paneWidth=$view.paneWidth; preferredWidth=$view.preferredWidth; uniqueLabels=$view.uniqueLabels
+    menuVisible=$view.menuVisible; menuRows=$view.menuRows; menuSelection=$view.menuSelection
+    menuFocused=$view.menuFocused; tabStops=$view.tabStops; canUndo=$view.canUndo
+    addSize=$view.addSize; closeSize=$view.closeSize; listSize=$view.listSize
+  })
+  if ($view.session -cne $initial.session -or $view.listeners -ne $initial.listeners -or !(& $Ready $view)) {
+    throw "Workspace check failed for $Command."
+  }
+  return $view
+}
+
+function Test-Workspace {
+  for ($i=0; $i -lt $Tabs; $i++) { Test-TabChange open $i }
+  $before = Test-WorkspaceStep read { param($v)
+    $v.activeVisible -and $v.uniqueLabels -eq $Tabs -and $v.tabStops -eq 1 -and
+      $v.closeSize -ge 28 -and $v.addSize -ge 28 -and $v.listSize -ge 28
+  }
+  $null = Test-WorkspaceStep overflow { param($v)
+    $v.menuVisible -and $v.menuRows -eq $Tabs -and $v.menuSelection -eq $Tabs-1 -and $v.menuFocused
+  }
+  $null = Test-WorkspaceStep dismiss { param($v) !$v.menuVisible }
+  $active = $owned[-1]
+  $restore = if ($null -eq $before.preferredWidth) { 'auto' } else { $before.preferredWidth }
+  # 360 is the minimum. Every supported window can show it, including a narrow one.
+  try {
+    $null = Test-WorkspaceStep 'width 360' { param($v)
+      $v.preferredWidth -eq 360 -and [math]::Abs($v.paneWidth - 360) -le 1 -and $v.activeVisible
+    }
+    $null = Test-WorkspaceStep hide { param($v)
+      $v.hidden -and !$v.headerPressed -and !$v.addressVisible -and !$v.paneWidth -and
+        $v.activeId -ceq $active -and ($v.pages -join ',') -ceq ($owned -join ',')
+    }
+    $null = Test-WorkspaceStep show { param($v)
+      !$v.hidden -and $v.headerPressed -and $v.activeVisible -and $v.addressVisible -and
+        [math]::Abs($v.paneWidth - 360) -le 1 -and $v.activeId -ceq $active -and
+        ($v.pages -join ',') -ceq ($owned -join ',')
+    }
+  } finally {
+    $view = Read-TabState
+    if ($view.session -ceq $initial.session -and ($view.pages -join ',') -ceq ($owned -join ',')) {
+      if ($view.hidden) { $null = Read-TabState show }
+      $null = Test-WorkspaceStep "width $restore" { param($v)
+        $v.preferredWidth -eq $before.preferredWidth -and $v.activeVisible
+      }
+    }
+  }
+  Test-TabChange "close $active" ($owned.Count-2)
+  $restored = Test-WorkspaceStep undo { param($v)
+    !$v.canUndo -and $v.activeId -ceq $active -and $v.activeVisible -and $v.pages.Count -eq $Tabs
+  }
+  $owned.Add($active)
+  if (($restored.pages -join ',') -cne ($owned -join ',')) { throw 'Tab order changed on Undo.' }
+  $null = Test-WorkspaceStep 'close-all' { param($v)
+    !$v.rendered -and !$v.pages.Count -and !$v.headerPressed -and !$v.canUndo
+  }
+  $owned.Clear()
+}
+
 function Select-TestChat($Chat) {
   $start = $clock.Elapsed.TotalMilliseconds
   $reply = Invoke-DeskAction @{ action='select-chat'; chat=$Chat; name='fast' }
@@ -139,6 +210,11 @@ try {
     Test-TabChange "select $($owned[-1])" ($owned.Count-1)
     while ($owned.Count) { Test-TabChange "close $($owned[-1])" ($owned.Count-2) }
     Add-ResourceSample closed
+  }
+  if ($Workspace) {
+    $cycle = $Cycles
+    Test-Workspace
+    Add-ResourceSample workspace
   }
   if ($OtherChat) {
     $cycle = $Cycles
@@ -202,7 +278,7 @@ try {
   } finally {
     [ordered]@{
       version=$version; mainPid=$main.Id; logicalProcessors=[Environment]::ProcessorCount
-      cycles=$Cycles; tabs=$Tabs; passed=$passed; durationMs=$clock.ElapsedMilliseconds
+      cycles=$Cycles; tabs=$Tabs; workspace=[bool]$Workspace; passed=$passed; durationMs=$clock.ElapsedMilliseconds
       samples=$samples; steps=$steps
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $OutputPath -Encoding utf8
   }

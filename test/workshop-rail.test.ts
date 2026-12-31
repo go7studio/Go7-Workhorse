@@ -384,24 +384,12 @@ test("empty / all-Off rail is hidden until a pack is On", () => {
   assert.doesNotMatch(html, /workshop-manage-sheet/);
 });
 
-test("Activity and Browser header controls open and light on the first action and close on the second", () => {
+test("Activity and Browser header controls light on the first action and hide on the second", () => {
   const pane = readFileSync(path.join(ROOT, "src", "ui", "SessionPane.tsx"), "utf8");
-  const browserSrc = readFileSync(path.join(ROOT, "src", "ui", "pane-browser.ts"), "utf8");
-  const openFn = pane.slice(pane.indexOf("const openBrowser"), pane.indexOf("const toggleBrowser"));
-  assert.ok(openFn.includes("const openBrowser"));
-  assert.doesNotMatch(openFn, /if \(!browser\.host\) return/);
-  assert.match(openFn, /pressHeaderBrowser\(\)/);
-  const pressFn = browserSrc.slice(
-    browserSrc.indexOf("export function pressHeaderBrowser"),
-    browserSrc.indexOf("export function selectBrowserPage"),
-  );
-  assert.match(pressFn, /openBrowserPage\(\{ id: "start", title: "New tab" \}\)/);
-  assert.match(pressFn, /closeBrowser\(\)/);
-  assert.match(pane, /const browserOpen = browser\.pages\.length > 0 \|\| browser\.workshop;/);
-  assert.match(pane, /const toggleBrowser = \(\) => \{\s*if \(browserOpen\) closeBrowser\(\);\s*else openBrowser\(\);\s*\};/);
+  assert.match(pane, /const browserOpen = browser\.open;/);
   assert.match(pane, /className=\{browserHeaderClass\(browserOpen\)\}/);
   assert.match(pane, /aria-pressed=\{browserOpen\}/);
-  assert.match(pane, /onClick=\{toggleBrowser\}/);
+  assert.match(pane, /onClick=\{pressHeaderBrowser\}/);
   assert.doesNotMatch(pane, /aria-pressed=\{browser\.host\}/);
   assert.match(pane, /pressActivityHeader\(\{ open: activityOpen, closing: activityOut \}/);
   assert.match(pane, /finishActivityHeaderClose\(\{ open: activityOpen, closing: activityOut \}\)/);
@@ -471,8 +459,8 @@ test("Activity and Browser header controls open and light on the first action an
     assert.equal(pressHeaderBrowser(), false);
     assert.equal(browserHeaderPressed(), false);
     assert.equal(browserDebugSnap().workshop, false);
-    assert.deepEqual(browserDebugSnap().pages, []);
-    assert.equal(render(createElement(WorkshopRail)), "");
+    assert.deepEqual(browserDebugSnap().pages, ["start"]);
+    assert.match(render(createElement(WorkshopRail)), /<aside [^>]*hidden=""/);
     assert.match(browserFace(false), /aria-pressed="false"/);
     assert.doesNotMatch(browserFace(false), /active-kind/);
 
@@ -480,8 +468,10 @@ test("Activity and Browser header controls open and light on the first action an
     selectBrowserPage("workshop");
     assert.equal(browserDebugSnap().workshop, true);
     assert.equal(pressHeaderBrowser(), false);
-    assert.equal(browserDebugSnap().workshop, false);
-    assert.deepEqual(browserDebugSnap().pages, []);
+    assert.equal(browserDebugSnap().workshop, true);
+    assert.deepEqual(browserDebugSnap().pages, ["start"]);
+    assert.match(render(createElement(WorkshopRail)), /<aside [^>]*hidden=""/);
+    closeBrowser();
     assert.equal(render(createElement(WorkshopRail)), "");
   } finally {
     closeBrowser();
@@ -494,7 +484,8 @@ test("a second New tab is its own page, and Workshop shows with no pack On", () 
   selectBrowserPage("workshop");
   try {
     const html = render(createElement(WorkshopRail));
-    assert.equal(html.split(">New tab<").length - 1, 2);
+    assert.equal(html.split(">New tab<").length - 1, 1);
+    assert.equal(html.split(">New tab 2<").length - 1, 1);
     assert.match(html, /No packs are on/);
     assert.match(html, />Manage</);
   } finally {
@@ -509,7 +500,7 @@ test("middle-click closes an open browser tab", () => {
   assert.equal(middleButtonClosesTab(2), false);
   const rail = readFileSync(path.join(ROOT, "src", "ui", "WorkshopRail.tsx"), "utf8");
   const tabs = rail.match(/<PaneTab /g) ?? [];
-  assert.equal(tabs.length, 2, "the browser-only bar and the workshop bar both close on middle-click");
+  assert.equal(tabs.length, 1, "browser and workshop share the same tab row");
   assert.match(rail, /middleButtonClosesTab\(event\.button\)/);
   assert.match(rail, /closeBrowserPage\(tab\.id\)/);
   openBrowserPage({ id: "start", title: "New tab" });
@@ -524,11 +515,11 @@ test("middle-click closes an open browser tab", () => {
   }
 });
 
-test("tab close and add use a tight hover target", () => {
+test("tab close and add retain centered glyphs in larger targets", () => {
   const css = deskCss();
-  assert.match(css, /\.pane-tab \.pane-tab-close,\s*\.pane-tabbar \.pane-tab-add \{[^}]*width:\s*18px/s);
+  assert.match(css, /\.pane-tab \.pane-tab-close,\s*\.pane-tabbar \.pane-tab-add \{[^}]*width:\s*28px/s);
   assert.match(css, /\.pane-tab \.pane-tab-close,\s*\.pane-tabbar \.pane-tab-add \{[^}]*border-radius:\s*999px/s);
-  assert.match(css, /\.pane-tab-add:focus-visible,\s*\.pane-tab-close:focus-visible \{[^}]*outline-offset:\s*0/s);
+  assert.match(css, /\.pane-tab-add:focus-visible,\s*\.pane-tab-close:focus-visible \{[^}]*outline-offset:\s*-2px/s);
   assert.match(css, /\.pane-tab-mark-ring \{[^}]*fill:\s*transparent/s);
   openBrowserPage({ id: "start", title: "New tab" });
   try {
@@ -562,7 +553,7 @@ test("the browser opens onto an even share of the room beside the sidebar", () =
   assert.match(css, /animation: browser-pane-out var\(--pane-open\) var\(--ease\) both/);
   assert.match(css, /\.workshop-rail\.is-browser \{[^}]*width:\s*100%/s);
   const rail = readFileSync(path.join(ROOT, "src", "ui", "WorkshopRail.tsx"), "utf8");
-  assert.match(rail, /evenPaneWidth/);
+  assert.match(rail, /fitBrowserWidth/);
   assert.match(rail, /--browser-track/);
   assert.match(rail, /setProperty\("--browser-track", "0px"\)/);
   assert.match(rail, /animationName !== "browser-pane-out"/);
@@ -570,7 +561,7 @@ test("the browser opens onto an even share of the room beside the sidebar", () =
 
 test("rail source exposes Manage on collapsed/expanded; empty hides the rail; sheet is Manage packs", () => {
   const rail = readFileSync(path.join(ROOT, "src", "ui", "WorkshopRail.tsx"), "utf8");
-  assert.match(rail, /if \(on\.length === 0 && browser\.pages\.length === 0 && !browser\.workshop\) return null/);
+  assert.match(rail, /if \(!browser\.workshop && browser\.pages\.length === 0\) return null/);
   assert.doesNotMatch(rail, /workshop-rail-add-packs/);
   assert.doesNotMatch(rail, /workshop-rail-turn-on/);
   assert.doesNotMatch(rail, /Add packs/);
@@ -646,7 +637,7 @@ test("ADV A–F: all-Off honesty, Remove confirm, Available name, sheet Detach h
   const rail = readFileSync(path.join(ROOT, "src", "ui", "WorkshopRail.tsx"), "utf8");
   const block = readFileSync(path.join(ROOT, "src", "ui", "WorkshopBlock.tsx"), "utf8");
   // A: nothing On → rail hidden; Install / Turn on live in Settings → Workshop.
-  assert.match(rail, /if \(on\.length === 0 && browser\.pages\.length === 0 && !browser\.workshop\) return null/);
+  assert.match(rail, /if \(!browser\.workshop && browser\.pages\.length === 0\) return null/);
   assert.doesNotMatch(rail, /workshop-rail-turn-on/);
   assert.doesNotMatch(rail, /workshopList/);
   assert.doesNotMatch(rail, /zeroInstalled/);

@@ -85,8 +85,11 @@ function Test-TabChange($Command, $ExpectedIndex) {
     Start-Sleep -Milliseconds 80
     $state = Read-TabState
   }
+  # The expanded Workshop rail owns an Add control even when the last page closes.
+  $expectedAdd = if ($owned.Count) { 1 } else { $initial.addControls }
   $steps.Add([ordered]@{
     action=$Command.Split(' ')[0]; cycle=$cycle; count=$owned.Count; nodes=$state.nodes
+    addControls=$state.addControls; closeControls=$state.closeControls
     roundTripMs=[math]::Round($elapsed,2); settledMs=[math]::Round($clock.Elapsed.TotalMilliseconds-$start,2)
     commitMs=[math]::Round($commit,2); listeners=$state.listeners
     heapBytes=$state.heapBytes; dpr=$state.dpr; width=$state.width; height=$state.height
@@ -95,7 +98,7 @@ function Test-TabChange($Command, $ExpectedIndex) {
   })
   if (($state.pages -join ',') -ne ($owned -join ',') -or $state.rendered -ne $owned.Count -or
       $state.closeControls -ne $owned.Count -or $state.listeners -ne $initial.listeners -or
-      $state.selected.Count -ne [int]($owned.Count -gt 0) -or $state.addControls -ne [int]($owned.Count -gt 0) -or
+      $state.selected.Count -ne [int]($owned.Count -gt 0) -or $state.addControls -ne $expectedAdd -or
       $state.addressVisible -ne ($owned.Count -gt 0) -or $state.headerPressed -ne ($owned.Count -gt 0) -or
       !$state.protectedKeys) { throw "Tab state and DOM disagree after $Command." }
   if ($owned.Count -and ($state.selected[0] -ne $ExpectedIndex -or $state.activeId -ne $owned[$ExpectedIndex])) {
@@ -186,6 +189,7 @@ function Select-TestChat($Chat) {
 }
 
 $initial = Read-TabState
+if ($initial.addControls -notin @(0,1) -or ($initial.addControls -and !$initial.host)) { throw 'Unexpected starting Add control.' }
 if ($initial.pages.Count -or $initial.rendered -or !$initial.session) { throw 'Select an idle chat with no tabs open.' }
 if ($OtherChat) {
   $reply = Invoke-RestMethod -Uri "$($record.url)/link/chats" -TimeoutSec 8 -MaximumRedirection 0 -Headers @{

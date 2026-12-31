@@ -291,7 +291,7 @@ test("an unchanged usage log or settings object is not stringified again", () =>
 
 test("the store and the main process both use the hot tick", () => {
   const store = fs.readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
-  const effect = store.slice(store.indexOf("if (previous && deskPersistBodyEqual(previous, state)) return;"), store.indexOf("}, [ready, state]);"));
+  const effect = store.slice(store.indexOf("if (previous && deskPersistBodyEqual(previous, durable)) return;"), store.indexOf("}, [ready, state]);"));
   assert.match(effect, /hotSavePayload\(/);
   assert.match(effect, /saveState\(payload\.body\)/);
   assert.doesNotMatch(effect, /saveState\(\{\s*\.\.\.state/);

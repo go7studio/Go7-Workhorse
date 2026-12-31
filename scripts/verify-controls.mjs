@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { check, effectFor, find, fixture, loadControls, render, results, scenario } from "./control-runtime.mjs";
 
-const { SessionSetup, Settings, WorkshopBlock, ApiToolsPane, McpServersPane, LocalComputeBlock, TeamBlock, ChatRow, JoinTeamField, CrewTray, ActivityPanel, ReassignMenu, ChildNeedsPill, ActivityHeaderButton, BackgroundBrowserStrip, VendorTasksStrip } = await loadControls(["src/ui/SessionSetup.tsx","src/ui/Settings.tsx","src/ui/ComputerSeatCard.tsx","src/ui/SkillsPane.tsx","src/ui/WorkshopBlock.tsx","src/ui/UsagePane.tsx","src/ui/WatchPane.tsx","src/ui/RoutingPane.tsx","src/ui/LearningPane.tsx","src/ui/BotKnowledgePane.tsx","src/ui/RuntimePanel.tsx","src/ui/ApiToolsPane.tsx","src/ui/McpServersPane.tsx","src/ui/LocalComputeBlock.tsx","src/ui/TeamBlock.tsx","src/ui/ChatRow.tsx","src/ui/CrewTray.tsx","src/ui/ActivityPanel.tsx","src/ui/ReassignMenu.tsx","src/ui/BackgroundBrowserStrip.tsx","src/ui/VendorTasksStrip.tsx"]);
+const { SessionSetup, Settings, WorkshopBlock, ApiToolsPane, McpServersPane, LocalComputeBlock, TeamBlock, ChatRow, JoinTeamField, CrewTray, ActivityPanel, ReassignMenu, ChildNeedsPill, ActivityHeaderButton, BackgroundBrowserStrip, VendorTasksStrip, MediaFocus, MediaNoteCard } = await loadControls(["src/ui/SessionSetup.tsx","src/ui/Settings.tsx","src/ui/ComputerSeatCard.tsx","src/ui/SkillsPane.tsx","src/ui/WorkshopBlock.tsx","src/ui/UsagePane.tsx","src/ui/WatchPane.tsx","src/ui/RoutingPane.tsx","src/ui/LearningPane.tsx","src/ui/BotKnowledgePane.tsx","src/ui/RuntimePanel.tsx","src/ui/ApiToolsPane.tsx","src/ui/McpServersPane.tsx","src/ui/LocalComputeBlock.tsx","src/ui/TeamBlock.tsx","src/ui/ChatRow.tsx","src/ui/CrewTray.tsx","src/ui/ActivityPanel.tsx","src/ui/ReassignMenu.tsx","src/ui/BackgroundBrowserStrip.tsx","src/ui/VendorTasksStrip.tsx","src/ui/MediaFocus.tsx"]);
 const { desk, record, calls } = fixture();
 const events = [
   "setUsageRange", "setUsagePlanWindow", "closeUsage", "closeSettings", "setSettingsSection", "setTheme", "updateProfile", "setRetentionDays",
@@ -866,6 +866,110 @@ await scenario(async () => {
   stop.props.onClick();
   await tick();
   check(stop, "rejected Stop stays visible", () => assert.match(strip().html, /Could not confirm Stop/));
+});
+
+const noteDesk = fixture().desk;
+const still = { id: "still", name: "sample.png", kind: "image", mimeType: "image/png", data: "test" };
+const focus = (image = still) => render(noteDesk, MediaFocus, {
+  image, src: "data:,", onDrop: record("attach"), onClose: record("closeMedia"),
+});
+const openMedia = () => {
+  const open = label(focus(), "Open sample.png");
+  open.props.onClick();
+  check(open, "opens note editor", () => assert.ok(text(focus(), "Done")));
+};
+
+const noteInput = v => label(v, "Note for the chat");
+function addNote(value) {
+  edit(focus, noteInput, value);
+  const form = find(focus(), row => row.props.className === "media-focus-compose");
+  form.props.onSubmit(ev);
+  check(form, "saves note to the visible list", () => {
+    assert.equal(noteInput(focus()).props.value,"");
+    assert.match(focus().html, /Remove note 1/);
+  });
+}
+await scenario(async () => {
+  openMedia();
+  addNote("First version");
+  const revise = find(focus(), row => row.props.className?.startsWith?.("media-note-edit"));
+  revise.props.onClick();
+  check(revise, "loads original for editing", () => assert.equal(noteInput(focus()).props.value, "First version"));
+  edit(focus, noteInput, "Correction");
+  const done = text(focus(), "Done");
+  calls.length = 0;
+  done.props.onClick();
+  await tick();
+  check(done, "replaces the original note on Done", () => {
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0][0], "attach");
+    assert.match(calls[0][2].text, /Correction/);
+    assert.doesNotMatch(calls[0][2].text, /First version/);
+    assert.deepEqual(calls[1], ["closeMedia"]);
+  });
+});
+await scenario(async () => {
+  openMedia();
+  addNote("Delete me");
+  find(focus(), row => row.props.className?.startsWith?.("media-note-edit")).props.onClick();
+  const remove = label(focus(), "Remove note 1");
+  remove.props.onClick();
+  check(remove, "clears pending edits on deletion", () => {
+    assert.equal(noteInput(focus()).props.value,"");
+    assert.ok(text(focus(), "Add note"));
+  });
+  dispatch(text(focus(), "Done"), "closeMedia");
+});
+
+await scenario(async () => {
+  const open = text(focus(), "sample.png");
+  open.props.onClick();
+  check(open, "title also opens editor", () => assert.ok(text(focus(), "Annotate")));
+  blocked(text(focus(), "Add note"));
+  const tools = text(focus(), "Annotate");
+  tools.props.onClick();
+  check(tools, "opens drawing controls", () => assert.equal(text(focus(), "Annotate").props["aria-pressed"], true));
+  for (const name of ["circle", "arrow", "box", "draw", "delete", "text"]) {
+    const tool = label(focus(), name);
+    tool.props.onClick();
+    check(tool, "selects " + name, () => assert.equal(label(focus(), name).props["aria-pressed"], true));
+  }
+  const colorsAndFonts = focus().rows.filter(row => row.props.role === "radio");
+  assert.ok(colorsAndFonts.length >= 5);
+  for (const row of colorsAndFonts) {
+    row.props.onClick();
+    check(row, "applies " + row.label, () => assert.equal(label(focus(), row.label).props["aria-checked"], true));
+  }
+  const toggle = text(focus(), "Prefix");
+  toggle.props.onClick();
+  check(toggle, "opens prefix fields", () => assert.equal(text(focus(), "Prefix").props["aria-pressed"], true));
+  for (const row of focus().rows.filter(row => row.props.placeholder === "Prefix")) {
+    edit(focus, v => label(v, row.label), "Meaning of " + row.label);
+  }
+  const prefixes = label(focus(), "Prefixes");
+  let prevented = false;
+  prefixes.props.onSubmit({ preventDefault: () => { prevented = true; } });
+  check(prefixes, "keeps the editor open on Enter", () => assert.equal(prevented, true));
+  text(focus(), "Annotate").props.onClick();
+  addNote("before");
+  find(focus(), row => row.props.className?.startsWith?.("media-note-edit")).props.onClick();
+  edit(focus, noteInput, "after");
+  const save = text(focus(), "Save");
+  find(focus(), row => row.props.className === "media-focus-compose").props.onSubmit(ev);
+  check(save, "Save form replaces the selected note", () => {
+    assert.doesNotMatch(focus().html, /Remove note 2/);
+    assert.match(focus().html, /after/);
+  });
+  dispatch(label(focus(), "Close"), "closeMedia");
+});
+await scenario(async () => {
+  const clip = () => focus({ ...still, kind: "video", name: "sample.mp4", mimeType: "video/mp4" });
+  label(clip(), "Open sample.mp4").props.onClick();
+  const audio = text(clip(), "Audio");
+  audio.props.onClick();
+  check(audio, "opens track controls", () => assert.equal(text(clip(), "Audio").props["aria-pressed"], true));
+  edit(clip, noteInput, "Wait for duration");
+  blocked(text(clip(), "Add note"));
 });
 
 process.stdout.write(JSON.stringify(results()) + "\n");

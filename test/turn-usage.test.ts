@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { ClosedTurns } from "../src/lib/turn-usage";
 import type { UsageDraft } from "../src/lib/types";
 
-const owner = { id: "chat", model: "one", provider: "custom" as const, customBotId: "bot-1" };
+const owner = { id: "chat", projectId: "one-project", model: "one", provider: "custom" as const, customBotId: "bot-1" };
 const bill: UsageDraft = {
   sessionId: "chat", model: "one", provider: "custom", inputTokens: 17, outputTokens: 5,
   cacheReadTokens: 0, cacheWriteTokens: 0, source: "turn",
@@ -27,7 +27,7 @@ test("terminal usage cannot spill into a new model or double book a closed turn"
 
 test("a late real bill replaces a Cursor estimate under the original event ID", () => {
   const turns = new ClosedTurns();
-  const closed = turns.close({ id: "chat", provider: "cursor", model: "composer" }, "a", { ...bill, source: "estimate" })!;
+  const closed = turns.close({ id: "chat", projectId: null, provider: "cursor", model: "composer" }, "a", { ...bill, source: "estimate" })!;
   assert.equal(turns.lateBill(closed, { ...bill, source: "estimate" }), undefined);
   const late = turns.lateBill(closed, { ...bill, provider: "cursor", model: "composer" });
   assert.equal(late?.inputTokens, 17);

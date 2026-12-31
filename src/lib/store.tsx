@@ -1,3 +1,4 @@
+import { prepareWorkerStart, refuseWorkerStart } from "./worker-start";
 import {
   JUDGE_MODEL,
   boundJudgeReport,
@@ -1386,7 +1387,7 @@ const cancelAsked = new Map<string, string>();
 function runKeyOf(session: Pick<Session, "agentRun"> | undefined): string {
   const run = session?.agentRun;
   if (!run) return "chat";
-  return run.correlationId?.trim() || String(run.startedAt ?? "");
+  return run.runId?.trim() || run.correlationId?.trim() || String(run.startedAt ?? "");
 }
 
 function peekCancelAsked(sessionId: string, runKey: string): boolean {
@@ -4866,7 +4867,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const child = snapshot.sessions.find((item) => item.id === sessionId);
     if (!child) return { ok: false, message: "That chat is gone." };
     if (!child.agentRun) return { ok: false, message: "This chat is not a worker." };
-    if (child.agentRun.status === "running" || child.status === "running") {
+    if (child.agentRun.status === "running" || child.status === "running" || child.status === "needs-input") {
       return { ok: false, message: "It is already running." };
     }
     if (child.agentRun.status !== "interrupted") {
@@ -4876,13 +4877,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!brief) return { ok: false, message: "This worker has no brief to resume from." };
 
     const startedAt = Date.now();
-    setState((current) => ({
+    const runId = uid("run");
+    flushSync(() => setState((current) => ({
       ...current,
       sessions: current.sessions.map((item) => {
         if (item.id === child.id) {
           return {
             ...item,
-            agentRun: { ...item.agentRun!, status: "running" as const, startedAt, finishedAt: undefined, error: undefined },
+            agentRun: { ...item.agentRun!, runId, status: "running" as const, startedAt, finishedAt: undefined, error: undefined },
           };
         }
         if (item.id === child.parentId && item.lineup) {
@@ -4898,45 +4900,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         return item;
       }),
-    }));
-    // hideUser: the brief is already the first thing in this chat. Showing it
-    // again would read as the user asking twice.
-    const resume = () => send(brief, { sessionId: child.id, hideUser: true });
-    // The sweep may have let this worker's folder go once it kept the work at a
-    // rescue ref. Main answers with the folder as it is, or rebuilt from that
-    // ref. A folder it cannot give back, or a call that fails outright, leaves
-    // the worker interrupted and saying why; the turn never starts without it.
+    })));
+    const { start, reject: interrupt } = prepareWorkerStart(runId,
+      () => stateRef.current.sessions.find(item => item.id === child.id),
+      () => peekCancelAsked(child.id, runId),
+      error => setState(current => refuseWorkerStart(current, child.id, runId, "interrupted", error, Date.now())),
+    );
+    const resume = () => start(() => send(brief, { sessionId: child.id, hideUser: true }));
     const environment = child.environment;
     if (environment?.kind === "worktree" && environment.gitRoot && window.workhorse?.ensureWorktree) {
-      const interrupt = (error: string) => {
-        const finishedAt = Date.now();
-        setState((current) => ({
-          ...current,
-          sessions: current.sessions.map((item) => {
-            if (item.id === child.id && item.agentRun) {
-              return { ...item, agentRun: { ...item.agentRun, status: "interrupted" as const, finishedAt, error } };
-            }
-            if (item.id === child.parentId && item.lineup) {
-              return {
-                ...item,
-                lineup: {
-                  ...item.lineup,
-                  rows: item.lineup.rows.map((row) =>
-                    row.childId === child.id ? { ...row, status: "interrupted" as const, finishedAt } : row,
-                  ),
-                },
-              };
-            }
-            return item;
-          }),
-        }));
-      };
       void window.workhorse.ensureWorktree({ sessionId: child.id, root: environment.gitRoot }).then(
         (result) => (result.ok ? resume() : interrupt(result.message)),
         (error: unknown) => interrupt(`Could not get the worker's folder back: ${error instanceof Error ? error.message : String(error)}`),
       );
-    } else {
-      resume();
+    } else if (!resume()) {
+      return { ok: false, message: "Could not resume this worker. Check the connection and folder." };
     }
     return { ok: true, message: "Resumed." };
   }, [send]);
@@ -4950,7 +4928,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const child = snapshot.sessions.find((item) => item.id === sessionId);
       if (!child) return { ok: false, message: "That chat is gone." };
       if (!child.agentRun) return { ok: false, message: "This chat is not a worker." };
-      if (child.agentRun.status === "running" || child.status === "running") {
+      if (child.agentRun.status === "running" || child.status === "running" || child.status === "needs-input") {
         return { ok: false, message: "It is already running." };
       }
       if (target) {
@@ -4975,7 +4953,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!brief) return { ok: false, message: "This worker has no brief to retry from." };
 
       const startedAt = Date.now();
-      setState((current) => ({
+      const runId = uid("run");
+      flushSync(() => setState((current) => ({
         ...current,
         sessions: current.sessions.map((item) => {
           if (item.id === child.id) {
@@ -4994,6 +4973,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               agentRun: item.agentRun
                 ? {
                     ...item.agentRun,
+                    runId,
+                    verdict: undefined,
+                    judgeFailed: undefined,
                     status: "running" as const,
                     startedAt,
                     finishedAt: undefined,
@@ -5027,41 +5009,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
           return item;
         }),
-      }));
-
-      const launch = () => send(brief, { sessionId: child.id, hideUser: true });
+      })));
+      const { start, reject: failEnsure } = prepareWorkerStart(runId,
+        () => stateRef.current.sessions.find(item => item.id === child.id),
+        () => peekCancelAsked(child.id, runId),
+        error => setState(current => refuseWorkerStart(current, child.id, runId, "failed", error, Date.now())),
+      );
+      const launch = () => start(() => send(brief, { sessionId: child.id, hideUser: true }));
       const environment = child.environment;
       if (environment?.kind === "worktree" && environment.gitRoot && window.workhorse?.ensureWorktree) {
-        const failEnsure = (error: string) => {
-          const finishedAt = Date.now();
-          setState((current) => ({
-            ...current,
-            sessions: current.sessions.map((item) => {
-              if (item.id === child.id && item.agentRun) {
-                return { ...item, agentRun: { ...item.agentRun, status: "failed" as const, finishedAt, error } };
-              }
-              if (item.id === child.parentId && item.lineup) {
-                return {
-                  ...item,
-                  lineup: {
-                    ...item.lineup,
-                    rows: item.lineup.rows.map((row) =>
-                      row.childId === child.id ? { ...row, status: "failed" as const, finishedAt, error } : row,
-                    ),
-                  },
-                };
-              }
-              return item;
-            }),
-          }));
-        };
         void window.workhorse.ensureWorktree({ sessionId: child.id, root: environment.gitRoot }).then(
           (result) => (result.ok ? launch() : failEnsure(result.message)),
           (error: unknown) =>
             failEnsure(`Could not prepare the worker folder: ${error instanceof Error ? error.message : String(error)}`),
         );
-      } else {
-        launch();
+      } else if (!launch()) {
+        return { ok: false, message: "Could not retry this worker. Check the connection and folder." };
       }
       return { ok: true, message: target ? "Reassigned." : "Retried." };
     },

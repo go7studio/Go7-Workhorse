@@ -34,8 +34,6 @@ import { GEMINI_LOGIN_REMOVED } from "../src/lib/providers";
 import { listVendorModels, listVendorModelsAsync, rememberDeskCatalog, rememberVendorModels, type CustomBotCatalog } from "./vendor-models";
 import { fetchGrokPlanUsage } from "./grok-plan";
 import { fetchCodexPlanUsage } from "./codex-plan";
-import { fetchClaudePlanUsage } from "./claude-plan";
-import { fetchCursorPlanUsage, fetchCursorLedgerEvents } from "./cursor-plan";
 import { fetchCustomPlanUsage, grokBotLeftoverPath } from "./custom-plan";
 import { fetchCustomModels } from "./custom-models";
 import type { PermissionAnswer } from "../src/lib/permissions";
@@ -933,6 +931,9 @@ const HOUSEKEEPING_DELAY_MS = 30_000;
 const deskJobEntry = app.isPackaged
   ? path.join(process.resourcesPath, "app.asar.unpacked", "dist-electron", "desk-jobs.mjs")
   : path.join(__dirname, "desk-jobs.mjs");
+const meterEntry = path.join(path.dirname(deskJobEntry), "meter-job.mjs");
+const cursorMeter = coalesceReads(() => runDeskJob(meterEntry, { type: "cursorPlan" }));
+const claudeMeter = coalesceReads(() => runDeskJob(meterEntry, { type: "claudePlan" }));
 const sweepGuard = new SweepGuard();
 const skillReads = coalesceReads(folders => runDeskJob(deskJobEntry, {
   type: "skills", folders, home: os.homedir(), shipped: resolveShippedWorkhorseSkills(),
@@ -3193,7 +3194,7 @@ app.whenReady().then(async () => {
   ipcMain.removeHandler("claude:plan-usage");
   ipcMain.handle("claude:plan-usage", async () => {
     try {
-      return (await fetchClaudePlanUsage()) ?? null;
+      return (await claudeMeter.read([])) ?? null;
     } catch {
       return null;
     }
@@ -3201,7 +3202,7 @@ app.whenReady().then(async () => {
   ipcMain.removeHandler("cursor:plan-usage");
   ipcMain.handle("cursor:plan-usage", async () => {
     try {
-      return (await fetchCursorPlanUsage()) ?? null;
+      return (await cursorMeter.read([])) ?? null;
     } catch {
       return null;
     }
@@ -3212,7 +3213,8 @@ app.whenReady().then(async () => {
   ipcMain.handle("cursor:ledger-events", async (_event, raw?: { startDate?: number; endDate?: number }) => {
     try {
       return (
-        (await fetchCursorLedgerEvents({
+        (await runDeskJob(meterEntry, {
+          type: "cursorLedger",
           startDate: typeof raw?.startDate === "number" ? raw.startDate : undefined,
           endDate: typeof raw?.endDate === "number" ? raw.endDate : undefined,
         })) ?? null

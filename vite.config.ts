@@ -64,6 +64,17 @@ export default defineConfig({
         },
       },
     }),
+    electronMcp({
+      entry: "electron/meter-job.ts",
+      onstart() {},
+      vite: {
+        build: {
+          rollupOptions: {
+            output: { entryFileNames: "meter-job.mjs", format: "es", inlineDynamicImports: true },
+          },
+        },
+      },
+    }),
     // Own build so Grok can spawn one file. Sharing main's Rollup graph
     // emitted a hashed chunk and a stub that died on initialize.
     electronMcp({

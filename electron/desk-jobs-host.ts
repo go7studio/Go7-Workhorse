@@ -4,6 +4,11 @@ import type { listDeskSkills, readDeskSkill } from "./desk-export-host";
 import type { measureWorktreeStore, sweepAgedStateBackups } from "./user-data-hygiene";
 import type { pruneOrphanWorktrees } from "./worktree-host";
 
+export type MeterJob =
+  | { type: "claudePlan" }
+  | { type: "cursorPlan" }
+  | { type: "cursorLedger"; startDate?: number; endDate?: number };
+
 export type DeskJob =
   | { type: "selection"; paths: string[] }
   | { type: "readSkill"; query: string; folders: string[]; home: string; shipped?: string }
@@ -11,6 +16,9 @@ export type DeskJob =
   | { type: "maintenance"; userData: string; keep: string[]; resumable: string[]; stop: Int32Array };
 
 type Results = {
+  claudePlan: Awaited<ReturnType<typeof import("./claude-plan").fetchClaudePlanUsage>> | null;
+  cursorPlan: Awaited<ReturnType<typeof import("./cursor-plan").fetchCursorPlanUsage>> | null;
+  cursorLedger: Awaited<ReturnType<typeof import("./cursor-plan").fetchCursorLedgerEvents>> | null;
   selection: ReturnType<typeof listDropBatch>;
   readSkill: ReturnType<typeof readDeskSkill>;
   skills: ReturnType<typeof listDeskSkills>;
@@ -24,7 +32,7 @@ type Results = {
 };
 
 /** One short-lived worker per operation. Never do a synchronous retry on the UI thread. */
-export function runDeskJob<T extends DeskJob>(entry: string, job: T, timeoutMs = 30_000) {
+export function runDeskJob<T extends DeskJob | MeterJob>(entry: string, job: T, timeoutMs = 30_000) {
   return new Promise<Results[T["type"]]>((resolve, reject) => {
     const worker = new Worker(entry, { workerData: job, name: "desk-" + job.type });
     const timer = setTimeout(() => {

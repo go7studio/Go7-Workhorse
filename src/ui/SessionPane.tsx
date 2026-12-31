@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { canPlaceInProject, omitQueuedUserMessages } from "../lib/chats";
 import { mergeTranscriptRows, type TranscriptSidecar } from "../lib/transcript-sidecar";
@@ -50,6 +50,12 @@ import { copyText } from "../lib/copy-text";
 import { TurnActions } from "./TurnActions";
 import { UserTurn } from "./UserTurn";
 import { WorkPopout } from "./WorkPopout";
+import { rememberWorkedOpen } from "./worked-open";
+import {
+  markRead, readingPlace, readingWindow, resultStep, resultTurn, transcriptWindow, TRANSCRIPT_LIMIT, turnId,
+  unreadTurns, windowAtTurn, type ReadingPlace,
+} from "../lib/reading-place";
+import { finishSearchLanding, searchLanding, subscribeSearchLanding } from "../lib/search-landing";
 import { TerminalPane } from "./TerminalPane";
 const WorkshopPanel = lazy(() =>
   import("./WorkshopPanel").then((mod) => ({ default: mod.WorkshopPanel })),
@@ -68,6 +74,8 @@ import { presetOn } from "../lib/environment-presets";
 import { previewAsset, previewFileName, viewerWatchFolder, type ViewerAsset } from "../lib/viewer";
 import { useSessionViewer } from "./useSessionViewer";
 import {
+  captureScrollAnchor,
+  keepViewportOnAnchor,
   countTurnsAboveViewport,
   createPinScheduler,
   composerResizeShouldHold,
@@ -82,7 +90,54 @@ import {
 } from "../lib/transcript-scroll";
 import type { AppState, ChatMessage, ProviderId } from "../lib/types";
 
-const SCROLL_SLACK = 96;
+function mountedTurns(thread: HTMLElement): HTMLElement[] {
+  const stack = thread.querySelector(":scope > .transcript-stack");
+  return stack ? Array.from(stack.children).filter((child): child is HTMLElement =>
+    child instanceof HTMLElement && child.dataset.turnId != null) : [];
+}
+
+function measureTurns(thread: HTMLElement) {
+  const top = thread.getBoundingClientRect().top;
+  return mountedTurns(thread).map(node => {
+    const box = node.getBoundingClientRect();
+    return { node, id: node.dataset.turnId!, top: box.top - top, bottom: box.bottom - top };
+  });
+}
+
+function rememberAnchor(place: ReadingPlace, thread: HTMLElement, turns = measureTurns(thread)) {
+  const anchor = captureScrollAnchor(turns, 0);
+  if (!anchor) return;
+  // The final answer can move inside its own turn when Work changes height.
+  const body = turns.find(t => t.id === anchor.id)?.node.querySelector(":scope > .say.final");
+  if (body) {
+    const top = body.getBoundingClientRect().top - thread.getBoundingClientRect().top;
+    if (top <= 0) {
+      place.anchor = { id: anchor.id, body: true, top };
+      return;
+    }
+  }
+  place.anchor = anchor;
+}
+
+function settleAnchor(place: ReadingPlace, thread: HTMLElement) {
+  const anchor = place.anchor;
+  if (!anchor) return;
+  const turn = mountedTurns(thread).find(node => node.dataset.turnId === anchor.id);
+  if (!turn) {
+    place.anchor = undefined;
+    rememberAnchor(place, thread);
+    return;
+  }
+  const step = anchor.step && Array.from(turn.querySelectorAll<HTMLElement>("[data-step-id]"))
+    .find(row => row.dataset.stepId === anchor.step);
+  if (step && turn.hasAttribute("data-search-hit")) {
+    turn.removeAttribute("data-search-hit");
+    step.setAttribute("data-search-hit", "");
+  }
+  const part = step || (anchor.body ? turn.querySelector(":scope > .say.final") ?? turn : turn);
+  const top = part.getBoundingClientRect().top - thread.getBoundingClientRect().top;
+  keepViewportOnAnchor(thread, [{ id: anchor.id, top }], anchor);
+}
 
 function samePreviewPath(left?: string, right?: string): boolean {
   if (!left || !right) return false;
@@ -154,6 +209,7 @@ const SystemTurn = memo(function SystemTurn({
 
 const AssistantTurn = memo(function AssistantTurn({
   sessionId,
+  search,
   block,
   live,
   provider,
@@ -169,6 +225,7 @@ const AssistantTurn = memo(function AssistantTurn({
   onUsePrompt,
 }: {
   sessionId: string;
+  search?: ReadingPlace["search"];
   block: Extract<TranscriptBlock, { type: "reply" }>;
   live: boolean;
   provider: ProviderId;
@@ -202,6 +259,7 @@ const AssistantTurn = memo(function AssistantTurn({
       </div>
       <WorkPopout
         sessionId={sessionId}
+        search={search}
         block={block}
         peeled={peeled}
         startedAt={block.assistant.createdAt}
@@ -279,24 +337,14 @@ export function SessionPane() {
   const [heldEdits, setHeldEdits] = useState<ProjectEdit[]>([]);
   const [editsBarOpen, setEditsBarOpen] = useState(false);
   const [editsIdle, setEditsIdle] = useState(false);
-  const [paint, setPaint] = useState({ id: "", from: 0 });
+  const [, repaint] = useReducer((n: number) => n + 1, 0);
   const scroller = useRef<HTMLDivElement>(null);
   const stack = useRef<HTMLDivElement>(null);
-  const lastThreadSize = useRef<{ el: HTMLElement | null; height: number; editsOpen: boolean }>({
-    el: null,
-    height: -1,
-    editsOpen: false,
-  });
   const followBottom = useRef(true);
   const userMoved = useRef(false);
-  const landedSession = useRef<string | undefined>(undefined);
   const landedAt = useRef(0);
-  if (landedSession.current !== session?.id) {
-    landedSession.current = session?.id;
-    landedAt.current = performance.now();
-    followBottom.current = true;
-    userMoved.current = false;
-  }
+  const scrollTop = useRef(0);
+  const scrollTimer = useRef<number | undefined>(undefined);
   const filling = useRef(false);
   const pane = useRef<HTMLElement>(null);
   const editsBarExit = useRef<number | undefined>(undefined);
@@ -405,11 +453,104 @@ export function SessionPane() {
     () => recentTranscriptText(transcriptMessages),
     [transcriptMessages],
   );
-  const paintFrom =
-    paint.id === sessionId && paint.from < blocks.length
-      ? paint.from
-      : transcriptPaintStart(blocks.length);
-  const shownBlocks = blocks.slice(paintFrom);
+  const place = useMemo(() => readingPlace(sessionId), [sessionId]);
+  const landing = useSyncExternalStore(subscribeSearchLanding, () => searchLanding(sessionId), () => undefined);
+  const target = useMemo(() => landing ? resultTurn(blocks, landing.messageId, transcriptMessages) : -1,
+    [landing, blocks, transcriptMessages]);
+  const [missingResult, setMissingResult] = useState(false);
+  useEffect(() => {
+    if (!landing || target >= 0) return;
+    if (session?.transcriptOffloaded) revealSpilled();
+    // An index can lead a pending load, or refer to an edit that has disappeared.
+    const timeout = window.setTimeout(() => {
+      if (searchLanding(sessionId) !== landing) return;
+      finishSearchLanding(landing);
+      setMissingResult(true);
+    }, 5_000);
+    return () => window.clearTimeout(timeout);
+  }, [sessionId, session?.transcriptOffloaded, landing, target, revealSpilled]);
+  useEffect(() => {
+    if (!missingResult) return;
+    const timeout = window.setTimeout(() => setMissingResult(false), 4_000);
+    return () => window.clearTimeout(timeout);
+  }, [missingResult]);
+  useEffect(() => { setMissingResult(false); }, [sessionId]);
+  useEffect(() => { if (landing) setMissingResult(false); }, [landing]);
+  const range = target >= 0
+    ? windowAtTurn(blocks.length, target)
+    : readingWindow(blocks, place, transcriptPaintStart(blocks.length));
+  const { from: paintFrom, to: paintTo } = range;
+  const shownBlocks = blocks.slice(paintFrom, paintTo);
+  const unread = unreadTurns(blocks, place.cursor);
+  const pauseFollowing = (thread: HTMLElement, turns?: ReturnType<typeof measureTurns>) => {
+    if (!followBottom.current) return;
+    followBottom.current = false;
+    followLatestClass(thread, false);
+    place.range = range;
+    place.cursor = markRead(blocks);
+    rememberAnchor(place, thread, turns);
+    repaint();
+  };
+  const resumeFollowing = () => {
+    followBottom.current = true;
+    userMoved.current = false;
+    place.cursor = undefined;
+    place.search = undefined;
+    place.anchor = undefined;
+    place.range = undefined;
+    if (scroller.current) {
+      followLatestClass(scroller.current, true);
+      scroller.current.querySelector("[data-search-hit]")?.removeAttribute("data-search-hit");
+    }
+    pinLatest.request();
+    repaint();
+  };
+  const noteScrollIntent = () => {
+    userMoved.current = true;
+    window.clearTimeout(scrollTimer.current);
+    // A wheel against the edge or on an inner code pane may produce no scroll.
+    scrollTimer.current = window.setTimeout(() => {
+      userMoved.current = false;
+      if (followBottom.current) pinLatest.request();
+    }, 160);
+  };
+  const onTranscriptScroll = (el: HTMLDivElement) => {
+    const delta = el.scrollTop - scrollTop.current;
+    scrollTop.current = el.scrollTop;
+    if (filling.current || Math.abs(delta) < 0.5) return;
+    const atBottom = paintTo === blocks.length && pinnedToLatest(el, 3);
+    // Arrow keys, a dragged scrollbar and accessibility controls also scroll.
+    const intentional = userMoved.current || (delta < 0 && !atBottom);
+    if (!intentional && !followBottom.current && atBottom) return;
+    if (userMoved.current) noteScrollIntent();
+    const follow = followLatestTurn({ following: followBottom.current, atBottom, userInitiated: intentional });
+    if (follow) {
+      if (!followBottom.current) resumeFollowing();
+      return;
+    }
+    const turns = measureTurns(el);
+    if (followBottom.current) pauseFollowing(el, turns);
+    else rememberAnchor(place, el, turns);
+    const above = countTurnsAboveViewport(turns, 0);
+    if (delta < 0 && shouldLoadEarlierWindow({
+      hasEarlier: paintFrom > 0,
+      loading: filling.current,
+      atBottom,
+      turnsAboveViewport: above,
+      lookahead: TRANSCRIPT_LOOKAHEAD,
+      scrollTop: el.scrollTop,
+      leadPx: TRANSCRIPT_LEAD_PX,
+    })) {
+      const from = nextTranscriptPaintStart(paintFrom, TRANSCRIPT_PAINT_CHUNK);
+      place.range = transcriptWindow(blocks.length, from, Math.min(paintTo, from + TRANSCRIPT_LIMIT));
+    } else if (delta > 0 && paintTo < blocks.length && pinnedToLatest(el, TRANSCRIPT_LEAD_PX)) {
+      place.range = transcriptWindow(blocks.length, paintFrom, paintTo + TRANSCRIPT_PAINT_CHUNK);
+    } else {
+      return;
+    }
+    filling.current = true;
+    repaint();
+  };
   const hiddenPaths = session ? hiddenByChat[session.id] : undefined;
   const visible = useMemo(
     () => edits.filter((item) => !(hiddenPaths ?? []).some((path) => sameEditPath(path, item.path))),
@@ -448,11 +589,6 @@ export function SessionPane() {
     const idle = requestAnimationFrame(() => setEditsIdle(true));
     return () => cancelAnimationFrame(idle);
   }, [session?.id]);
-
-  useEffect(() => {
-    filling.current = false;
-    setPaint({ id: sessionId, from: transcriptPaintStart(blocks.length) });
-  }, [sessionId]);
 
   useEffect(() => {
     if (!workshopOut) return;
@@ -505,65 +641,78 @@ export function SessionPane() {
     });
   }, [editKey, fileRootKey, session?.id]);
 
-  useEffect(() => {
-    followBottom.current = true;
-    userMoved.current = false;
-  }, [session?.id]);
-
-  // Opening a chat and paging in an older window must land on this paint.
-  // A session change pins before paint. scroll-behavior stays auto for that write so it cannot slide, then the previous value comes back.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    if (landedSession.current !== session?.id) {
-      landedSession.current = session?.id;
-      followBottom.current = true;
-      userMoved.current = false;
+    userMoved.current = false;
+    landedAt.current = performance.now();
+    followBottom.current = !place.cursor;
+    if (place.region === "transcript" && !document.querySelector("[aria-modal=true]")) {
+      el.focus({ preventScroll: true });
     }
-    followLatestClass(el, followBottom.current);
-    const pin = shouldPinLatest(followBottom.current, userMoved.current);
-    if (!pin) {
-      sizeThread(el);
-      lastThreadSize.current = { el, height: el.clientHeight, editsOpen: editsBarOpen };
-      filling.current = false;
-      return;
-    }
+    return () => {
+      window.clearTimeout(scrollTimer.current);
+      pinLatest.stop();
+    };
+  }, [place, pinLatest]);
+
+  // Paint the requested window and compensate for its measured heights before
+  // showing it. A page trimmed from the opposite end must never change this Y.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
     const previous = el.style.scrollBehavior;
     el.style.scrollBehavior = "auto";
     sizeThread(el);
-    lastThreadSize.current = { el, height: el.clientHeight, editsOpen: editsBarOpen };
-    el.scrollTop = el.scrollHeight;
     filling.current = false;
-    const frame = requestAnimationFrame(() => {
-      el.style.scrollBehavior = previous;
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-      el.style.scrollBehavior = previous;
-    };
-  }, [session?.id, paintFrom]);
+    if (landing && target >= 0) {
+      const block = blocks[target];
+      const id = turnId(block);
+      const turn = mountedTurns(el).find(node => node.dataset.turnId === id);
+      if (turn) {
+        followBottom.current = false;
+        userMoved.current = false;
+        place.cursor ??= markRead(blocks);
+        place.range = range;
+        const step = resultStep(block, landing.messageId);
+        place.search = step ? { turn: id, step } : undefined;
+        place.anchor = { id, top: 24, body: !step && block.type === "reply", step };
+        if (step) rememberWorkedOpen(sessionId, id, true);
+        settleAnchor(place, el);
+        if (!step) rememberAnchor(place, el);
+        el.querySelector("[data-search-hit]")?.removeAttribute("data-search-hit");
+        turn.setAttribute("data-search-hit", "");
+        el.focus({ preventScroll: true });
+        finishSearchLanding(landing);
+      }
+    } else if (shouldPinLatest(followBottom.current, userMoved.current)) {
+      pinToLatest(el);
+    } else if (!followBottom.current) {
+      place.range = range;
+      settleAnchor(place, el);
+    }
+    // A short first page on a tall screen has no scrollbar to trigger paging.
+    if (paintFrom > 0 && el.scrollHeight <= el.clientHeight + 1 && shownBlocks.length < TRANSCRIPT_LIMIT) {
+      place.range = transcriptWindow(blocks.length, nextTranscriptPaintStart(paintFrom), paintTo);
+      repaint();
+    }
+    followLatestClass(el, followBottom.current);
+    if (!followBottom.current || !userMoved.current) scrollTop.current = el.scrollTop;
+    el.style.scrollBehavior = previous;
+  }, [place, paintFrom, paintTo, landing, target, editsBarOpen]);
 
   // A stream is many commits a frame. One pin per frame is enough, and it
   // keeps the forced layout off the token path.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const height = el.clientHeight;
-    if (
-      lastThreadSize.current.el !== el ||
-      lastThreadSize.current.height !== height ||
-      lastThreadSize.current.editsOpen !== editsBarOpen
-    ) {
-      sizeThread(el);
-      lastThreadSize.current = { el, height, editsOpen: editsBarOpen };
-    }
     followLatestClass(el, followBottom.current);
     if (shouldPinLatest(followBottom.current, userMoved.current)) pinLatest.request();
   }, [session?.messages, session?.status, editsBarOpen, pinLatest]);
 
   useEffect(() => () => pinLatest.stop(), [pinLatest]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const thread = scroller.current;
     const content = stack.current;
     const wrap = pane.current?.querySelector(".composer-wrap");
@@ -624,6 +773,12 @@ export function SessionPane() {
       seenWrap = wrapH;
       seenClient = thread.clientHeight;
       seenScroll = thread.scrollHeight;
+      if (!followBottom.current) {
+        if (userMoved.current && Math.abs(thread.scrollTop - scrollTop.current) >= 0.5) return;
+        settleAnchor(place, thread);
+        scrollTop.current = thread.scrollTop;
+        return;
+      }
       if (skipPin) return;
       if (typing) return;
       composerHold = false;
@@ -960,54 +1115,50 @@ export function SessionPane() {
         </div>
       </header>
       <div
-        className={`transcript follow-latest${editsBarOpen ? " has-changes" : ""}`}
+        className={`transcript${place.cursor ? "" : " follow-latest"}${editsBarOpen ? " has-changes" : ""}`}
         ref={scroller}
-        onWheel={() => {
-          userMoved.current = true;
+        role="region"
+        aria-label="Conversation"
+        tabIndex={0}
+        onFocusCapture={() => { place.region = "transcript"; }}
+        onWheel={event => { if (event.deltaY && !event.ctrlKey) noteScrollIntent(); }}
+        onTouchMove={noteScrollIntent}
+        onPointerDown={event => {
+          if (event.target === event.currentTarget) noteScrollIntent();
         }}
-        onTouchMove={() => {
-          userMoved.current = true;
-        }}
-        onScroll={() => {
-          const el = scroller.current;
-          if (!el) return;
-          const atBottom = pinnedToLatest(el, userMoved.current ? 8 : SCROLL_SLACK);
-          followBottom.current = followLatestTurn({
-            following: followBottom.current,
-            atBottom,
-            userInitiated: userMoved.current,
-          });
-          followLatestClass(el, followBottom.current);
-          if (followBottom.current) {
-            userMoved.current = false;
-            return;
+        onKeyDown={event => {
+          if (event.target === event.currentTarget && !event.shiftKey) {
+            if (event.key === "End" && place.cursor) {
+              event.preventDefault();
+              resumeFollowing();
+              return;
+            }
+            if (event.key === "Home" && paintFrom > 0) {
+              event.preventDefault();
+              pauseFollowing(event.currentTarget);
+              place.range = windowAtTurn(blocks.length, 0);
+              place.anchor = { id: turnId(blocks[0]), top: 28 };
+              repaint();
+              return;
+            }
           }
-          const from = paint.id === sessionId ? paint.from : 0;
-          const content = stack.current;
-          if (!content || filling.current || from <= 0) return;
-          const above = countTurnsAboveViewport(
-            Array.from(content.querySelectorAll(".turn"), (node) => ({
-              bottom: node.getBoundingClientRect().bottom,
-            })),
-            el.getBoundingClientRect().top,
-          );
-          if (
-            shouldLoadEarlierWindow({
-              hasEarlier: true,
-              loading: filling.current,
-              atBottom,
-              turnsAboveViewport: above,
-              lookahead: TRANSCRIPT_LOOKAHEAD,
-              scrollTop: el.scrollTop,
-              leadPx: TRANSCRIPT_LEAD_PX,
-            })
-          ) {
-            filling.current = true;
-            setPaint({ id: sessionId, from: nextTranscriptPaintStart(from, TRANSCRIPT_PAINT_CHUNK) });
+          if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(event.key)) {
+            noteScrollIntent();
           }
         }}
+        onClickCapture={event => {
+          if (event.target instanceof Element && event.target.closest("summary, .tool-line-btn, .subagent-open")) {
+            if (place.search) {
+              place.search = undefined;
+              rememberAnchor(place, event.currentTarget);
+              repaint();
+            }
+            pauseFollowing(event.currentTarget);
+          }
+        }}
+        onScroll={event => onTranscriptScroll(event.currentTarget)}
       >
-        <div className="transcript-stack" ref={stack}>
+        <div className="transcript-stack" ref={stack} key={session.id}>
         <div className="transcript-fill" aria-hidden="true" />
         {shownBlocks.map((block, offset) => {
           const index = paintFrom + offset;
@@ -1046,6 +1197,7 @@ export function SessionPane() {
             <AssistantTurn
               key={block.assistant.id}
               sessionId={session.id}
+              search={place.search?.turn === block.assistant.id ? place.search : undefined}
               block={block}
               live={live}
               provider={session.provider}
@@ -1064,6 +1216,21 @@ export function SessionPane() {
         })}
         </div>
       </div>
+      {missingResult ? (
+        <div className="transcript-jump">
+          <span role="status">That search result is no longer visible.</span>
+        </div>
+      ) : place.cursor && (
+        <div className="transcript-jump">
+          <button type="button" onClick={() => {
+            resumeFollowing();
+            scroller.current?.focus({ preventScroll: true });
+          }}>
+            <span aria-hidden="true">↓</span> Jump to latest
+            {unread > 0 && <span className="transcript-count">{unread} new</span>}
+          </button>
+        </div>
+      )}
       <div className={`session-edits-slot${editsBarOpen ? " open" : ""}${setupOpen ? " away" : ""}`}>
         <div className="session-edits">
           {displayEdits.length > 0 ? (

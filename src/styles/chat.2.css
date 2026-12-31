@@ -461,6 +461,54 @@
   overflow-anchor: none;
 }
 
+.transcript-jump {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  height: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.transcript-jump [role="status"],
+.transcript-jump button {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  pointer-events: auto;
+  margin-bottom: 12px;
+  padding: 7px 13px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--bg-solid);
+  color: inherit;
+  font-size: var(--text-12);
+  box-shadow: var(--shadow);
+}
+
+.transcript.has-changes + .transcript-jump [role="status"],
+.transcript.has-changes + .transcript-jump button {
+  margin-bottom: 68px;
+}
+
+.transcript-jump button:hover {
+  background: var(--bg-active);
+}
+
+.transcript-count {
+  font-weight: 600;
+  color: var(--command);
+  font-variant-numeric: tabular-nums;
+}
+
+.transcript [data-search-hit] {
+  outline: 2px solid color-mix(in srgb, var(--command) 60%, transparent);
+  outline-offset: 5px;
+  border-radius: 8px;
+}
+
 .transcript-stack {
   box-sizing: border-box;
   width: 100%;

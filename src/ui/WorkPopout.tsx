@@ -33,7 +33,8 @@ import {
 import type { ChatMessage } from "../lib/types";
 import { formatVerificationBadge } from "../lib/worker-verify";
 import { MessageBody } from "./MessageBody";
-import { observeWorkedOpen, rememberWorkedOpen, workedIsOpen } from "./worked-open";
+import type { ReadingPlace } from "../lib/reading-place";
+import { foldChoice, observeWorkedOpen, rememberFoldChoice, rememberWorkedOpen, workedIsOpen } from "./worked-open";
 import { ReassignMenu } from "./ReassignMenu";
 import { TimeStamp } from "./TimeStamp";
 
@@ -125,7 +126,7 @@ function ToolLine({ tool, peer, now }: { tool: ChatMessage; peer?: boolean; now:
   const preview = toolDetailPreview(tool);
   if (!preview) {
     return (
-      <p className={`tool-line${live ? " live" : " done"}${peer || info ? " peer" : ""}${failed ? " failed" : ""}`}>
+      <p data-step-id={tool.id} className={`tool-line${live ? " live" : " done"}${peer || info ? " peer" : ""}${failed ? " failed" : ""}`}>
         <span className="tool-name" title={title}>
           {title}
         </span>
@@ -135,7 +136,7 @@ function ToolLine({ tool, peer, now }: { tool: ChatMessage; peer?: boolean; now:
     );
   }
   return (
-    <div className="tool-line-wrap">
+    <div className="tool-line-wrap" data-step-id={tool.id}>
       <button
         type="button"
         className={`tool-line tool-line-btn${live ? " live" : " done"}${peer || info ? " peer" : ""}${failed ? " failed" : ""}${open ? " open" : ""}`}
@@ -179,17 +180,29 @@ function ToolLine({ tool, peer, now }: { tool: ChatMessage; peer?: boolean; now:
   );
 }
 
-function useRevealOpen(reveal: boolean, delay: number) {
-  const [open, setOpen] = useState(false);
+function useRevealOpen(reveal: boolean, delay: number, choiceKey: string, search?: ReadingPlace["search"]) {
+  const [open, setOpen] = useState(() => foldChoice(choiceKey) ?? false);
   const fold = useRef<HTMLDetailsElement>(null);
   const did = useRef(false);
-  const userToggled = useRef(false);
+  const userToggled = useRef(foldChoice(choiceKey) !== undefined);
   const programOpen = useRef<boolean | null>(null);
   useLayoutEffect(() => {
+    if (!search || !fold.current) return;
+    // A search for this step is an explicit request to read it.
+    userToggled.current = true;
+    rememberFoldChoice(choiceKey, true);
+    fold.current.open = true;
+    setOpen(true);
+  }, [search, choiceKey]);
+  useLayoutEffect(() => {
+    if (userToggled.current) {
+      if (!search && fold.current && fold.current.open !== open) fold.current.open = open;
+      return;
+    }
     if (reveal) {
       if (did.current) return;
       const openNow = () => {
-        if (did.current) return;
+        if (did.current || userToggled.current) return;
         did.current = true;
         if (fold.current) {
           fold.current.dataset.autoOpen = "1";
@@ -198,7 +211,6 @@ function useRevealOpen(reveal: boolean, delay: number) {
         }
         setOpen(true);
       };
-      // A finished open has no delay, so the body is in the first paint.
       if (delay <= 0) {
         openNow();
         return;
@@ -221,7 +233,9 @@ function useRevealOpen(reveal: boolean, delay: number) {
     if (programOpen.current === next) {
       programOpen.current = null;
     } else {
+      programOpen.current = null;
       userToggled.current = true;
+      rememberFoldChoice(choiceKey, next);
     }
     setOpen(next);
   };
@@ -350,6 +364,8 @@ function ThoughtBlock({
   text,
   live,
   id,
+  choiceKey,
+  search,
   reveal = false,
   openDelay = 0,
   smooth = false,
@@ -357,12 +373,14 @@ function ThoughtBlock({
   text: string;
   live: boolean;
   id: string;
+  choiceKey: string;
+  search?: ReadingPlace["search"];
   reveal?: boolean;
   openDelay?: number;
   /** Grow with the rest of a finished block, on the same clock. */
   smooth?: boolean;
 }) {
-  const { open, onToggle, fold } = useRevealOpen(reveal, openDelay);
+  const { open, onToggle, fold } = useRevealOpen(reveal, openDelay, choiceKey, search);
   return (
     <details
       key={id}
@@ -386,6 +404,11 @@ function workRowKey(row: GroupedWorkRow, index: number): string {
   if (row.type === "thought") return row.step.id;
   if (row.type === "tools") return row.items[0]?.step.message.id ?? `tools-${index}`;
   return row.step.message.id;
+}
+
+function workRowContains(row: GroupedWorkRow, id: string): boolean {
+  if (row.type === "tools") return row.items.some(item => item.step.message.id === id);
+  return (row.type === "thought" ? row.step.id : row.step.message.id) === id;
 }
 
 function SubagentRow({
@@ -418,20 +441,20 @@ function SubagentRow({
     ? brainCaption(brainStamp(child), settings.customBots, settings.llms)
     : undefined;
   const childMs = childLive ? now - marker.createdAt : undefined;
-  const turns = subagentTurns(
+  const turns = open ? subagentTurns(
     child,
     marker.createdAt,
     !matchedChild && child?.agentRun?.startedAt && child.agentRun.startedAt > marker.createdAt
       ? child.agentRun.startedAt
       : undefined,
-  );
+  ) : [];
   const role = matchedChild?.agentRun?.role;
   const roleBadge = role === "auditor" ? "Auditor" : role === "helper" ? "Helper" : "";
   const paths = matchedChild?.agentRun?.paths;
   const constraints = matchedChild?.agentRun?.constraints;
   const verifyBadge = formatVerificationBadge(matchedChild?.agentRun?.verification);
   const hasMeta = Boolean(roleBadge || verifyBadge || (matchedChild && planStep) || paths?.length || constraints?.length);
-  const liveLine = matchedChild && childLive ? crewActivity(matchedChild) : "";
+  const liveLine = open && matchedChild && childLive ? crewActivity(matchedChild) : "";
   const showLiveLine = Boolean(liveLine && liveLine !== "No activity yet");
   const statusLabel = childLive
     ? matchedChild?.status === "needs-input"
@@ -451,7 +474,7 @@ function SubagentRow({
                 ? "failed"
                 : "done";
   return (
-    <div className={`subagent-preview work-step${failed ? " failed" : ""}${open ? " open" : ""}`} data-kind="subagent">
+    <div className={`subagent-preview work-step${failed ? " failed" : ""}${open ? " open" : ""}`} data-kind="subagent" data-step-id={marker.id}>
       <div className="tool-line subagent-head">
         <button
           type="button"
@@ -513,7 +536,7 @@ function SubagentRow({
         ) : null}
       </div>
       <div className="subagent-thread-slot" aria-hidden={!open}>
-        <div className="subagent-thread">
+        {open ? <div className="subagent-thread">
           {turns.length === 0 && !showLiveLine ? (
             <p className="tool-line live">
               <span className="tool-name">Waiting for the other agent</span>
@@ -552,7 +575,7 @@ function SubagentRow({
               Open conversation
             </button>
           ) : null}
-        </div>
+        </div> : null}
       </div>
     </div>
   );
@@ -571,6 +594,8 @@ function isPeerTool(tool: ChatMessage): boolean {
 function WorkRow({
   row,
   rowIndex,
+  choiceKey,
+  search,
   active,
   reveal = false,
   delay = 0,
@@ -583,8 +608,10 @@ function WorkRow({
 }: {
   row: GroupedWorkRow;
   rowIndex: number;
+  choiceKey: string;
+  search?: ReadingPlace["search"];
   active: boolean;
-  /** Open this fold's body. Finished work opens together. A live turn opens only the step in progress. */
+  /** Only the step in progress opens automatically. */
   reveal?: boolean;
   delay?: number;
   openDelay?: number;
@@ -595,19 +622,19 @@ function WorkRow({
   onOpenThread?: (id: string) => void;
   now: number;
 }) {
-  const toolsFold = useRevealOpen(reveal && row.type === "tools" && row.items.length > 1, openDelay);
+  const toolsFold = useRevealOpen(reveal && row.type === "tools" && row.items.length > 1, openDelay, choiceKey, search);
   if (row.type === "thought") {
     return (
-      <div key={row.step.id} className="work-step" data-kind="thought">
+      <div key={row.step.id} className="work-step" data-kind="thought" data-step-id={row.step.id}>
         <Arrive delay={delay} instant={smooth}>
-          <ThoughtBlock text={row.step.text} live={active} id={row.step.id} reveal={reveal} openDelay={openDelay} smooth={smooth} />
+          <ThoughtBlock text={row.step.text} live={active} id={row.step.id} choiceKey={choiceKey} search={search} reveal={reveal} openDelay={openDelay} smooth={smooth} />
         </Arrive>
       </div>
     );
   }
   if (row.type === "compact") {
     return (
-      <p key={row.step.message.id} className="tool-line done work-step" data-kind="compact" style={{ animationDelay: `${delay}ms` }}>
+      <p key={row.step.message.id} className="tool-line done work-step" data-kind="compact" data-step-id={row.step.message.id} style={{ animationDelay: `${delay}ms` }}>
         <span className="tool-name">Compact</span>
         <span className="tool-loc">{row.step.message.text}</span>
       </p>
@@ -634,7 +661,7 @@ function WorkRow({
     );
   }
   const label = toolGroupLabel(row.items);
-  const lines = row.items.map((item) => {
+  const lines = toolsFold.open && row.items.map((item) => {
           const step = item.step;
           const index = item.index;
           const peer = isPeerTool(step.message);
@@ -709,6 +736,7 @@ function hideSpawnTool(message: ChatMessage, hasThreads: boolean): boolean {
 
 export const WorkPopout = memo(function WorkPopout({
   sessionId,
+  search,
   block,
   peeled,
   startedAt,
@@ -718,6 +746,7 @@ export const WorkPopout = memo(function WorkPopout({
   onRevealSpilled,
 }: {
   sessionId: string;
+  search?: ReadingPlace["search"];
   block: Extract<TranscriptBlock, { type: "reply" }>;
   peeled?: { thought: string; body: string };
   startedAt: number;
@@ -728,6 +757,8 @@ export const WorkPopout = memo(function WorkPopout({
   onRevealSpilled?: () => void;
 }) {
   const [now, setNow] = useState(Date.now());
+  const [earlierOpen, setEarlierOpen] = useState(false);
+  const choicePrefix = sessionId + "\0" + block.assistant.id + "\0";
   const { open: bodyOpen, onToggle: onBodyToggle } = useWorkedOpen(sessionId, block.assistant.id);
   const threads = block.subagents.filter((marker) => keepSubagentChip(marker));
   const tools = block.tools;
@@ -751,6 +782,14 @@ export const WorkPopout = memo(function WorkPopout({
   });
   const hasWork = hasInner || foldLive;
   const stamp = <TimeStamp at={startedAt} />;
+  const packed = packWorkRows(groupWorkRows(visible));
+  const rows = packed.tail;
+  const earlier = packed.earlier;
+  const review = !foldLive;
+  const searchEarlier = Boolean(search && earlier.some(row => workRowContains(row, search.step)));
+  useLayoutEffect(() => {
+    if (searchEarlier) setEarlierOpen(true);
+  }, [search, searchEarlier]);
   if (!hasWork) return stamp;
 
   const elapsed = foldLive
@@ -779,11 +818,6 @@ export const WorkPopout = memo(function WorkPopout({
     failed: crewWorkers.some((worker) => worker.failed) || hasUnresolvedToolFailure(workTools),
   });
 
-  const packed = packWorkRows(groupWorkRows(visible));
-  const rows = packed.tail;
-  const earlier = packed.earlier;
-  const review = !foldLive;
-
   return (
     <details
       className="work-pop"
@@ -791,6 +825,7 @@ export const WorkPopout = memo(function WorkPopout({
       data-state={state}
       onToggle={(event) => {
         onBodyToggle(event);
+        if (!event.currentTarget.open) setEarlierOpen(false);
         if (event.currentTarget.open) onRevealSpilled?.();
       }}
     >
@@ -801,14 +836,16 @@ export const WorkPopout = memo(function WorkPopout({
       {bodyOpen && hasInner ? (
         <div className="work-body" style={review ? { animationDuration: "480ms" } : undefined}>
           {earlier.length > 0 ? (
-            <details className="work-fold work-step" data-kind="earlier">
+            <details className="work-fold work-step" data-kind="earlier" open={earlierOpen} onToggle={event => setEarlierOpen(event.currentTarget.open)}>
               <summary className="work-label">{earlierWorkLabel(earlier)}</summary>
               <div className="work-fold-body">
-                {earlier.map((row, rowIndex) => (
+                {earlierOpen ? earlier.map((row, rowIndex) => (
                   <WorkRow
                     key={workRowKey(row, rowIndex)}
                     row={row}
                     rowIndex={rowIndex}
+                    choiceKey={choicePrefix + workRowKey(row, rowIndex)}
+                    search={search && workRowContains(row, search.step) ? search : undefined}
                     active={false}
                     reveal={false}
                     visible={visible}
@@ -816,7 +853,7 @@ export const WorkPopout = memo(function WorkPopout({
                     onOpenThread={onOpenThread}
                     now={now}
                   />
-                ))}
+                )) : null}
               </div>
             </details>
           ) : null}
@@ -827,8 +864,10 @@ export const WorkPopout = memo(function WorkPopout({
                 key={workRowKey(row, rowIndex)}
                 row={row}
                 rowIndex={rowIndex}
+                choiceKey={choicePrefix + workRowKey(row, rowIndex)}
+                search={search && workRowContains(row, search.step) ? search : undefined}
                 active={active}
-                reveal={review || active}
+                reveal={active}
                 delay={0}
                 openDelay={review || !active ? 0 : 200}
                 smooth={review}

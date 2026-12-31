@@ -1,7 +1,8 @@
-import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { commandsForSession, composerEnterAction, filterPalette, highlightedSlashCommand, insertSlashCommand, logicalSlashDraft, presentSlashDraft, SLASH_MARK, slashBubbleCommand, slashBubbleLabel, slashDraftParts, slashFillSuffix, slashTokenAtCaret, spaceAroundSlashBubbles } from "../lib/commands";
 import { takeComposerDrive, subscribeComposerDrive } from "../lib/composer-drive";
 import { applyPaste } from "../lib/edit-menu";
+import { draftSelection, readingPlace } from "../lib/reading-place";
 import {
   collectDroppedFiles,
   dataTransferLooksLikeFiles,
@@ -96,7 +97,7 @@ export function keepsComposerKey(el: Pick<Element, "closest">, key: string): boo
   if (el.closest("input, textarea, select, [contenteditable='true'], [data-keep-keys], " +
     ".terminal-pane, [role='dialog'], [role='menu']")) return true;
   // Document capture runs first. Preserve Space activation and normal type-to-focus after chat selection.
-  return key === " " && Boolean(el.closest("button, a[href], summary, [role='tab'], [role='button']"));
+  return key === " " && Boolean(el.closest("button, a[href], summary, [role='tab'], [role='button'], .transcript"));
 }
 
 export function isComposerTypeToFocus(event: {
@@ -383,7 +384,8 @@ export const Composer = memo(function Composer({
   const lastQueue = useRef<{ id: string; at: number; text: string } | null>(null);
   const pressEnterRef = useRef<(alt: boolean, meta: boolean, highlight?: number) => void>(() => {});
   const [value, setValue] = useState(() => session?.composerDraft ?? "");
-  const [caret, setCaret] = useState(() => (session?.composerDraft ?? "").length);
+  const place = useMemo(() => readingPlace(session?.id ?? ""), [session?.id]);
+  const [caret, setCaret] = useState(() => draftSelection(place, value.length).start);
   const [images, setImages] = useState<ChatImage[]>(() => session?.composerImages ?? []);
   const [over, setOver] = useState(false);
   const [active, setActive] = useState(0);
@@ -597,7 +599,29 @@ export const Composer = memo(function Composer({
     };
   }, [sessionId, setComposerDraft]);
 
-  useEffect(() => {
+  // The composer is keyed by chat. Capture the DOM selection before the old
+  // textarea disappears, even when focus already moved to the sidebar.
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!sessionId || !el) return;
+    const saved = draftSelection(place, valueRef.current.length);
+    if (place.region === "draft" && !document.querySelector("[aria-modal=true]")) {
+      el.focus({ preventScroll: true });
+    }
+    el.setSelectionRange(saved.start, saved.end, saved.direction);
+    el.scrollTop = saved.scrollTop;
+    return () => {
+      place.selection = {
+        length: el.value.length,
+        start: el.selectionStart,
+        end: el.selectionEnd,
+        direction: el.selectionDirection,
+        scrollTop: el.scrollTop,
+      };
+    };
+  }, [place, sessionId]);
+
+  useLayoutEffect(() => {
     if (!sessionId) return;
     const onKey = (event: KeyboardEvent) => {
       if (!isComposerTypeToFocus(event) || event.defaultPrevented) return;
@@ -606,14 +630,21 @@ export const Composer = memo(function Composer({
       const el = field.current;
       if (!el || event.target === el) return;
       event.preventDefault();
-      const next = `${valueRef.current}${event.key}`;
-      setValue(next);
-      caretRef.current = next.length;
-      setCaret(next.length);
-      el.focus();
-      const place = () => el.setSelectionRange(next.length, next.length);
-      queueMicrotask(place);
-      requestAnimationFrame(place);
+      const next = applyPaste({
+        value: valueRef.current,
+        selectionStart: el.selectionStart,
+        selectionEnd: el.selectionEnd,
+      }, event.key);
+      valueRef.current = next.value;
+      caretRef.current = next.caret;
+      setValue(next.value);
+      setCaret(next.caret);
+      el.focus({ preventScroll: true });
+      queueMicrotask(() => {
+        if (field.current === el && valueRef.current === next.value && caretRef.current === next.caret) {
+          el.setSelectionRange(next.caret, next.caret);
+        }
+      });
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
@@ -1473,6 +1504,7 @@ export const Composer = memo(function Composer({
         <textarea
           ref={field}
           data-composer-field="true"
+          onFocus={() => { place.region = "draft"; }}
           rows={1}
           value={shown}
           placeholder={composerFieldPlaceholder({
@@ -1555,6 +1587,7 @@ export const Composer = memo(function Composer({
             setSlashTip(null);
           }}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
               event.preventDefault();
               const delta = event.key === "ArrowDown" ? 1 : -1;
@@ -1587,6 +1620,7 @@ export const Composer = memo(function Composer({
             }
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
+              if (event.repeat) return;
               caretRef.current = event.currentTarget.selectionStart ?? caretRef.current;
               pressEnterRef.current(event.altKey, event.metaKey);
             }
@@ -1617,12 +1651,9 @@ export const Composer = memo(function Composer({
                 setDismissedSlash(slashKey);
                 return;
               }
-              setValue("");
-              caretRef.current = 0;
-              setCaret(0);
-              setImages([]);
-              setAttachNotice("");
-              if (sessionId) setComposerDraft(sessionId, "", [], true);
+              event.preventDefault();
+              if (sessionId) setComposerDraft(sessionId, valueRef.current, imagesRef.current, true);
+              wrap.current?.closest(".session-col")?.querySelector<HTMLElement>(".transcript")?.focus({ preventScroll: true });
             }
           }}
         />

@@ -6724,7 +6724,7 @@ test("transcript groups tools and thoughts above the final reply", () => {
   assert.match(popout, /work-step/);
   assert.match(popout, /groupWorkRows/);
   assert.match(popout, /isActiveWorkRow/);
-  assert.match(popout, /reveal=\{review \|\| active\}/);
+  assert.match(popout, /reveal=\{active\}/);
   assert.match(popout, /smooth=\{review\}/);
   assert.match(popout, /openDelay=\{review \|\| !active \? 0 : 200\}/);
   assert.match(popout, /ms=\{smooth \? 480 : 160\}/);
@@ -6738,7 +6738,7 @@ test("transcript groups tools and thoughts above the final reply", () => {
   assert.match(popout, /open=\{bodyOpen\}/);
   assert.doesNotMatch(popout, /<details className="work-pop" open=\{live\}>/);
   assert.match(popout, /bodyOpen && hasInner/);
-  assert.match(popout, /useRevealOpen\(reveal, openDelay\)/);
+  assert.match(popout, /useRevealOpen\(reveal, openDelay, choiceKey, search\)/);
   assert.match(popout, /namedCrewSummary\(crewWorkers/);
   assert.match(popout, /closedWorkSummary/);
   assert.doesNotMatch(popout, /1 \? "subagent" : "subagents"/);

@@ -56,6 +56,28 @@ state. Recordings can contain private content. Exclude capture and its entire
 20-second interval from measurements. Check the sidebar version and the
 installed package separately.
 
+### What stays open after the answer
+
+```powershell
+./scripts/observe-desk.ps1 -OutputPath ./idle.json -Seconds 360 -IntervalSeconds 10
+./scripts/observe-desk.ps1 -OutputPath ./shutdown.json -Seconds 150 -IntervalSeconds 5
+```
+
+The observer follows the installed Windows Dev listener and its descendants.
+It never closes anything. Sample a fixed idle chat, then repeat with tools
+enabled. For the shutdown trial, let the first two samples finish before an
+ordinary window close. Compare the same process identities at 5, 30 and
+120 seconds after observed exit, including any still alive after losing
+a parent. A new Dev launch is outside the tracked tree. Group the CLI with
+its helpers before calculating cost. The tab script by itself only samples
+executables with the desk path.
+
+Logs contain local process names, IDs and counters. Keep them private.
+A nonzero missedReads count indicates partial sampling. Match PID and start
+time, inspect gaps and repeat if a required observation is missing. Polling
+can miss short-lived processes or descendants created and detached between
+samples. On a long run use a wider interval to reduce observer overhead.
+
 ### Reading a run
 
 - `commitMs` covers the synchronous action and the probe's layout reads.

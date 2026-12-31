@@ -24,6 +24,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { claudeAuthFailure } from "./claude-auth-failure";
+import { permissionDelivery, deliverPermission, expirePermission } from "./permission-delivery";
 import { StoreContext, StoreRuntimeContext, useStoreSelector } from "./store-context";
 export { useStore, useStoreReader, useStoreSelector } from "./store-context";
 import { commandContinuesToVendor, commandsForSession, filterPalette, insertSlashCommand, matchCommand, slashTokenAtCaret } from "./commands";
@@ -466,6 +467,7 @@ import {
   vendorBrainChanged,
   vendorSessionForSend,
   applyStandingGrant,
+  applySessionElevation,
 } from "./session";
 import { sessionExecutionCwd } from "./session-environment";
 import { parseScheduleCommand } from "./schedule";
@@ -3151,7 +3153,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState((current) => ({ ...current, ...applyWorkhorseToggle(current.theme, current.themeReturn) }));
   }, []);
 
-  const elevatePeerReply = useRef<Map<string, (result: { text?: string; error?: string }) => void>>(new Map());
+  const elevatePeerReply = useRef<Map<string, (result: { text?: string; error?: string }) => Promise<boolean> | undefined>>(new Map());
 
   const promptChromeAccess = useCallback((sessionId: string, name?: string) => {
     const id = sessionId.trim();
@@ -3220,19 +3222,56 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     void window.workhorse?.backgroundBrowserSetChromeAlways?.(enabled);
   }, [persistDeskNow]);
 
-  const answerPermission = useCallback((id: string, answer: "once" | "session" | "deny") => {
+  const demoCards = useRef(new WeakSet<PermissionRequest>());
+  const answerPermission = useCallback(async (id: string, answer: "once" | "session" | "deny") => {
     const pending = stateRef.current.pending.find((item) => item.id === id);
-    const session = stateRef.current.sessions.find((item) => item.id === pending?.sessionId);
-    if (pending) teamRef.current.noteAnswer(pending, answer);
-    const vendorAsk = pending?.kind === "vendor" ? pending.vendor : undefined;
-    const vendorAnswer = pending?.kind === "elevate" && answer !== "deny" ? "once" : answer;
-    if (session?.provider === "codex") void window.workhorse?.codexAnswerPermission?.(id, vendorAnswer);
-    else if (session?.provider === "claude") void window.workhorse?.claudeAnswerPermission?.(id, vendorAnswer);
-    else if (session?.provider === "cursor") void window.workhorse?.cursorAnswerPermission?.(id, vendorAnswer);
-    else if (session?.provider === "gemini") void window.workhorse?.geminiAnswerPermission?.(id, vendorAnswer);
-    else if (session?.provider === "custom") void window.workhorse?.customAnswerPermission?.(id, vendorAnswer);
-    else if (!vendorAsk) void window.workhorse?.grokAnswerPermission?.(id, vendorAnswer);
+    if (!pending) return;
+    const session = stateRef.current.sessions.find((item) => item.id === pending.sessionId);
+    const expire = () => {
+      elevatePeerReply.current.delete(id);
+      const message = uid("msg");
+      setState(current => expirePermission(current, pending, message));
+    };
+    if (!session || session.provider !== pending.provider) return expire();
     const peer = elevatePeerReply.current.get(id);
+    const vendorAsk = pending.kind === "vendor" ? pending.vendor : undefined;
+    const result = await permissionDelivery.send(pending, answer, (request, decision) => {
+      if (demoCards.current.has(pending)) return Promise.resolve(true);
+      if (!peer) return deliverPermission(request, decision);
+      const live = pending.elevate ? applySessionElevation(session, pending.elevate) : session;
+      if (answer === "deny") {
+        return peer({
+          text: vendorAsk
+            ? vendorDeclinedForBot(vendorAsk.name)
+            : "The user kept the current desk limits. Do not retry the blocked action.",
+        });
+      } else if (vendorAsk) {
+        return peer({
+          text: JSON.stringify({
+            ok: true,
+            allowed: true,
+            retrySpawn: true,
+            vendor: vendorAsk.name,
+            howToUse: `${vendorAsk.name} is allowed for this chat. Continue — spawn or ask it now.`,
+          }),
+        });
+      } else {
+        return peer({
+          text: JSON.stringify({
+            ok: true,
+            elevated: true,
+            mode: live.mode,
+            sandbox: live.sandbox,
+            howToUse: `Elevated ${describeElevation(session, pending.elevate ?? {})}. Continue the work.`,
+          }),
+        });
+      }
+    });
+    if (result === "failed" || result === "duplicate") return;
+    if (!stateRef.current.pending.includes(pending)) return;
+    if (result === "expired" || !stateRef.current.sessions.some(item =>
+      item.id === session.id && item.provider === pending.provider)) return expire();
+    teamRef.current.noteAnswer(pending, answer);
     elevatePeerReply.current.delete(id);
     const allowVendor = Boolean(vendorAsk && answer !== "deny" && session);
     const vendorKey = vendorCardPermitKey(vendorAsk);
@@ -3259,6 +3298,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       stateRef.current = { ...stateRef.current, settings: nextSettings };
     }
     setState((current) => {
+      if (!current.pending.includes(pending) || !current.sessions.some(s => s.id === session.id && s.provider === pending.provider)) return current;
       const next = applyPermissionAnswer(current, id, answer);
       if (!next) return current;
       const live = next.sessions.find((item) => item.id === pending?.sessionId);
@@ -3282,37 +3322,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               sessions: { ...watchPermits[vendorKey]?.sessions, [live.id]: today },
             },
           };
-        }
-      }
-      if (peer) {
-        if (answer === "deny") {
-          void peer({
-            text: vendorAsk
-              ? vendorDeclinedForBot(vendorAsk.name)
-              : "The user kept the current desk limits. Do not retry the blocked action.",
-          });
-        } else if (vendorAsk) {
-          void peer({
-            text: JSON.stringify({
-              ok: true,
-              allowed: true,
-              retrySpawn: true,
-              vendor: vendorAsk.name,
-              howToUse: `${vendorAsk.name} is allowed for this chat. Continue — spawn or ask it now.`,
-            }),
-          });
-        } else {
-          void peer({
-            text: JSON.stringify({
-              ok: true,
-              elevated: true,
-              mode: live?.mode,
-              sandbox: live?.sandbox,
-              howToUse: live
-                ? `Elevated ${describeElevation(session ?? live, pending?.elevate ?? {})}. Continue the work.`
-                : "Elevated. Continue the work.",
-            }),
-          });
         }
       }
       return {
@@ -3344,6 +3353,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         detail: "git status",
         path: project ? primaryFolder(project, folderExists)?.path : undefined,
       };
+      demoCards.current.add(request);
       return {
         ...current,
         pending: [request, ...current.pending.filter((item) => item.sessionId !== session.id)],
@@ -6914,7 +6924,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               }
               const need = classified.need;
               const requestId = uid("perm");
-              elevatePeerReply.current.set(requestId, replyAsk);
+              elevatePeerReply.current.set(requestId, result => window.workhorse?.replyPeerAsk({ id: payload.id, ...result }));
               setState((current) => ({
                 ...current,
                 pending: enqueuePermission(current.pending, {
@@ -6980,7 +6990,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const vendorStatus =
                 row.status === "day_bank" || row.status === "spent" || row.status === "disabled" ? row.status : "ok";
               const requestId = uid("perm");
-              elevatePeerReply.current.set(requestId, replyAsk);
+              elevatePeerReply.current.set(requestId, result => window.workhorse?.replyPeerAsk({ id: payload.id, ...result }));
               setState((current) => ({
                 ...current,
                 pending: enqueuePermission(current.pending, {
@@ -9568,7 +9578,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             });
             if (row && vendorOverrideNeeded(row)) {
               const requestId = uid("perm");
-              elevatePeerReply.current.set(requestId, replyAsk);
+              elevatePeerReply.current.set(requestId, result => window.workhorse?.replyPeerAsk({ id: payload.id, ...result }));
               setState((current) => ({
                 ...current,
                 pending: enqueuePermission(current.pending, {

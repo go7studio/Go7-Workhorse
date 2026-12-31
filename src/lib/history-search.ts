@@ -1,5 +1,5 @@
 import { visibleHeaders } from "./search";
-import { matches, type ChatSearchResult, type SearchHeader, type SearchRow } from "./search-core";
+import { scheduleSlice, matches, type ChatSearchResult, type SearchHeader, type SearchRow } from "./search-core";
 import type { IndexRequest, IndexReply } from "./history-index";
 import type { AppState, Session } from "./types";
 
@@ -51,7 +51,7 @@ export class HistorySearch {
   private revision = 0;
   private previous = new Map<string, Session["messages"]>();
   private timeout?: ReturnType<typeof setTimeout>;
-  private step?: ReturnType<typeof setTimeout>;
+  private step?: () => void;
   constructor(private readonly create = () => new Worker(new URL("./history.worker.ts", import.meta.url), {
     type: "module", name: "Chat history",
   })) {}
@@ -65,7 +65,7 @@ export class HistorySearch {
 
   cancel() {
     ++this.revision;
-    clearTimeout(this.step);
+    this.step?.();
     clearTimeout(this.timeout);
     this.worker?.postMessage({ kind: "begin", revision: this.revision });
   }
@@ -94,7 +94,7 @@ export class HistorySearch {
     const fallback = () => {
       if (settled || revision !== this.revision) return;
       this.stopWorker();
-      clearTimeout(this.step);
+      this.step?.();
       const entries = Array.from(visibleHeaders(desk.sessions, desk.projects));
       const rows = new Map(entries.map(({ meta, messages }) => [meta.id, messages]));
       const result = matches(entries.map(row => row.meta), id => rows.get(id)!, needle);
@@ -105,9 +105,9 @@ export class HistorySearch {
           const step = result.next();
           if (step.done) return finish(step.value, "fallback");
         } while (performance.now() - start < 5);
-        this.step = setTimeout(resume, 0);
+        this.step = scheduleSlice(resume);
       };
-      this.step = setTimeout(resume, 0);
+      this.step = scheduleSlice(resume);
     };
     try {
       const worker = this.worker ??= this.create();
@@ -129,10 +129,10 @@ export class HistorySearch {
             const step = sync.next();
             if (step.done) return send({ kind: "find", revision, needle, headers: step.value });
           } while (performance.now() - start < 4);
-          this.step = setTimeout(resume, 0);
+          this.step = scheduleSlice(resume);
         } catch { fallback(); }
       };
-      this.step = setTimeout(resume, 0);
+      this.step = scheduleSlice(resume);
     } catch { fallback(); }
   }
 }

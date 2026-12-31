@@ -72,3 +72,13 @@ export function* matches(
   }
   return rows.sort(latest).slice(0, take).map(row => ({ ...row, snippet: clip(row.snippet, needle) }));
 }
+
+// Backgrounded windows can clamp zero-duration timers to a second. Use a
+// posted task so painting, cancellation and input can run between slices.
+export function scheduleSlice(resume: () => void) {
+  const channel = new MessageChannel();
+  const cancel = () => { channel.port1.close(); channel.port2.close(); };
+  channel.port1.onmessage = () => { cancel(); resume(); };
+  channel.port2.postMessage(null);
+  return cancel;
+}

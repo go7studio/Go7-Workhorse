@@ -1,3 +1,4 @@
+import { scheduleSlice } from "./search-core";
 import { matches, type SearchHeader, type SearchRow, type ChatSearchResult } from "./search-core";
 
 export type IndexRequest =
@@ -25,8 +26,7 @@ export class HistoryIndex {
       rows.length = input.from;
       for (const row of input.rows) {
         // Already lowercase text can share the same backing string.
-        row.folded = row.text.toLowerCase();
-        rows.push(row);
+        rows.push({ id: row.id, text: row.text, folded: row.text.toLowerCase(), provider: row.provider, createdAt: row.createdAt });
       }
       this.chats.set(input.id, rows);
       return;
@@ -49,7 +49,7 @@ export class HistoryIndex {
           return;
         }
       } while (performance.now() - start < 8);
-      setTimeout(resume, 0);
+      scheduleSlice(resume);
     };
     resume();
   }

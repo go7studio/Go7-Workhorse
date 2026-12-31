@@ -28,7 +28,7 @@ const desk = {
 assert.equal(id, total);
 const path = fs.readdirSync("dist/assets").find(name => /^history\.worker-.*\.js$/.test(name));
 assert.ok(path, "Build the renderer first");
-const url = pathToFileURL("dist/assets/" + path).href;
+const url = pathToFileURL(process.argv[2] || "dist/assets/" + path).href;
 let patches = 0;
 let changed = 0;
 let disposed = Promise.resolve(0);

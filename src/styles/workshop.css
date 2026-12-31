@@ -52,7 +52,7 @@ html.pane-dragging .workshop-rail {
   .workshop-rail.is-browser { animation: none; }
 }
 
-/* Same clock and slide as the activity drawer closing. The column width eases on the track. */
+/* The pane slides out before the workspace releases its column. */
 .workshop-rail.is-browser.is-closing {
   pointer-events: none;
   transform-origin: top right;

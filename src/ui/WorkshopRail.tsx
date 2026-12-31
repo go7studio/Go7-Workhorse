@@ -13,10 +13,7 @@ import { browserNavigationIndex, closeBrowser, closeBrowserPage, pressHeaderBrow
 /** Rail view state is local to this window. It is never journaled with the desk. */
 const VIEW_KEY = "workhorse.workshop-rail";
 /** Same pixels as .workshop-rail.is-collapsed and .is-expanded. The open starts there. */
-const COLLAPSED_RAIL = 76;
-const EXPANDED_RAIL = 296;
 type RailView = { expanded: boolean; folded: string[] };
-type RailMotion = { phase: "open" | "shut"; width: number };
 
 /** The ring and the mark are one drawing, so the hover disk sits on the glyph. */
 function PaneMark({ kind }: { kind: "close" | "add" }) {
@@ -400,12 +397,9 @@ function ManageButton({
 export function WorkshopRail() {
   const { packs } = useWorkshopLive();
   const [view, setView] = useState<RailView>(readView);
-  const [motion, setMotion] = useState<RailMotion>({ phase: "shut", width: 0 });
   const [manageOpen, setManageOpen] = useState(false);
   const [availableFirst, setAvailableFirst] = useState(false);
   const manageOpenerRef = useRef<HTMLButtonElement | null>(null);
-  const prevPhaseRef = useRef<RailMotion["phase"]>("shut");
-  const animToken = useRef(0);
   const heldColumn = useRef<{ pages: BrowserPage[]; workshop: boolean; activeId: string } | null>(null);
   const closingRef = useRef(false);
   const columnOpenRef = useRef(false);
@@ -427,9 +421,6 @@ export function WorkshopRail() {
   const [preferredWidth, setPreferredWidth] = useState(readBrowserWidth);
   const [room, setRoom] = useState(0);
   const resizeBrowser = useCallback((next: number | null) => {
-    animToken.current += 1;
-    const width = fitBrowserWidth(browserRoom(), next);
-    setMotion({ phase: "open", width });
     setPreferredWidth(next == null ? null : clampPaneWidth(next, BROWSER_PANE));
   }, []);
   // Coalesce pointer movement. Only explicit resizing changes this window's preference.
@@ -446,7 +437,7 @@ export function WorkshopRail() {
   const on = packs.filter((pack) => pack.on);
   // The column width is the same kind of track as the sidebar. The aside fills it.
   const dragWidth = !live.hidden && (live.pages.length > 0 || (on.length === 0 && live.workshop));
-  const reducedMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reducedMotion = (typeof document !== "undefined" && document.hidden) || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
   if (dragWidth) {
     heldColumn.current = { pages: live.pages, workshop: live.workshop, activeId: live.activeId };
   } else if (reducedMotion || live.hidden) {
@@ -474,21 +465,15 @@ export function WorkshopRail() {
     if (event.target !== event.currentTarget || event.animationName !== "browser-pane-out" || !closingRef.current) return;
     releaseColumn();
   };
-  const phase = dragWidth ? "open" : "shut";
-  const startWidth = phase === "open" && on.length > 0 ? (view.expanded ? EXPANDED_RAIL : COLLAPSED_RAIL) : 0;
-  const liveWidth = motion.phase === phase ? motion.width : startWidth;
+  const liveWidth = fitBrowserWidth(room, preferredWidth);
   useLayoutEffect(() => {
-    const snapped = prevPhaseRef.current !== phase;
-    prevPhaseRef.current = phase;
-    if (snapped) setMotion({ phase, width: startWidth });
     const workspace = document.querySelector(".workspace");
     if (!(workspace instanceof HTMLElement)) return;
     if (!dragWidth) {
-      // Activity keeps the drawer mounted and eases it shut. The track uses that same clock.
+      // Leave the track fixed until the drawer finishes fading out.
       if (closing) {
         workspace.classList.add("is-browser-open");
         workspace.classList.remove("is-browser-snap");
-        workspace.style.setProperty("--browser-track", "0px");
         if (!closeTimer.current) {
           const token = closeToken.current;
           closeTimer.current = window.setTimeout(() => {
@@ -503,8 +488,7 @@ export function WorkshopRail() {
         window.clearTimeout(closeTimer.current);
         closeTimer.current = 0;
       }
-      workspace.classList.remove("is-browser-open", "is-browser-snap");
-      workspace.style.removeProperty("--browser");
+      workspace.classList.remove("is-browser-open");
       workspace.style.removeProperty("--browser-track");
       return;
     }
@@ -514,14 +498,11 @@ export function WorkshopRail() {
       closeTimer.current = 0;
     }
     workspace.classList.add("is-browser-open");
-    if (snapped) workspace.classList.add("is-browser-snap");
-    workspace.style.setProperty("--browser", `${liveWidth}px`);
-    workspace.style.setProperty("--browser-track", `${liveWidth}px`);
-    if (snapped) {
-      void workspace.offsetWidth;
-      workspace.classList.remove("is-browser-snap");
-    }
-  }, [closing, closeGen, dragWidth, liveWidth, phase, releaseColumn, startWidth]);
+    // Size the column once. Animating the grid forces a fresh layout of
+    // every transcript row each time the tab strip measures its active tab.
+    const width = room ? liveWidth : fitBrowserWidth(browserRoom(), preferredWidth);
+    workspace.style.setProperty("--browser-track", `${width}px`);
+  }, [closing, closeGen, dragWidth, liveWidth, room, preferredWidth, releaseColumn]);
   useEffect(() => {
     if (!dragWidth) return;
     const workspace = document.querySelector(".workspace");
@@ -534,35 +515,12 @@ export function WorkshopRail() {
     if (sidebar) observer.observe(sidebar);
     return () => observer.disconnect();
   }, [dragWidth]);
-  useEffect(() => {
-    if (!dragWidth || room <= 0) return;
-    const target = fitBrowserWidth(room, preferredWidth);
-    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (liveWidth === target) return;
-    if (reduced || liveWidth > 0) {
-      setMotion({ phase: "open", width: target });
-      return;
-    }
-    const token = ++animToken.current;
-    let inner = 0;
-    const outer = requestAnimationFrame(() => {
-      inner = requestAnimationFrame(() => {
-        if (animToken.current !== token) return;
-        setMotion({ phase: "open", width: target });
-      });
-    });
-    return () => {
-      cancelAnimationFrame(outer);
-      cancelAnimationFrame(inner);
-    };
-  }, [dragWidth, room, preferredWidth]);
   useEffect(() => subscribeBrowserWidth(resizeBrowser), [resizeBrowser]);
   useEffect(() => () => {
     if (closeTimer.current) window.clearTimeout(closeTimer.current);
     const workspace = document.querySelector(".workspace");
     if (!(workspace instanceof HTMLElement)) return;
-    workspace.classList.remove("is-browser-open", "is-browser-snap");
-    workspace.style.removeProperty("--browser");
+    workspace.classList.remove("is-browser-open");
     workspace.style.removeProperty("--browser-track");
   }, []);
 

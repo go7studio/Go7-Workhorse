@@ -48,10 +48,16 @@ export function LocalComputeBlock() {
       return;
     }
     setChecking(true);
-    const results = await run(settings.hosts);
-    setProbes(Object.fromEntries(results.map((result) => [result.hostId, result])));
-    setChecking(false);
-    setNote(results.length ? "" : "Add a host to discover its capabilities.");
+    try {
+      const results = await run(settings.hosts);
+      setProbes(Object.fromEntries(results.map(result => [result.hostId, result])));
+      setNote(results.length ? "" : "Add a host to discover its capabilities.");
+    } catch {
+      setProbes({});
+      setNote("Host check failed. Try again.");
+    } finally {
+      setChecking(false);
+    }
   };
 
   useEffect(() => {

@@ -723,3 +723,23 @@ export function createSaveQueue<T>(
     },
   };
 }
+
+/**
+ * Housekeeping and lease checks outlive the save. Retain only their fields.
+ * Only a genuinely empty message array qualifies for retirement. An omitted
+ * or nonempty array must never be treated as an empty one.
+ */
+export function checkpointSessions(sessions: readonly unknown[]): unknown[] {
+  return sessions.map(value => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const row = value as Record<string, unknown>;
+    const { id, parentId, hidden, provider, vendorProvider, vendorSessionId, status, transcriptSidecar } = row;
+    const raw = row.agentRun;
+    const run = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+    return {
+      id, parentId, hidden, provider, vendorProvider, vendorSessionId, status, transcriptSidecar,
+      messages: Array.isArray(row.messages) && row.messages.length === 0 ? [] : undefined,
+      agentRun: run ? { status: run.status, startedAt: run.startedAt, finishedAt: run.finishedAt } : undefined,
+    };
+  });
+}

@@ -7,11 +7,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BackgroundBrowserHost, type BackgroundBrowserLaunchRequest } from "../electron/background-browser-host";
 import { clearPanePage, readPanePage } from "../src/lib/browser-access";
-import { closeBrowser, openBrowserPage, selectBrowserPage } from "../src/ui/pane-browser";
+import { closeBrowser, closeBrowserPage, openBrowserPage, openNewBrowserTab, selectBrowserPage } from "../src/ui/pane-browser";
+import { openPaneWebPage } from "../src/ui/PaneWebPage";
 import { WorkshopRail } from "../src/ui/WorkshopRail";
 
-function fakeChild(): EventEmitter & { pid: number; killed: boolean } {
-  return Object.assign(new EventEmitter(), { pid: 42_200, killed: false });
+// A made-up PID can belong to an unrelated process on a live machine.
+function fakeChild(): EventEmitter & { pid: undefined; killed: boolean } {
+  return Object.assign(new EventEmitter(), { pid: undefined, killed: false });
 }
 
 function rail(): string {
@@ -171,6 +173,21 @@ test("an explicit real Chrome profile is not the desk pane", async () => {
     assert.equal(seen[0]?.realProfileDir, "/tmp/explicit-chrome-profile");
     assert.equal(readPanePage()?.snapshot, "Desk page says hello");
   } finally {
+    clearPanePage();
+  }
+});
+
+test("closing an inactive web tab drops the snapshot before the next tool read", () => {
+  closeBrowser();
+  try {
+    assert.ok(openPaneWebPage("https://example.org/test"));
+    openNewBrowserTab();
+    assert.ok(readPanePage());
+    closeBrowserPage("web");
+    assert.equal(readPanePage(), null);
+    assert.match(rail(), /aria-label="Address"/);
+  } finally {
+    closeBrowser();
     clearPanePage();
   }
 });

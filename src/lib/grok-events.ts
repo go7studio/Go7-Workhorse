@@ -122,7 +122,7 @@ export function toolTiming(
 
 export function finishOpenToolMessages(
   messages: ChatMessage[],
-  status: "failed" | "completed",
+  status: "failed" | "completed" | "cancelled",
   detail?: string,
   now = Date.now(),
 ): ChatMessage[] {

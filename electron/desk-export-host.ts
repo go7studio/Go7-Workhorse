@@ -68,8 +68,8 @@ export function ensureWorkhorseSkillsHome(homedir = os.homedir()): string {
   return dir;
 }
 
-export function listDeskSkills(projectFolders: string[] = [], homedir = os.homedir()): DeskSkill[] {
-  seedWorkhorseSkills(homedir);
+export function listDeskSkills(projectFolders: string[] = [], homedir = os.homedir(), shipped?: string): DeskSkill[] {
+  seedWorkhorseSkills(homedir, shipped);
   return catalogSkills({ homedir, projectFolders });
 }
 
@@ -85,6 +85,7 @@ export function readDeskSkill(
   query: string,
   projectFolders: string[] = [],
   homedir = os.homedir(),
+  shipped?: string,
 ): { name: string; origin: SkillOrigin; dir: string; text: string } {
   const direct = resolveSkillDir(query);
   if (direct) {
@@ -99,7 +100,7 @@ export function readDeskSkill(
       text: clipped,
     };
   }
-  const skill = findDeskSkill(listDeskSkills(projectFolders, homedir), query);
+  const skill = findDeskSkill(listDeskSkills(projectFolders, homedir, shipped), query);
   if (!skill) throw new Error(`No desk skill matches “${query}”`);
   const text = fs.readFileSync(skill.skillFile, "utf8");
   const clipped = text.length > 80_000 ? `${text.slice(0, 80_000)}\n…` : text;

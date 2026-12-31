@@ -8,6 +8,8 @@
  */
 
 export type WorkerBudgetMeter = {
+  /** Settled ledger input already excludes all cache reads. */
+  freshInputTokens?: number;
   inputTokens?: number;
   outputTokens?: number;
   cacheReadTokens?: number;
@@ -16,6 +18,7 @@ export type WorkerBudgetMeter = {
 export type BudgetPhase = "produce" | "verify" | "handoff" | "exhausted";
 
 export type WorkerBudgetState = {
+  runId?: string;
   tokenBudget?: number;
   usedTokens?: number;
   budgetBaseline?: number;
@@ -113,6 +116,7 @@ function positive(value: unknown): number | undefined {
 
 /** The uncached part of this turn's prompt. Cache is counted separately, not dropped. */
 export function billedFreshInput(event: WorkerBudgetMeter): number {
+  if (event.freshInputTokens !== undefined) return nonNeg(event.freshInputTokens);
   const input = nonNeg(event.inputTokens);
   const cache = nonNeg(event.cacheReadTokens);
   return cache > 0 && cache <= input ? input - cache : input;
@@ -183,9 +187,11 @@ export function bookWorkerUsage<T extends { id: string; agentRun?: WorkerBudgetS
   sessions: T[],
   sessionId: string,
   event: WorkerBudgetMeter,
+  runId?: string,
 ): T[] {
   return sessions.map((session) => {
     if (session.id !== sessionId || !session.agentRun) return session;
+    if (runId && session.agentRun.runId !== runId) return session;
     const spend = applyWorkerBudgetUsage(session.agentRun, event);
     return {
       ...session,

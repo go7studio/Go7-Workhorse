@@ -170,11 +170,14 @@ test("the sweep is handed the keep set, off the boot path, and every Lane 0 refu
   const main = source("electron", "main.ts");
   // The bug was `pruneOrphanWorktrees(root, liveSessionIds)` inside state:load.
   assert.doesNotMatch(main, /pruneOrphanWorktrees\([^)]*liveSessionIds/);
-  assert.match(main, /const keep = worktreeKeepSet\(sessions\)/);
-  assert.match(main, /pruneOrphanWorktrees\(root, keep, \{ resumable \}\)/);
+  assert.match(main, /worktreeKeepSet\(sessions\).*worktreeKeepSet\(current\)/);
+  assert.match(main, /type: "maintenance", userData, keep, resumable, stop/);
+  const job = source("electron", "desk-jobs.ts");
+  assert.match(job, /pruneOrphanWorktrees\(root, keep, \{\s*resumable: new Set\(resumable\),\s*cancelled,\s*cleanOnly: true/);
   // state:load must hand the prune to the timer, not run it between read and reply.
-  assert.match(main, /scheduleHousekeeping\(sessions\)/);
-  assert.match(main, /HOUSEKEEPING_DELAY_MS/);
+  assert.match(main, /scheduleHousekeeping\(checkpointSessions\(sessions\)\)/);
+  assert.match(main, /const timer = setTimeout\(\(\) => \{\s*void runHousekeeping\(latestSavedSessions \?\? sessions\)/);
+  assert.match(main, /\}, HOUSEKEEPING_DELAY_MS\);/);
 
   const host = source("electron", "worktree-host.ts");
   for (const refusal of ["headIsReachable", "ignoredWorkAtRisk", "holdsNoFiles"]) {
@@ -1122,7 +1125,7 @@ test("the boot sweep does not take the named backup, and Lane 0's gates stay", (
     assert.match(hygiene, /STATE_TEMP_MIN_AGE_MS/, "Lane 0's one-hour temp gate");
     const main = source("electron", "main.ts");
     assert.match(main, /if \(isPrimaryInstance && !isMcpHelper\) \{/, "Lane 0 put the boot sweep below the lock");
-    assert.match(main, /sweepAgedStateBackups\(userData\)/);
+    assert.match(source("electron", "desk-jobs.ts"), /sweepAgedStateBackups\(userData\)/);
     assert.match(main, /function runHousekeeping/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

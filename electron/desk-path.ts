@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -233,8 +233,15 @@ export function readWindowsPersistedPath(
   if (platform !== "win32") return "";
   const held = persistedPathReads.get(query);
   if (held && now() - held.at < WINDOWS_PERSISTED_PATH_TTL_MS) return held.value;
-  const user = query("HKCU\\Environment");
-  const machine = query("HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment");
+  const value = joinPersistedPath(query(USER_PATH), query(MACHINE_PATH));
+  persistedPathReads.set(query, { at: now(), value });
+  return value;
+}
+
+const USER_PATH = "HKCU\\Environment";
+const MACHINE_PATH = "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment";
+
+function joinPersistedPath(user: string, machine: string): string {
   const seen = new Set<string>();
   const dirs: string[] = [];
   for (const dir of [...splitPath(user), ...splitPath(machine)]) {
@@ -243,9 +250,33 @@ export function readWindowsPersistedPath(
     seen.add(key);
     dirs.push(dir);
   }
-  const value = dirs.join(path.delimiter);
-  persistedPathReads.set(query, { at: now(), value });
-  return value;
+  return dirs.join(path.delimiter);
+}
+
+function readRegAsync(hive: string): Promise<string> {
+  return new Promise(resolve => {
+    execFile("reg", ["query", hive, "/v", "Path"], {
+      encoding: "utf8", windowsHide: true, timeout: 3000, env: deskHelperEnv(),
+    }, (error, output) => resolve(error ? "" : parseRegPathValue(output)));
+  });
+}
+
+/** Overlap the initial registry read with startup. If an early launch needs
+ * PATH first, let the normal read win. Never replace a newer cached result. */
+export async function warmWindowsPersistedPath(
+  platform: NodeJS.Platform = process.platform,
+  read: (hive: string) => Promise<string> = readRegAsync,
+  query: (hive: string) => string = defaultRegPathQuery,
+  now = Date.now,
+): Promise<void> {
+  if (platform !== "win32" || persistedPathReads.has(query)) return;
+  try {
+    const [user, machine] = await Promise.all([read(USER_PATH), read(MACHINE_PATH)]);
+    if (persistedPathReads.has(query) || (!user && !machine)) return;
+    persistedPathReads.set(query, { at: now(), value: joinPersistedPath(user, machine) });
+  } catch {
+    // Leave the ordinary lookup available.
+  }
 }
 
 function defaultRegPathQuery(hivePath: string): string {

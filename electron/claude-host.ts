@@ -1,3 +1,4 @@
+import { enqueueSession } from "./session-queue";
 import { spawnCwd } from "./spawn-cwd";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { groupSpawnOptions } from "./process-registry";
@@ -88,7 +89,7 @@ export class ClaudeSessionHost {
   liveSessionIds(): string[] {
     return [...this.slots.keys()];
   }
-  private tails = new Map<string, Promise<unknown>>();
+  private readonly tails = new Map<string, Promise<void>>();
   /** Sessions still starting, and the ones Stop reached then. See GrokSessionHost. */
   private starting = new Set<string>();
   private stoppedWhileStarting = new Set<string>();
@@ -99,19 +100,7 @@ export class ClaudeSessionHost {
   ) {}
 
   async prompt(input: ClaudePromptInput, emit: ClaudeEventSink): Promise<GrokPromptResult> {
-    const previous = this.tails.get(input.sessionId) ?? Promise.resolve();
-    const run = previous.then(
-      () => this.promptUnlocked(input, emit),
-      () => this.promptUnlocked(input, emit),
-    );
-    this.tails.set(
-      input.sessionId,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return run;
+    return enqueueSession(this.tails, input.sessionId, () => this.promptUnlocked(input, emit));
   }
 
   private async promptUnlocked(input: ClaudePromptInput, emit: ClaudeEventSink): Promise<GrokPromptResult> {
@@ -239,9 +228,14 @@ export class ClaudeSessionHost {
     slot?.agent.dispose();
     const agent = new GrokAgent(spec, (launchSpec) => this.spawn(launchSpec as typeof spec));
     agent.noteSeat(input);
+    const chatId = input.sessionId;
     this.starting.add(input.sessionId);
     try {
       const started = await agent.start({
+        chatId, owner: "claude",
+        onExit: () => {
+          if (this.slots.get(chatId)?.agent === agent) this.slots.delete(chatId);
+        },
         vendorSessionId: action === "load" ? input.vendorSessionId : undefined,
       });
       emit({
@@ -276,9 +270,16 @@ export class ClaudeSessionHost {
     this.slots.get(sessionId)?.agent.cancel();
   }
 
-  dispose(sessionId: string): void {
-    this.slots.get(sessionId)?.agent.dispose();
+  runtimeSlots() {
+    return Array.from(this.slots, ([sessionId, { agent }]) => ({
+      sessionId, agent, busy: this.tails.has(sessionId) || this.starting.has(sessionId),
+    }));
+  }
+
+  dispose(sessionId: string) {
+    const agent = this.slots.get(sessionId)?.agent;
     this.slots.delete(sessionId);
+    return agent?.dispose();
   }
 
   disposeAll(): void {

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { cursorLanePlan, leftoverFetchKnown, leftoverForCard, leftoverMissingCopy, planWindowChip, weeklyPlanLeftover } from "../src/lib/usage";
 import { parseClaudePlanUsage } from "../electron/claude-plan";
 import { leftoverFromRemainingPercent, parseCustomPlanUsage } from "../electron/custom-plan";
+import { processActivity } from "../electron/process-registry";
 import { fetchGrokPlanUsage } from "../electron/grok-plan";
 import { fakeAcpVendor } from "./fake-acp-vendor";
 import type { FakeAcpScript } from "./fake-acp-vendor";
@@ -268,6 +269,22 @@ function grokBillingInput(script: FakeAcpScript = () => false) {
   };
   return { vendor, launches, input };
 }
+
+test("the billing helper is owned before initialize and released on early exit", async () => {
+  let atLaunch: ReturnType<typeof processActivity> = [];
+  const { vendor, input } = grokBillingInput((message, peer) => {
+    if (message.method !== "initialize") return false;
+    atLaunch = processActivity();
+    // Do not pass a synthetic pid to the operating system on either platform.
+    Object.assign(peer.child, { pid: undefined });
+    peer.exit();
+    return true;
+  });
+  Object.assign(vendor.child, { pid: 12345 });
+  assert.equal(await fetchGrokPlanUsage(input), undefined);
+  assert.ok(atLaunch.some(item => item.pid === 12345 && item.owner === "grok" && !item.stopping));
+  assert.ok(!processActivity().some(item => item.pid === 12345));
+});
 
 test("Grok plan uses its standalone CLI and only initialize plus read-only billing", async () => {
   const { input, vendor, launches } = grokBillingInput();

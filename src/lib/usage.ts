@@ -2045,6 +2045,12 @@ export type RemainingUsage = {
 
 export type DeskPulseLine = { id: string; text: string };
 
+export function pulseChatCount(sessions: ReadonlyArray<{ hidden?: boolean; archivedAt?: number | null }>): number {
+  let count = 0;
+  for (const session of sessions) if (!session.hidden && !session.archivedAt) count++;
+  return count;
+}
+
 export function deskPulseLines(input: {
   usage: Array<{
     at: number;
@@ -2054,26 +2060,24 @@ export function deskPulseLines(input: {
     cacheWriteTokens?: number;
     costUsd?: number;
   }>;
-  sessions: Array<{ hidden?: boolean; parentId?: string; archivedAt?: number | null }>;
+  sessions: Array<{ hidden?: boolean; parentId?: string; archivedAt?: number | null }> | number;
   now?: number;
 }): DeskPulseLine[] {
   const now = input.now ?? Date.now();
-  const events = input.usage.map((event) => ({
-    id: "pulse",
-    provider: "grok" as const,
-    model: "",
-    at: event.at,
-    inputTokens: event.inputTokens,
-    outputTokens: event.outputTokens,
-    cacheReadTokens: event.cacheReadTokens ?? 0,
-    cacheWriteTokens: event.cacheWriteTokens ?? 0,
-    costUsd: event.costUsd,
-  }));
-  const today = rollup(events.filter((event) => inRange(event, "today", now)));
-  const all = rollup(events);
-  const chats = input.sessions.filter((session) => !session.hidden && !session.archivedAt).length;
+  const start = rangeStart("today", now);
+  let todayTokens = 0;
+  const all = { inputTokens: 0, outputTokens: 0, totalTokens: 0, events: input.usage.length };
+  for (const event of input.usage) {
+    // Same fresh-token accounting as eventTotal. Legacy pulse rows omit cache writes.
+    const tokens = event.inputTokens + event.outputTokens + (event.cacheWriteTokens ?? 0);
+    all.inputTokens += event.inputTokens;
+    all.outputTokens += event.outputTokens;
+    all.totalTokens += tokens;
+    if (usageTimestamp(event.at, now) >= start) todayTokens += tokens;
+  }
+  const chats = typeof input.sessions === "number" ? input.sessions : pulseChatCount(input.sessions);
   const lines: DeskPulseLine[] = [];
-  if (today.totalTokens > 0) lines.push({ id: "today", text: `${formatTokens(today.totalTokens)} today` });
+  if (todayTokens > 0) lines.push({ id: "today", text: `${formatTokens(todayTokens)} today` });
   if (all.totalTokens > 0) lines.push({ id: "tokens", text: `${formatTokens(all.totalTokens)} tokens` });
   if (all.inputTokens > 0 || all.outputTokens > 0) {
     lines.push({

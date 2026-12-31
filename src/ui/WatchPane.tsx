@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { RuntimePanel } from "./RuntimePanel";
 import { leftoverFetchKnown } from "../lib/usage";
 import { useStore } from "../lib/store";
 import { DEFAULT_WATCH, toggleWatchLockKey, watchDayFill, watchPicksKey, watchVendorStatuses } from "../lib/watch";
@@ -41,6 +42,7 @@ export function WatchPane() {
 
   return (
     <>
+      <RuntimePanel sessions={store.sessions} />
       <div className="watch-bar">
         <button
           className={`watch-option link-block${picking ? " on" : ""}`}

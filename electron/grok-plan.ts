@@ -4,7 +4,7 @@ import { APP_VERSION } from "../src/lib/app-info";
 import { withoutWorkhorsePrivateEnv } from "./desk-path";
 import { createAcpStdout, pushAcpStdout } from "./grok-agent";
 import { resolveGrokCliBinary, type GrokLoginDetectInput } from "./grok-login";
-import { groupSpawnOptions, stopProcessGroup } from "./process-registry";
+import { groupSpawnOptions, stopProcessGroup, trackProcessGroup } from "./process-registry";
 import type { GrokPlanProduct, GrokPlanUsage } from "../src/lib/types";
 
 export type { GrokPlanProduct, GrokPlanUsage };
@@ -154,6 +154,8 @@ export async function fetchGrokPlanUsage(input: GrokPlanFetchInput = {}): Promis
   } catch {
     return undefined;
   }
+  // Give the short-lived meter the same ownership and quit handling as a chat.
+  trackProcessGroup(child, "", Date.now, "group", "grok");
   return new Promise((resolve) => {
     const stdout = createAcpStdout();
     let settled = false;
@@ -163,7 +165,9 @@ export async function fetchGrokPlanUsage(input: GrokPlanFetchInput = {}): Promis
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      child.stdin.end();
+      // On Windows the async tree stop checks descendants before closing stdin.
+      // Synchronous taskkill here stalled the first seconds of every boot.
+      if (process.platform !== "win32" || !child.pid) child.stdin.end();
       stopProcessGroup(child);
       const plan = parseGrokPlanUsage(raw);
       // A successful billing reply with a period but no usage is authoritative

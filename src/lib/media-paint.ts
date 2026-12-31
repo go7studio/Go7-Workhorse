@@ -34,7 +34,9 @@ export function enqueueMediaPaint(
   pumpMediaPaint(queue, schedule, cancel);
   return () => {
     const index = queue.pending.indexOf(item);
-    if (index >= 0) queue.pending.splice(index, 1);
+    if (index < 0) return;
+    queue.pending.splice(index, 1);
+    if (queue.pending.length === 0) resetMediaPaint(queue, cancel);
   };
 }
 

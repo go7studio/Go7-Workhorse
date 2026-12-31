@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useStore } from "../lib/store";
 import { mcpRuntimeChoices } from "../lib/mcp-servers";
 import type { McpRuntimeId, McpServerConfig } from "../lib/types";
@@ -155,25 +155,50 @@ export function McpServersPane() {
       setEditor(null);
       setNote(`${name} saved.`);
     } catch {
-      setNote("Workhorse could not save this MCP server.");
+      setEditor(current => current === editor ? { ...current, originalName: name } : current);
+      setNote("The change is active here, but saving was not confirmed. Try Save again.");
     } finally {
       setSaving(false);
     }
   };
 
+  const updateList = async (next: McpServerConfig[], message: string) => {
+    leaveProbe();
+    setNote("");
+    try {
+      await store.setMcpServers(next);
+      setConfirmDelete(null);
+      setNote(message);
+    } catch {
+      setNote("Could not confirm the server change. Check the list and try again.");
+    }
+  };
+
+  const probeVersion = useRef(0);
+  const leaveProbe = () => {
+    probeVersion.current++;
+    setProbing(null);
+  };
   const probe = async (server: McpServerConfig) => {
+    const version = ++probeVersion.current;
     setProbing(server.name);
     setNote("Starting server…");
-    const result = await store.probeMcpServer(server.name);
-    setProbing(null);
-    setNote(result.message);
-    if (!result.ok) return;
-    const next = editorFor(server);
-    setEditor({
-      ...next,
-      discoveredTools: result.tools,
-      server: { ...next.server, includeTools: next.everyTool ? undefined : next.server.includeTools?.filter((tool) => result.tools.includes(tool)) ?? [] },
-    });
+    try {
+      const result = await store.probeMcpServer(server.name);
+      if (probeVersion.current !== version) return;
+      setNote(result.message);
+      if (!result.ok) return;
+      const next = editorFor(server);
+      setEditor({
+        ...next,
+        discoveredTools: result.tools,
+        server: { ...next.server, includeTools: next.everyTool ? undefined : next.server.includeTools?.filter((tool) => result.tools.includes(tool)) ?? [] },
+      });
+    } catch {
+      if (probeVersion.current === version) setNote("Server test failed. Try again.");
+    } finally {
+      if (probeVersion.current === version) setProbing(null);
+    }
   };
 
   if (editor) {
@@ -285,7 +310,7 @@ export function McpServersPane() {
           <strong>MCP tools</strong>
           <p className="row-meta">Connect tool servers, then choose which runtimes can use them. A restricted tool list is available only to custom HTTP models.</p>
         </div>
-        <button className="tiny" type="button" onClick={() => { setEditor(editorFor()); setNote(""); }}>Add server</button>
+        <button className="tiny" type="button" onClick={() => { leaveProbe(); setEditor(editorFor()); setNote(""); }}>Add server</button>
       </div>
       {servers.length === 0 ? <p className="row-meta">No MCP servers connected.</p> : (
         <ul className="mcp-server-list">
@@ -304,15 +329,20 @@ export function McpServersPane() {
                   <span className="row-meta">{server.enabled === false ? "Off" : "On"} · {target} · {tools}</span>
                 </div>
                 <div className="actions">
-                  <button className="tiny" type="button" onClick={() => void store.setMcpServers(servers.map((item) => item.name === server.name ? { ...item, enabled: item.enabled !== false ? false : undefined } : item))}>
+                  <button className="tiny" type="button" onClick={() => void updateList(
+                    servers.map(item => item.name === server.name ? { ...item, enabled: server.enabled === false ? undefined : false } : item),
+                    server.name + (server.enabled === false ? " enabled." : " disabled."),
+                  )}>
                     {server.enabled === false ? "Enable" : "Disable"}
                   </button>
                   <button className="tiny" type="button" disabled={probing === server.name} onClick={() => void probe(server)}>{probing === server.name ? "Testing…" : "Test"}</button>
-                  <button className="tiny" type="button" onClick={() => { setEditor(editorFor(server)); setNote(""); }}>Edit</button>
+                  <button className="tiny" type="button" onClick={() => { leaveProbe(); setEditor(editorFor(server)); setNote(""); }}>Edit</button>
                   {confirmDelete === server.name ? (
-                    <button className="tiny danger" type="button" onClick={() => { void store.setMcpServers(servers.filter((item) => item.name !== server.name)); setConfirmDelete(null); setNote(`${server.name} deleted.`); }}>Delete for good</button>
+                    <button className="tiny danger" type="button" onClick={() =>
+                      void updateList(servers.filter(item => item.name !== server.name), server.name + " deleted.")
+                    }>Delete for good</button>
                   ) : (
-                    <button className="tiny" type="button" onClick={() => setConfirmDelete(server.name)}>Delete</button>
+                    <button className="tiny" type="button" onClick={() => { leaveProbe(); setConfirmDelete(server.name); }}>Delete</button>
                   )}
                 </div>
               </li>

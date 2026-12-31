@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import horseMark from "../../assets/app-icons/go7-workhorse-transparent.png";
+import { whileDeskVisible } from "../lib/desk-visibility";
 import { APP_VERSION } from "../lib/app-info";
 import {
   activeProjectChat,
@@ -11,14 +12,14 @@ import {
   workersFoldOpen,
 } from "../lib/chats";
 import { missionRowLook } from "../lib/lineup";
-import { useStoreReader, useStoreSelector, type Store } from "../lib/store";
-import { deskPulseLines, visibleUsageEvents } from "../lib/usage";
+import { useStoreSelector, type Store } from "../lib/store";
+import { deskPulseLines, pulseChatCount, rangeStart, visibleUsageEvents } from "../lib/usage";
 import type { Project, Session } from "../lib/types";
 import { ChatRow, type ChatRowDesk } from "./ChatRow";
 import { BrandMenu } from "./LinkInspect";
 import { SplitHandle } from "./SplitHandle";
 import { SIDEBAR_PANE } from "../lib/pane";
-import { searchChats } from "../lib/search";
+import { ChatSearch } from "./ChatSearch";
 import { buildSidebarChatIndex, projectLiveLine, sameSidebarSessions, type NestedSidebarSession, type SidebarChatIndex } from "../lib/sidebar-index";
 
 type SidebarStore = Pick<
@@ -399,15 +400,18 @@ function ProjectFolder({
 }
 
 function SettingsPulse({ store }: { store: Pick<SidebarStore, "usage" | "sessions" | "settings"> }) {
-  const lines = deskPulseLines({
-    usage: visibleUsageEvents(store.usage ?? [], store.settings),
-    sessions: store.sessions,
-  });
+  const { usage, settings, sessions } = store;
+  const visible = useMemo(() => visibleUsageEvents(usage ?? [], settings), [usage, settings]);
+  const chats = useMemo(() => pulseChatCount(sessions), [sessions]);
+  const day = rangeStart("today");
+  const lines = useMemo(() => deskPulseLines({ usage: visible, sessions: chats }), [visible, chats, day]);
   const [index, setIndex] = useState(0);
   useEffect(() => {
     if (lines.length < 2) return;
-    const timer = window.setInterval(() => setIndex((value) => (value + 1) % lines.length), 5600);
-    return () => window.clearInterval(timer);
+    return whileDeskVisible(document, () => {
+      const timer = window.setInterval(() => setIndex((value) => (value + 1) % lines.length), 5600);
+      return () => window.clearInterval(timer);
+    });
   }, [lines.length]);
   const line = lines[index % Math.max(lines.length, 1)];
   if (!line) return <span className="row-meta">Settings</span>;
@@ -451,8 +455,6 @@ const SidebarUpdate = memo(function SidebarUpdate() {
 
 export function Sidebar() {
   const store = useStoreSelector(selectSidebarStore, sameSidebarStore);
-  const readStore = useStoreReader();
-  const [query, setQuery] = useState("");
   const [openIds, setOpenIds] = useState<string[]>(() => (store.activeProjectId ? [store.activeProjectId] : []));
   const [dropId, setDropId] = useState<string | null>(null);
   const [projectDrop, setProjectDrop] = useState<{ id: string; place: "before" | "after" } | null>(null);
@@ -461,11 +463,6 @@ export function Sidebar() {
   const index = useMemo(() => buildSidebarChatIndex(store.sessions), [store.sessions]);
   const liveProjects = useMemo(() => store.projects.filter((item) => !item.archivedAt), [store.projects]);
   const archivedProjects = useMemo(() => store.projects.filter((item) => item.archivedAt), [store.projects]);
-  const results = useMemo(() => {
-    if (!query.trim()) return [];
-    const latest = readStore();
-    return searchChats(latest.sessions, latest.projects, query);
-  }, [query, readStore]);
 
   useEffect(() => {
     if (!store.activeProjectId) return;
@@ -516,30 +513,7 @@ export function Sidebar() {
         <BrandMenu version={APP_VERSION} place="desk" />
       </div>
 
-      <div className="global-find">
-        <input
-          value={query}
-          aria-label="Search all chats"
-          placeholder="Search all chats"
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </div>
-
-      {query.trim() ? (
-        <div className="global-results" aria-label="Chat search results">
-          {results.length ? results.map((result) => (
-            <button
-              key={`${result.sessionId}:${result.messageId ?? "title"}`}
-              type="button"
-              onClick={() => { store.selectSession(result.sessionId); setQuery(""); }}
-            >
-              <strong>{result.title}</strong>
-              <span>{result.project} / {result.provider}</span>
-              <em>{result.snippet}</em>
-            </button>
-          )) : <p className="row-meta">No chat or message matches.</p>}
-        </div>
-      ) : null}
+      <ChatSearch />
 
       <div className="scroll">
         <div className="section-label sidebar-section-head">

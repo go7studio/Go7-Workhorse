@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { containedMediaRect, MediaNoteCard, noteIsParked, videoNoteFor } from "../src/ui/MediaFocus";
+import { containedMediaRect, latestMediaNote, MediaNoteCard, noteIsParked, videoNoteFor } from "../src/ui/MediaFocus";
 import { parkMediaNote } from "../src/ui/PhotoEdit";
 import { ImageZoom } from "../src/ui/ImageZoom";
 import type { ChatImage } from "../src/lib/types";
@@ -67,4 +67,18 @@ test("ImageZoom places onClick on the focusable button and MediaFocus never auto
   const mediaFocusSource = readFileSync(path.join(ROOT, "src", "ui", "MediaFocus.tsx"), "utf8");
   assert.doesNotMatch(mediaFocusSource, /muted=\{!probed/);
   assert.match(mediaFocusSource, /muted=\{probed && tracks\.length > 0 && heard\.length === 0\}/);
+});
+
+test("latest saved note follows its source path and unsent edits override old transcript entries", () => {
+  const image = { id: "image", kind: "image" as const, name: "shared.png", data: "", mimeType: "image/png", sourcePath: "a/file" };
+  const note = { ...image, id: "v1", text: "Direct attention: original" };
+  const other = { ...note, id: "elsewhere", sourcePath: "b/file" };
+  const edit = { ...note, id: "v2", text: "Direct attention: corrected" };
+  const row = { id: "u", role: "user" as const, createdAt: 1, text: "", images: [image, note, other] };
+  const messages = [row];
+  assert.equal(latestMediaNote(image, messages), note);
+  assert.equal(latestMediaNote(image, messages, [edit]), edit);
+  assert.equal(latestMediaNote(image, messages), note);
+  assert.equal(latestMediaNote(image, [...messages, { ...row, id: "next", images: [edit] }]), edit);
+  assert.equal(latestMediaNote({ ...image, sourcePath: "c/file" }, messages), undefined);
 });

@@ -107,6 +107,7 @@ export type WatchHold = {
   /** Internal goal continuation prompts should not become visible chat bubbles. */
   hideUser?: boolean;
   restoreText?: string;
+  vendorText?: string;
 };
 
 export function normalizeWatch(raw: unknown): WatchSettings {

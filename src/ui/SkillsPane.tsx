@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { filterDeskSkills, skillBodyFromMarkdown } from "../lib/skills-catalog";
 import { useStore } from "../lib/store";
 import type { SkillOrigin } from "../lib/types";
@@ -37,9 +37,23 @@ export function SkillsPane() {
   const [confirmDir, setConfirmDir] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(SKILL_PAGE_SIZE);
 
+  const refresh = useRef(0);
+  const [failed, setFailed] = useState(false);
+  const [scanning, setScanning] = useState(true);
   const reload = useCallback(() => {
+    const id = ++refresh.current;
+    setFailed(false);
+    setScanning(true);
+    setNote("Refreshing skills…");
     void listDeskSkills().then((rows) => {
+      if (id !== refresh.current) return;
+      setScanning(false);
       setNote(rows.length === 0 ? "No skills found on this machine yet." : "");
+    }).catch(() => {
+      if (id !== refresh.current) return;
+      setScanning(false);
+      setFailed(true);
+      setNote("Couldn’t refresh skills. Check the linked folders and try again.");
     });
   }, [listDeskSkills]);
 
@@ -194,9 +208,9 @@ export function SkillsPane() {
           Import
         </button>
       </div>
-      {note && <p className="row-meta">{note}</p>}
+      {note && <p className="row-meta" role="status">{note} {failed && <button type="button" className="tiny" onClick={reload}>Retry</button>}</p>}
       {rows.length === 0 && !note ? <p className="row-meta">No skills match that search.</p> : null}
-      <ul className="skills-list">
+      <ul className="skills-list" aria-busy={scanning} data-scan={failed ? "failed" : scanning ? "running" : "ready"}>
         {rows.slice(0, visibleCount).map((skill) => (
           <li key={`${skill.origin}:${skill.dir}`} className="skill-row">
             <button className="skill-open" type="button" onClick={() => setOpenDir(skill.dir)}>

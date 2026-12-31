@@ -173,8 +173,32 @@ test("main guards every window from web-contents-created and trusts only its ind
   assert.match(main, /app\.on\("web-contents-created", \(_event, contents\) => \{\s*guardNavigation\(contents, isDeskAppUrl,/);
   assert.doesNotMatch(main, /win\.webContents\.setWindowOpenHandler|win\.webContents\.on\("will-navigate"/, "one guard, not two per window");
   assert.doesNotMatch(main, /url\.startsWith\("file:"\)/);
-  assert.match(main, /guardIpcSender\(ipcMain, process\.env\.VITE_DEV_SERVER_URL, DESK_INDEX_FILE\)/);
+  assert.match(main, /guardIpcSender\(ipcMain, process\.env\.VITE_DEV_SERVER_URL, DESK_INDEX_FILE, process\.platform, traceSync\)/);
   assert.match(main, /isDeskPage\(url, process\.env\.VITE_DEV_SERVER_URL, DESK_INDEX_FILE\)/);
   assert.match(main, /win\.loadFile\(DESK_INDEX_FILE\)/);
   assert.match(main, /deskFile: DESK_INDEX_FILE,/);
+});
+
+test("IPC timing sees only a trusted channel and its synchronous work", () => {
+  type Listener = (event: { senderFrame: { url: string } }, ...args: unknown[]) => unknown;
+  let run!: Listener;
+  const ipc = { handle: (_channel: string, handler: Listener) => { run = handler; } };
+  const calls: unknown[][] = [];
+  guardIpcSender(ipc, "http://localhost:5173", undefined, "win32", (...parts) => {
+    calls.push(parts);
+    throw new Error("trace unavailable");
+  });
+  const event = { senderFrame: { url: "http://localhost:5173/index.html" } };
+  const pending = Promise.resolve("private reply");
+  ipc.handle("fixture:read", () => pending);
+  assert.throws(() => run({ senderFrame: { url: "https://foreign.example" } }), /Refused/);
+  assert.equal(calls.length, 0);
+  assert.equal(run(event, "private argument"), pending);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.length, 2);
+  assert.equal(calls[0]?.[0], "fixture:read");
+  assert.ok(Number(calls[0]?.[1]) >= 0);
+  ipc.handle("fixture:throw", () => { throw new Error("original error"); });
+  assert.throws(() => run(event), /original error/);
+  assert.equal(calls.length, 2);
 });

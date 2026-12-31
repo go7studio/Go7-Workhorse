@@ -177,6 +177,20 @@ test("a warm Grok session is asked for the window this chat picked", async () =>
     assert.deepEqual(configCalls(vendor.seen), [{ sessionId: "saved", configId: "context_window", value: "500k" }]);
     await agent.preferContextWindow(500_000);
     assert.equal(configCalls(vendor.seen).length, 1);
+    await agent.preferContextWindow(256_000);
+    assert.deepEqual(configCalls(vendor.seen).map((call) => call?.value), ["500k", "256000"]);
+  } finally {
+    agent.dispose();
+  }
+});
+
+test("quick opposite window picks finish at the last choice", async () => {
+  const vendor = vendorWith(WINDOWS);
+  const agent = new GrokAgent(grokSpec({ contextWindow: 256_000 }), () => vendor.child);
+  try {
+    await agent.start();
+    await Promise.all([agent.preferContextWindow(500_000), agent.preferContextWindow(256_000)]);
+    assert.deepEqual(configCalls(vendor.seen).map((call) => call?.value), ["500k", "256000"]);
   } finally {
     agent.dispose();
   }
@@ -300,6 +314,30 @@ test("chat settings puts Context next to Reasoning", () => {
   const store = read("src/lib/store.tsx");
   const setter = store.slice(store.indexOf("const setSessionContextWindow"), store.indexOf("const setSessionEnvironment"));
   assert.match(setter, /contextWindowsFor\(session\.provider, session\.model\)/);
-  assert.match(setter, /grokContextWindow\?\.\(sessionId, pick\)/);
+  assert.match(setter, /grokContextWindow\?\.\(sessionId, pick, session\.model\)/);
   assert.doesNotMatch(setter, /vendorSessionId/);
+});
+
+test("a rejected live Grok change keeps the last acknowledged size", async () => {
+  const vendor = fakeAcpVendor((message, peer) => {
+    if (message.method === "session/new") {
+      peer.send({ id: message.id, result: { sessionId: "saved", configOptions: WINDOWS } });
+      return true;
+    }
+    if (message.method === "session/set_config_option") {
+      peer.send({ id: message.id, error: { code: -32602, message: "unsupported" } });
+      return true;
+    }
+    return false;
+  });
+  const agent = new GrokAgent(grokSpec({ contextWindow: 256000 }), () => vendor.child);
+  try {
+    await agent.start();
+    await agent.preferContextWindow(500000);
+    assert.equal(agent.acknowledgedWindow, 256000);
+    await agent.preferContextWindow(500000);
+    assert.equal(configCalls(vendor.seen).length, 2, "rejection must allow retry");
+  } finally {
+    agent.dispose();
+  }
 });

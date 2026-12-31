@@ -1,5 +1,8 @@
 # Performance
 
+See [Verifying a change to the desk](VERIFY-DESK.md) for the repeatable workload,
+the Windows Dev tab check and the feature review checklist.
+
 A handful of code paths in this desk run on every keystroke, every streamed
 token, or every launch. Each one has an invariant and a test that enforces it.
 This page names them so a change that crosses one is recognised as a change

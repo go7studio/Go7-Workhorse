@@ -118,27 +118,21 @@ test("CustomSessionHost recovers automatically from Malformed Qwen4 tool call in
   assert.equal(persistentCalls, 3);
 });
 
-test("CustomSessionHost recovers once from stream idle timeout and never retries user abort", async () => {
+test("CustomSessionHost never replays a timed-out request or retries user abort", async () => {
   let calls = 0;
   const host = new CustomSessionHost(
     async (_config, input) => {
       calls += 1;
-      if (calls === 1) {
-        const err = new Error("Custom model stream timed out after 120s with no data.");
-        err.name = "TimeoutError";
-        throw err;
-      }
-      const repair = input.messages.at(-1)?.text ?? "";
-      assert.match(repair, /stream timed out/i);
-      assert.match(repair, /smaller write_file\/edit_file steps/i);
-      return { text: "Finished after splitting edits." };
+      assert.equal(input.messages.at(-1)?.role, "user");
+      const err = new Error("Custom model stream timed out after 120s with no data.");
+      err.name = "TimeoutError";
+      throw err;
     },
     { executeTool: async (use) => ({ id: use.id, name: use.name, content: "ok" }) },
   );
 
-  const ok = await host.prompt(sparkPrompt("timeout-recover", "rebuild game"), () => {});
-  assert.equal(calls, 2);
-  assert.equal(ok.text, "Finished after splitting edits.");
+  await assert.rejects(host.prompt(sparkPrompt("timeout-recover", "rebuild game"), () => {}), /timed out/);
+  assert.equal(calls, 1);
 
   let abortCalls = 0;
   const abortHost = new CustomSessionHost(

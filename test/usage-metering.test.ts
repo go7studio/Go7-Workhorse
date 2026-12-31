@@ -1263,3 +1263,17 @@ test("token usage report is the Usage ledger total, and agents can call it", asy
   assert.match(bridge, /raw\.action === "token-usage"/);
   assert.match(store, /action === "token-usage"/);
 });
+
+test("sidebar pulse keeps local day, legacy seconds, and fresh token semantics", () => {
+  const now = new Date(2026, 6, 2, 12).getTime();
+  const midnight = new Date(2026, 6, 2).getTime();
+  const usage = [
+    { at: midnight - 1, inputTokens: 4, outputTokens: 1 },
+    { at: midnight / 1000, inputTokens: 7, outputTokens: 3, cacheWriteTokens: 2, cacheReadTokens: 1000 },
+    { at: 0, inputTokens: 1, outputTokens: 1 },
+  ];
+  const lines = deskPulseLines({ usage, now, sessions: [{}, { hidden: true }, { archivedAt: 1 }] });
+  assert.deepEqual(lines, deskPulseLines({ usage, now, sessions: 1 }));
+  assert.deepEqual(lines.map(line => line.text), ["14 today", "19 tokens", "12 in · 5 out", "1 chat", "3 turns"]);
+  assert.equal(deskPulseLines({ usage, now: new Date(2026, 6, 3).getTime(), sessions: 1 })[0]?.text, "2 today");
+});

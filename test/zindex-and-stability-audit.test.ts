@@ -146,7 +146,11 @@ test("renderer timers, ResizeObservers, and layout measurements avoid per-keystr
 
   const sessionPaneSrc = read("src/ui/SessionPane.tsx");
   assert.match(sessionPaneSrc, /if\s*\(stack\.style\.minHeight\s*!==\s*next\)\s*stack\.style\.minHeight\s*=\s*next/);
-  assert.match(sessionPaneSrc, /lastThreadSize\.current\.editsOpen\s*!==\s*editsBarOpen/);
+  const end = sessionPaneSrc.indexOf("useEffect(() => () => pinLatest.stop()");
+  const follow = sessionPaneSrc.slice(sessionPaneSrc.lastIndexOf("useLayoutEffect(", end), end);
+  assert.match(follow, /shouldPinLatest\(followBottom\.current, userMoved\.current\)\) pinLatest\.request\(\)/);
+  assert.match(follow, /\[session\?\.messages, session\?\.status, editsBarOpen, pinLatest\]/);
+  assert.doesNotMatch(follow, /scrollHeight|clientHeight|getBoundingClientRect/);
 
   const railSrc = read("src/ui/WorkshopRail.tsx");
   assert.doesNotMatch(railSrc, /if\s*\(motion\.phase\s*!==\s*phase\)\s*\{[\s\S]*?setMotion/);

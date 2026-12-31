@@ -187,7 +187,7 @@ import { citedAbsolutePaths, editSearchRoots, fileFolderFromPath, formatEditWhen
 import { autoTitleForSend, isWorkhorseInstructionTitle, looksLikeIntentTitle, looksLikePing, looksLikePromptSlice, suggestedTitleForSession, titleAcceptsVendor, titleFromIntent, titleFromPrompt, titleNeedsUpgrade } from "../src/lib/titles";
 import { isVendorRateLimitError, vendorFailedMessage } from "../src/lib/vendor-bridge";
 import { BROWSER_PANE, clampPaneWidth, FILE_PANE, SIDEBAR_PANE, THREAD_PANE, WORKSHOP_PANE } from "../src/lib/pane";
-import { composerMaxHeightPx, fitComposerField, isComposerTypeToFocus, pinComposerInput } from "../src/ui/Composer";
+import { composerMaxHeightPx, fitComposerField, isComposerTypeToFocus, keepsComposerKey, pinComposerInput } from "../src/ui/Composer";
 import { selectSurface, titlebarLabel } from "../src/lib/surface";
 import {
   applyCut,
@@ -3494,6 +3494,16 @@ test("intent titles reduce pings and filler without calling a model", () => {
 });
 
 test("typing outside an input focuses the composer", () => {
+  const target = (selector: string) => ({
+    closest: (list: string) => list.split(", ").includes(selector) ? {} : null,
+  } as Pick<Element, "closest">);
+  for (const key of [" ", "/", "h"]) {
+    for (const selector of ["input", "textarea", "select", "[role='dialog']", "[role='menu']"]) {
+      assert.equal(keepsComposerKey(target(selector), key), true);
+    }
+    assert.equal(keepsComposerKey(target("button"), key), key === " ");
+    assert.equal(keepsComposerKey(target("div"), key), false);
+  }
   assert.equal(isComposerTypeToFocus({ key: "h", ctrlKey: false, metaKey: false, altKey: false }), true);
   assert.equal(isComposerTypeToFocus({ key: "/", ctrlKey: false, metaKey: false, altKey: false }), true);
   assert.equal(isComposerTypeToFocus({ key: " ", ctrlKey: false, metaKey: false, altKey: false }), true);
@@ -3902,7 +3912,10 @@ test("parseCodexPlanUsage reads weekly leftover the same way as SuperGrok", () =
   assert.match(preload, /claude:plan-usage/);
   assert.match(preload, /custom:plan-usage/);
   assert.match(main, /fetchCodexPlanUsage/);
-  assert.match(main, /fetchClaudePlanUsage/);
+  assert.match(main, /claudeMeter\.read\(\[\]\)/);
+  assert.match(main, /runDeskJob\(meterEntry, \{ type: "claudePlan" \}\)/);
+  const meter = readFileSync(path.join(ROOT, "electron", "meter-job.ts"), "utf8");
+  assert.match(meter, /case "claudePlan": return fetchClaudePlanUsage\(\)/);
   assert.match(main, /fetchCustomPlanUsage/);
 });
 
@@ -4890,7 +4903,11 @@ test("project home lists edited files from write tools, not Choose a brain", () 
   assert.match(pane, /customBotId: session.customBotId/);
   assert.match(pane, /sameEditPath/);
   assert.match(pane, /displayEdits\.length > 0 \? \(/);
-  assert.match(pane, /project && terminalOpen && cwd/);
+  assert.match(pane, /terminalInBrowser && browser\.slot && cwd/);
+  assert.match(pane, /const terminalInBrowser = ownsPane && browser\.host && browser\.terminal/);
+  assert.match(pane, /if \(!started && !visible\) return null/);
+  assert.equal(pane.match(/<TerminalPane /g)?.length, 1, "only the owned terminal tab starts a shell");
+  assert.equal(pane.match(/desk\.setChatPreset\("blender"/g)?.length, 1, "only the explicit setting changes Blender");
   assert.doesNotMatch(pane, /FileReview/);
   assert.doesNotMatch(pane, /overlay/);
   assert.doesNotMatch(pane, /if \(open\) \{\s*return \(/);
@@ -6714,7 +6731,7 @@ test("transcript groups tools and thoughts above the final reply", () => {
   assert.match(popout, /work-step/);
   assert.match(popout, /groupWorkRows/);
   assert.match(popout, /isActiveWorkRow/);
-  assert.match(popout, /reveal=\{review \|\| active\}/);
+  assert.match(popout, /reveal=\{active\}/);
   assert.match(popout, /smooth=\{review\}/);
   assert.match(popout, /openDelay=\{review \|\| !active \? 0 : 200\}/);
   assert.match(popout, /ms=\{smooth \? 480 : 160\}/);
@@ -6728,7 +6745,7 @@ test("transcript groups tools and thoughts above the final reply", () => {
   assert.match(popout, /open=\{bodyOpen\}/);
   assert.doesNotMatch(popout, /<details className="work-pop" open=\{live\}>/);
   assert.match(popout, /bodyOpen && hasInner/);
-  assert.match(popout, /useRevealOpen\(reveal, openDelay\)/);
+  assert.match(popout, /useRevealOpen\(reveal, openDelay, choiceKey, search\)/);
   assert.match(popout, /namedCrewSummary\(crewWorkers/);
   assert.match(popout, /closedWorkSummary/);
   assert.doesNotMatch(popout, /1 \? "subagent" : "subagents"/);

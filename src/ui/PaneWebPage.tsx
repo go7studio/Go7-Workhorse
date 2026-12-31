@@ -1,13 +1,12 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   chromeNavigationUrl,
-  clearPanePage,
   readPanePage,
   showPanePage,
   subscribePanePage,
   type PanePage,
 } from "../lib/browser-access";
-import { openBrowserPage, subscribeBrowserClose } from "./pane-browser";
+import { openBrowserPage, readStartAddress, writeStartAddress } from "./pane-browser";
 
 export function usePanePage(): PanePage | null {
   return useSyncExternalStore(subscribePanePage, readPanePage, readPanePage);
@@ -32,8 +31,8 @@ export function openPaneWebPage(raw: string): PanePage | null {
   return page;
 }
 
-export function PaneAddress({ initial = "" }: { initial?: string }) {
-  const [value, setValue] = useState(initial);
+export function PaneAddress({ initial = "", draftId }: { initial?: string; draftId?: string }) {
+  const [value, setValue] = useState(() => draftId ? readStartAddress(draftId) : initial);
   const [error, setError] = useState("");
   return (
     <form
@@ -53,7 +52,10 @@ export function PaneAddress({ initial = "" }: { initial?: string }) {
         value={value}
         placeholder="https://"
         spellCheck={false}
-        onChange={(event) => setValue(event.target.value)}
+        onChange={(event) => {
+          setValue(event.target.value);
+          if (draftId) writeStartAddress(draftId, event.target.value);
+        }}
       />
       <button type="submit">Open</button>
       {error ? <span className="browser-address-error">{error}</span> : null}
@@ -64,17 +66,11 @@ export function PaneAddress({ initial = "" }: { initial?: string }) {
 /** The web page painted in the browser pane. */
 export function PaneWebPage() {
   const page = usePanePage();
-  useEffect(
-    () =>
-      subscribeBrowserClose((id) => {
-        if (id === "web" || id.startsWith("web:")) clearPanePage();
-      }),
-    [],
-  );
   if (!page) return <PaneAddress />;
   return (
     <div className="pane-web-page">
       <PaneAddress key={page.url} initial={page.url} />
+      <small className="pane-web-note">Switching tabs or hiding the pane reloads this address on return.</small>
       <iframe
         className="pane-web-frame"
         title={page.title}

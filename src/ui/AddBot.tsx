@@ -203,7 +203,10 @@ export function AddBot() {
               discovered: draft.discovered,
             }}
             identityOnly={stage === "grok-bot"}
-            onChange={(patch) => store.updateCustomLlm({ ...patch, source: "manual" })}
+            onChange={(patch) => {
+              setProbeNote("");
+              store.updateCustomLlm({ ...patch, source: "manual" });
+            }}
           />
 
           {stage === "grok-bot" ? <GrokBotWakeSetup /> : null}
@@ -226,10 +229,10 @@ export function AddBot() {
                 disabled={probing}
                 onClick={() => {
                   setProbing(true);
-                  void store.probeCustomDraft().then((result) => {
-                    setProbeNote(result.message);
-                    setProbing(false);
-                  });
+                  void store.probeCustomDraft().then(
+                    result => setProbeNote(result.message),
+                    () => setProbeNote("Could not test the connection. Try again."),
+                  ).finally(() => setProbing(false));
                 }}
               >
                 Test API
@@ -238,7 +241,7 @@ export function AddBot() {
             <button
               className="primary"
               type="button"
-              disabled={!draftReady(draft)}
+              disabled={probing || !draftReady(draft)}
               onClick={() => {
                 const id = store.createCustomBot();
                 if (id) store.closeAddBot();

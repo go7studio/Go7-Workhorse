@@ -195,7 +195,7 @@ export const UserTurn = memo(function UserTurn({
               {groupAttachments(message.images).map((group) =>
                 group.type === "folder" ? (
                   <span
-                    key={`folder:${group.name}`}
+                    key={`folder:${group.key}`}
                     className="say-file folder"
                     title={`${group.name} · ${group.files.length} files`}
                   >

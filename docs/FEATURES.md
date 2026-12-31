@@ -179,16 +179,32 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   on one.
 - User and assistant turns use the same clock.
 - A turn's work opens as a timeline. The header is the time
-  (`Working · 19s`). Thoughts stay on the page as their own blocks.
+  (`Working · 19s`). Thoughts and tool details live inside Work. Open it to
+  review a step. A new answer keeps the previous reasoning collapsed unless
+  you chose to expand it.
 - When it ends, the header is the time or the crew
   (`Worked for 38s · Hazel · Piper`). The tools are not stuffed into that line.
 - A burst of calls stays on one tagline
   (`Explored 9 files, 10 searches, ran 1 command`). The tagline dissolves into
   the next count. A single call shows its name, and a thought stays separate.
 - A long turn keeps every hop in that timeline. Nothing rolls into an Earlier
-  fold. A new chat starts with the timeline closed. A chat you left open stays
-  open, and the transcript lands at the bottom. Close the header when you want
+  fold. A new chat starts with the timeline closed. Close the header to read
   the reply alone.
+- The desk follows new replies until you move up. **Jump to latest** returns
+  to the conversation end. Moving between chats restores the reading position
+  and draft selection for recently visited chats in this window. Escape saves
+  the draft and returns focus to the conversation.
+- **Search all chats** checks titles and messages locally. Enter opens the
+  first result. Arrow keys move between results. A message result reveals
+  the corresponding turn or work step. Closing search releases the index.
+- The setup sheet shows the last request sent to the adapter in this window,
+  including the model, effort, access and MCP server count. A live Grok
+  context change displays its acknowledgement or offers a retry. With no
+  running session the choice travels with the next turn.
+- A failed reply keeps partial output and lets you add the prompt text to the
+  draft for review. Attachments need a separate check before resending.
+- Approval cards wait for the original runtime to confirm delivery. An
+  expired request creates no permission grant.
 - A reply that edited files, ran a command, or used workers gets a receipt.
   The bar shows how many files changed, whether checks passed or failed, or
   that no checks ran, and how many workers finished. Receipt opens the list.
@@ -235,7 +251,11 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   - **Documents** pdf, doc, docx, ppt, pptx, xls, xlsx, rtf, odt
   - **Text and code** txt, md, html, css, json, xml, svg, csv, tsv, ts, tsx, js,
     py, rs, go, java, rb, php, c, cpp, cs, sql, yml, toml, sh, and the rest
-  - **Folders** dropped whole, with dotfiles and build output skipped
+  - **Folders** link to the chat with a bounded preview. The desk skips
+    hidden entries, links and build output inside folders. Explicit choices
+    take priority over previews within the 24-item limit. A notice identifies
+    unreadable or path-only entries. Same-name folders show their parent.
+    Send waits for the current selection to finish loading.
 - **Inline file context menu** Right-clicking a file or folder path inside a
   message offers **Attach as context**, **Open in Workhorse** (when supported),
   **Open in default app** (or **Open in browser** for `.html` files), OS reveal
@@ -291,12 +311,19 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   folder.
 - A project with several folders runs in the first one still on disk. When none
   is there, the chat names the missing folder.
-- **Browser** in the chat header opens the side pane on a new tab, or closes
-  it. Closing clears the pane's tabs, including Workshop. Review, Terminal,
-  3D, Blender, Workshop, and Visualize open as tabs there. A web tab takes an http or
-  https address and shows that page. Anything else says "Open an http or
-  https address."
-- **Terminal** a shell scoped to that chat, in the same directory.
+- **Browser** opens the side pane. Press it again to hide the pane and
+  keep its tabs for this chat. The divider remembers its width in this window.
+  Review, Terminal, 3D, Blender, Workshop, and Visualize open as tabs there.
+- **All tabs** lists the open pages. Use Left, Right, Home, and End on the
+  tab strip to switch, or Delete or middle-click to close a tab. **Undo close**
+  restores the last closed New tab and its address draft. **Close all tabs**
+  and switching chats clear the tabs and undo history.
+- A web tab takes an http or https address. Hiding the pane or switching
+  tabs releases the web page. Returning reloads its original address and
+  can lose page edits, navigation history, and scroll position.
+- **Terminal** runs a shell in the chat’s working directory. **Hide terminal**
+  leaves the shell running. **Stop** waits for the shell and its observed
+  children to exit. A failed check leaves a retry available.
 - **Review**, and the compact **Changes** control beside the composer, open the
   changed files and diffs. Click a row to open the file beside the chat or as
   the project-home pane.
@@ -482,6 +509,16 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
 - A worker gets short rules and only the tools it may call: read and ask chats,
   one bounded helper, raise a block, read skills and references. It creates,
   renames, moves and deletes nothing on the desk.
+- **Settings → Watch → Runtime activity** lists the desk’s tracked processes
+  by chat. **Refresh & measure** samples resident memory across each process
+  tree. Shared pages can count more than once.
+- After a successful save, Workhorse can release idle ACP sessions whose
+  provider supports native resume. It keeps the two most recently used
+  sessions warm, gives other sessions a minute after the last turn, and
+  releases any still idle after ten minutes. The check runs every 15 seconds.
+  **Keep warm** exempts that chat and provider until quit. **Release** frees an
+  eligible runtime immediately. The chat stays saved for the next turn.
+  Active work, approvals, tools, background tasks and terminals are protected.
 - Every vendor CLI leads its own process group, so ending a worker or quitting
   the desk stops what it started. Known limit: a CLI that double-forks with
   `nohup`, `setsid`, launchd or systemd leaves that group.
@@ -744,8 +781,9 @@ When the desk token, Claude CLI login, and outer environment are unusable, Claud
   their numbering when a file reloads. glTF buffers and textures stay within
   the project. Preview tools wait for the visible file to load and capture
   an actual PNG of the preview.
-- **Blender** stays off until `/blender on`, or Blender in the browser pane and
-  in This chat. The next turn of that chat then receives `blender-mcp`
+- **Blender** stays off until enabled with `/blender on`, **Turn on** in the
+  Blender tab, or in This chat. Opening or closing the tab leaves the setting
+  alone. The next turn of that chat then receives `blender-mcp`
   (`uvx blender-mcp`). Cursor and a custom bot such as Grok Bot both receive
   it. Workhorse does not launch Blender and does not keep it open. `uvx` and
   Blender have to be installed, and the add-on has to be listening, before

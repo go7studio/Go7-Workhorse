@@ -4,6 +4,7 @@ import { FuelRing, leftoverUnknownMark } from "./FuelRing";
 import { modelsFor, shortModelName, usageModelLabel } from "../lib/models";
 import { agyWatchKey, isAgyWatchKey, type AgyWatchKey } from "../lib/agy-usage";
 import { isCursorWatchKey } from "../lib/cursor-lane";
+import { useDeskCheck } from "../lib/desk-check";
 import { useStoreSelector } from "../lib/store";
 import { sameUsageDesk, selectUsageDesk } from "../lib/store-select";
 import type { ProviderId, UsageRange } from "../lib/types";
@@ -520,6 +521,19 @@ export function UsagePane({
     }
     closeUsage();
   };
+
+  useDeskCheck(command => {
+    if (!embedded) return false;
+    if (command === "usage-detail" && focus === "overview" && cards.length) {
+      setFocus(cards[0].focus);
+      return true;
+    }
+    if (command === "usage-overview" && focus !== "overview") {
+      back();
+      return true;
+    }
+    return false;
+  });
 
   return (
     <section className={embedded ? "usage-embed" : "picker usage-page"}>

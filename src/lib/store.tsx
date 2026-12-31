@@ -1,3 +1,4 @@
+import { prepareWorkerStart, refuseWorkerStart } from "./worker-start";
 import {
   JUDGE_MODEL,
   boundJudgeReport,
@@ -24,8 +25,13 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { claudeAuthFailure } from "./claude-auth-failure";
+import { receipts } from "./turn-receipts";
+import { permissionDelivery, deliverPermission, expirePermission } from "./permission-delivery";
 import { StoreContext, StoreRuntimeContext, useStoreSelector } from "./store-context";
 export { useStore, useStoreReader, useStoreSelector } from "./store-context";
+import { ClosedTurns } from "./turn-usage";
+import { pauseStoppedGoal } from "./goal";
+import { canApplyWatch, localCommandRefusal, steerQueueItem, queuedDelivery, type ReturnedPrompt } from "./send-ownership";
 import { commandContinuesToVendor, commandsForSession, filterPalette, insertSlashCommand, matchCommand, slashTokenAtCaret } from "./commands";
 import { driveComposer } from "./composer-drive";
 import {
@@ -44,7 +50,7 @@ import { rememberWorkedOpen } from "../ui/worked-open";
 import { landingSettled, transcriptLandingGap } from "./transcript-scroll";
 import { looksLikePaneMedia } from "./pane-media";
 import { applyGoalIdleAndQueue, isWorkhorseGoalControl, isWorkhorseGoalIntent, parseGoalInput, parseGrokGoalLine } from "./goal";
-import { nextGoalForSend, planHaltForward, prepareVendorSend, shouldIgnoreRedirectedCancel, vendorTerminalAction } from "./vendor-send";
+import { nextGoalForSend, planHaltForward, prepareVendorSend, shouldIgnoreRedirectedCancel, stalePromptEvent, vendorTerminalAction } from "./vendor-send";
 import { customPromptHistorySlice, customReplaySlice } from "./custom-history";
 import { uid } from "./id";
 import {
@@ -53,7 +59,7 @@ import {
   deleteChat,
   deletedLiveSessions,
   vendorTurnIsLive,
-  dropDrafts,
+  withComposerDrafts,
   appendUserMessage,
   deleteWorkerChats,
   dropQueuedPrompt,
@@ -67,6 +73,7 @@ import {
   listedChats,
   retainChatPreview as retainPreviewChat,
   applyComposerDrafts,
+  pruneComposerDrafts,
   sameComposerDraft,
   snapComposerDraft,
   type ComposerDraftSnap,
@@ -83,9 +90,9 @@ import { userIdsFromMessage } from "./rewind-checkpoint";
 import { settledWorkers, workerJustSettled } from "./worker-settled";
 import { foldersToCount, leftInFolderNote, workerLabel } from "./worker-folders";
 import { createDeleteLane } from "./delete-lane";
-import { deskPersistBodyEqual, hotSavePayload, persistDelayMs } from "./desk-persist";
+import { confirmSettingWrite, deskPersistBodyEqual, hotSavePayload, persistDelayMs } from "./desk-persist";
 import { restoredPanel } from "./restored-panel";
-import { mergeTranscriptRows, normalizeRetentionDays, transcriptFetchPlan, transcriptStillOnDisk, transcriptTailStaysInline } from "./transcript-sidecar";
+import { matchesTranscript, releaseTranscripts, viewTranscript, mergeTranscriptRows, normalizeRetentionDays, transcriptFetchPlan, transcriptStillOnDisk, transcriptTailStaysInline } from "./transcript-sidecar";
 import { autoTitleForSend, firstUserText, suggestedTitleForSession, titleAcceptsVendor } from "./titles";
 import {
   applyPermissionAnswer,
@@ -141,7 +148,7 @@ import {
   customEndpoint,
   draftReady,
   EMPTY_CUSTOM_DRAFT,
-  normalizeCustomModelList,
+  checkCustomConnection,
 } from "./custom-bots";
 import { customSlotDrops, deskAfterCustomBotDeleted, deskAfterCustomBotEnabled } from "./custom-slot";
 import {
@@ -168,7 +175,7 @@ import {
   supportsFastMode,
   withEffort,
 } from "./models";
-import { applyStreamQueues, createStreamCommitScheduler, mergeStreamChunk } from "./stream-commit";
+import { applyStreamQueues, createStreamCommitScheduler, mergeStreamChunk, takeTurnTail } from "./stream-commit";
 import { APP_VERSION } from "./app-info";
 import type { AppUpdateCheckResult, AppUpdateOffer } from "./app-update";
 import type { GrokBotWakeInput, GrokBotWakeStatus } from "./grok-bot-wake";
@@ -183,7 +190,9 @@ import {
   visibleProjectNames,
   emptyProject,
   findProjectByQuery,
-  folderFromPath,
+  appendProjectFolder,
+  chatContextFolders,
+  folderKey,
   normalizeProject,
   primaryFolder,
   projectFolderPaths,
@@ -270,7 +279,7 @@ import { applyBotScoresFeed, normalizeBotScoresFeed, type BotScoresView } from "
 import { applyModelPrices, normalizeModelPricesFeed } from "./model-prices";
 import { botKnowledgeForAgents, findBots, findBotsDigest } from "./bot-search";
 import type { RoutingCandidate } from "./routing";
-import { orchestrationEnabled } from "./workhorse-rules";
+import { orchestrationEnabled, toggleCrewMode } from "./workhorse-rules";
 import type {
   AgentRun,
   AgentSystemsSettings,
@@ -308,7 +317,7 @@ import {
   restoredChromeAccessPrompt,
 } from "./background-browser";
 import { browserControlRefusal } from "./browser-access";
-import { applyVendorBackgroundTask, dismissVendorTaskInList, stopVendorTaskInList } from "./vendor-tasks";
+import { applyVendorBackgroundTask, dismissVendorTaskInList } from "./vendor-tasks";
 import {
   applyCompactUsage,
   formatCompactLine,
@@ -318,7 +327,6 @@ import {
   mergeThoughtText,
   toolIsFinished,
   upsertCompactMessage,
-  upsertThoughtMessage,
   upsertToolMessage,
 } from "./grok-events";
 import { catalogSessions, chatPreview, formatPeerPrompt, matchListedChat, sameSessionCrew } from "./session-bridge";
@@ -457,15 +465,16 @@ import {
   customBotDisplayLabel,
   formatChatSidebar,
   normalizeMissionCaps,
-  normalizeSession,
   parsePermissionMode,
   parseSandbox,
   stampUnstampedMessages,
   vendorBrainChanged,
   vendorSessionForSend,
   applyStandingGrant,
+  applySessionElevation,
 } from "./session";
-import { sessionExecutionCwd } from "./session-environment";
+import { restoreApprovals, restoreSessions } from "./restore-sessions";
+import { applyEnvironmentChange, sessionEnvironmentKind, sessionExecutionCwd } from "./session-environment";
 import { parseScheduleCommand } from "./schedule";
 import { withPortableHistory } from "./portable-history";
 import { createPortableCheckpoint, messagesForPortableReplay } from "./portable-compaction";
@@ -640,7 +649,7 @@ export type Store = AppState & {
   selectProject: (id: string) => void;
   linkFolder: (path?: string) => Promise<void>;
   unlinkFolder: (folderId: string) => void;
-  linkSessionFolder: (path: string) => void;
+  linkSessionFolder: (path: string, ownerId?: string) => void;
   unlinkSessionFolder: (folderId: string) => void;
   addReference: (kind: ReferenceKind, value: string, label?: string) => void;
   removeReference: (referenceId: string) => void;
@@ -691,10 +700,10 @@ export type Store = AppState & {
   forkFrom: (messageId: string, sessionId?: string) => void;
   send: (
     text: string,
-    options?: { replaceUserId?: string; images?: import("./types").ChatImage[]; steer?: boolean; permit?: boolean; sessionId?: string; queueId?: string; vendorText?: string },
+    options?: { replaceUserId?: string; images?: import("./types").ChatImage[]; steer?: boolean; permit?: boolean; sessionId?: string; queueId?: string; vendorText?: string; onRefusal?: (message: string) => void },
   ) => boolean | void;
   dropQueued: (id: string) => void;
-  steerQueued: (id: string) => void;
+  steerQueued: (id: string) => string | void;
   resendFrom: (messageId: string, text: string) => void;
   rewindTo: (messageId: string) => void;
   editMessageId: string | null;
@@ -813,7 +822,7 @@ export type Store = AppState & {
   updateLearning: (patch: Partial<import("./learning-types").LearningSettings>) => void;
   watchNotices: WatchNotice[];
   watchHold: WatchHold | null;
-  watchRestore: { text: string; images?: import("./types").ChatImage[] } | null;
+  watchRestore: ReturnedPrompt | null;
   permitWatchHold: (kind: "once" | "conversation" | "until-reset") => void;
   denyWatchHold: () => void;
   clearWatchRestore: () => void;
@@ -876,6 +885,9 @@ type SendOptions = {
   images?: import("./types").ChatImage[];
   steer?: boolean;
   permit?: boolean;
+  permitKey?: string;
+  fromQueue?: boolean;
+  onRefusal?: (message: string) => void;
   queueId?: string;
   sessionId?: string;
   scheduledRunId?: string;
@@ -944,6 +956,15 @@ function emitLearningEvent(draft: {
 }
 
 /** Stable, so a second failed open replaces the note rather than stacking another. */
+function deskForStorage(state: AppState): AppState {
+  const sessions = releaseTranscripts(state.sessions);
+  return sessions === state.sessions ? state : { ...state, sessions };
+}
+
+function storedChats(sessions: Session[]) {
+  return listedChats(releaseTranscripts(sessions));
+}
+
 function missingTranscriptId(sessionId: string): string {
   return `msg_transcript_missing_${sessionId}`;
 }
@@ -1192,7 +1213,7 @@ export function deskMissionForStoreSpawn(input: {
   return input.agentRun;
 }
 
-function hydrate(value: unknown, liveRunIds?: ReadonlySet<string>): AppState {
+async function hydrate(value: unknown, liveRunIds: ReadonlySet<string>, cancelled: () => boolean): Promise<AppState | null> {
   if (!value || typeof value !== "object") return EMPTY;
   const { watchDismissed: _droppedWatchDismissed, ...record } = value as Partial<AppState> & {
     watchDismissed?: unknown;
@@ -1204,8 +1225,9 @@ function hydrate(value: unknown, liveRunIds?: ReadonlySet<string>): AppState {
   const panel = (record as { panel?: unknown }).panel;
   const settings = withBotKnowledgeDepth(normalizeSettings(record.settings), record.settings);
   const normalizedSessions = Array.isArray(record.sessions)
-    ? record.sessions.map((row) => normalizeSession(row, liveRunIds)).filter((item): item is Session => item !== null)
+    ? await restoreSessions(record.sessions, liveRunIds, cancelled)
     : [];
+  if (!normalizedSessions || cancelled()) return null;
   // The ledger is built before the lineups are reconciled, because a wave that
   // was mid-flight when the desk closed joins on restart and that join names
   // each worker's spend. Neither step reads anything reconcile writes: rehoming
@@ -1230,9 +1252,9 @@ function hydrate(value: unknown, liveRunIds?: ReadonlySet<string>): AppState {
       ? record.activeSessionId
       : null;
   const rawPending = Array.isArray(record.pending) ? record.pending : [];
-  const keptPending = rawPending.filter(
+  const keptPending = restoreApprovals(sessions, rawPending.filter(
     (item) => !(item && typeof item === "object" && (item as { kind?: unknown }).kind === "campaign"),
-  );
+  ), liveRunIds);
   const gatedParents = new Set(
     rawPending
       .filter((item) => item && typeof item === "object" && (item as { kind?: unknown }).kind === "campaign")
@@ -1365,7 +1387,7 @@ const cancelAsked = new Map<string, string>();
 function runKeyOf(session: Pick<Session, "agentRun"> | undefined): string {
   const run = session?.agentRun;
   if (!run) return "chat";
-  return run.correlationId?.trim() || String(run.startedAt ?? "");
+  return run.runId?.trim() || run.correlationId?.trim() || String(run.startedAt ?? "");
 }
 
 function peekCancelAsked(sessionId: string, runKey: string): boolean {
@@ -1380,6 +1402,7 @@ function takeCancelAsked(sessionId: string, runKey: string): boolean {
 }
 
 function cancelVendorSession(session: Pick<Session, "id" | "provider" | "agentRun">) {
+  receipts.cancelPreparation(session.id);
   cancelAsked.set(session.id, runKeyOf(session));
   if (session.provider === "codex") void window.workhorse?.codexCancel?.(session.id);
   else if (session.provider === "claude") void window.workhorse?.claudeCancel?.(session.id);
@@ -1533,6 +1556,7 @@ export function volatileFolderPath(folder: string): boolean {
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AppState>(EMPTY);
   const [ready, setReady] = useState(false);
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const [appUpdate, setAppUpdate] = useState<AppUpdateOffer | null>(null);
   const [appUpdateBusy, setAppUpdateBusy] = useState(false);
   const [appUpdateError, setAppUpdateError] = useState<string | null>(null);
@@ -1550,8 +1574,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [customMeterHealth, setCustomMeterHealth] = useState<Record<string, CustomMeterHealth | undefined>>({});
   const [vendorPlanKnown, setVendorPlanKnown] = useState<Record<string, boolean>>({});
   const [editMessageId, setEditMessageId] = useState<string | null>(null);
-  const [watchHold, setWatchHold] = useState<WatchHold | null>(null);
-  const [watchRestore, setWatchRestore] = useState<{ text: string; images?: import("./types").ChatImage[] } | null>(null);
+  const [watchHolds, setWatchHolds] = useState<WatchHold[]>([]);
+  const watchHold = watchHolds.find(hold => hold.sessionId === state.activeSessionId) ?? null;
+  const consumedHolds = useRef(new WeakSet<WatchHold>());
+  const [returnedPrompts, setReturnedPrompts] = useState<ReturnedPrompt[]>([]);
+  const watchRestore = returnedPrompts.find(item => item.sessionId === state.activeSessionId) ?? null;
+  useEffect(() => {
+    if (!watchHolds.length && !returnedPrompts.length) return;
+    const ids = new Set(state.sessions.map(session => session.id));
+    if (watchHolds.some(item => !ids.has(item.sessionId))) setWatchHolds(list => list.filter(item => ids.has(item.sessionId)));
+    if (returnedPrompts.some(item => !ids.has(item.sessionId))) setReturnedPrompts(list => list.filter(item => ids.has(item.sessionId)));
+  }, [state.sessions, watchHolds, returnedPrompts]);
   const persistTimer = useRef<number | null>(null);
   /** A worker finished and its write has not gone out yet. */
   const settledPending = useRef(false);
@@ -1563,8 +1596,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const persistSentRefs = useRef(new Map<string, AppState["sessions"][number]>());
   /** Object identity of the usage array in the last payload that left this window. */
   const persistSentUsageRef = useRef<AppState["usage"] | undefined>(undefined);
-  /** Chats whose sidecar this desk has already asked for. One ask per chat per launch, hit or miss. */
-  const transcriptAsked = useRef<Set<string>>(new Set());
+  const transcriptVisit = useRef<{
+    id: string | null; path?: string; count?: number; asked: Set<string>;
+  } | null>(null);
   const draftPersistTimer = useRef<number | null>(null);
   const composerDraftsRef = useRef<Record<string, ComposerDraftSnap>>({});
   const plansRef = useRef<import("./watch").WatchPlans>({});
@@ -1614,11 +1648,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const grokAssistantId = useRef<Record<string, string>>({});
   /** Live vendor turn started, React has not committed `running` yet. */
   const liveTurnPending = useRef(new Set<string>());
+  const flushing = useRef(new Set<string>());
   const grokChunkQueue = useRef<Record<string, string>>({});
   const grokChunkTextModes = useRef<Record<string, "delta" | undefined>>({});
   const grokThoughtQueue = useRef<Record<string, string>>({});
   const grokThoughtTextModes = useRef<Record<string, "delta" | undefined>>({});
-  const grokUsagePending = useRef<Record<string, UsageDraft[]>>({});
+  const [closedTurns] = useState(() => new ClosedTurns());
+  const grokUsagePending = useRef<Record<string, (UsageDraft & { workerRunId?: string })[]>>({});
   const grokContextSeen = useRef<Record<string, number>>({});
   const turnIdleTimer = useRef<Record<string, number>>({});
   const verifyingRunRef = useRef<Set<string>>(new Set());
@@ -1747,9 +1783,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // false death this whole change exists to stop. Nothing can start a run
       // in the gap, because the desk that starts them is the one booting.
       const live = window.workhorse?.liveRunIds ? await window.workhorse.liveRunIds() : [];
+      if (cancelled) return;
       const saved = window.workhorse ? await window.workhorse.loadState() : null;
       if (!cancelled) {
-        const next = hydrate(saved, new Set(live));
+        const next = await hydrate(saved, new Set(live), () => cancelled);
+        if (!next || cancelled) return;
         await restoreChromeAccess(
           { deskAlways: next.settings.chromeAlways === true, grants: chromeGrantsFromSessions(next.sessions) },
           {
@@ -1844,7 +1882,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         })();
       }
     };
-    void load();
+    void load().catch(() => { if (!cancelled) setRestoreFailed(true); });
     return () => {
       cancelled = true;
     };
@@ -1900,10 +1938,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready || !window.workhorse) return;
     const previous = persistBody.current;
-    persistBody.current = state;
+    const durable = deskForStorage(state);
+    persistBody.current = durable;
     // A chat click only changes the selection. Cloning the whole desk here
     // freezes the renderer so other chats cannot be selected.
-    if (previous && deskPersistBodyEqual(previous, state)) return;
+    if (previous && deskPersistBodyEqual(previous, durable)) return;
     if (persistTimer.current) window.clearTimeout(persistTimer.current);
     const busy = state.sessions.some((session) => session.status === "running" || session.status === "needs-input");
     // A worker reaching a terminal state is the one write an outside caller is
@@ -1930,7 +1969,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     persistTimer.current = window.setTimeout(() => {
       settledPending.current = false;
       persistDirtySince.current = null;
-      const saved = listedChats(applyComposerDrafts(state.sessions, composerDraftsRef.current));
+      const saved = storedChats(applyComposerDrafts(state.sessions, composerDraftsRef.current));
       const activeSessionId =
         state.activeSessionId && saved.some((session) => session.id === state.activeSessionId)
           ? state.activeSessionId
@@ -1977,69 +2016,49 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }, persistDelayMs({ settled: settledPending.current, busy, dirtySince, now }));
   }, [ready, state]);
 
-  /*
-   * A finished worker's steps come back when somebody opens its chat, and only
-   * then.
-   *
-   * The save path moves thinking and tool rows to `userData/transcripts/` and
-   * leaves the chat a pointer, so a worker chat loads holding its prose and
-   * nothing else until this runs. It watches the ACTIVE chat alone: a desk with
-   * 624 finished workers must not turn a launch, or a scroll of the worker
-   * board, into 624 file reads. One ask per chat per launch, whether it worked
-   * or not — a sidecar that is missing now will still be missing in a second,
-   * and retrying on every render is how a miss becomes a spin.
-   *
-   * A miss never blocks the chat. The prose stays exactly as it is, the pointer
-   * stays with it so a later launch can try again, and the chat says plainly
-   * that some of it is on disk and did not load.
-   */
+  // One read per visit. Do not let an old A request win after A → B → A.
+  // The token survives unrelated renders while the same file is in flight.
   useEffect(() => {
     if (!ready) return;
-    const plan = transcriptFetchPlan({
-      activeSessionId: state.activeSessionId,
-      sessions: state.sessions,
-      asked: transcriptAsked.current,
-    });
-    if (!plan) return;
-    const open = state.sessions.find((item) => item.id === plan.sessionId);
-    // The newest steps are already inline. Copying the sidecar onto the session
-    // would make the next save write those rows back. Earlier reads them beside
-    // the session instead.
-    if (open && transcriptTailStaysInline(open.messages)) {
-      transcriptAsked.current.add(plan.sessionId);
-      return;
+    const id = state.activeSessionId;
+    const open = state.sessions.find(item => item.id === id);
+    const prior = transcriptVisit.current;
+    if (!prior || prior.id !== id || prior.path !== open?.transcriptSidecar || prior.count !== open?.transcriptOffloaded) {
+      if (prior?.id && prior.id !== id && releaseTranscripts(state.sessions, id) !== state.sessions) {
+        setState(current => {
+          const sessions = releaseTranscripts(current.sessions, current.activeSessionId);
+          return sessions === current.sessions ? current : { ...current, sessions };
+        });
+      }
+      transcriptVisit.current = { id, path: open?.transcriptSidecar, count: open?.transcriptOffloaded, asked: new Set() };
     }
+    const visit = transcriptVisit.current!;
+    const plan = transcriptFetchPlan({
+      activeSessionId: id,
+      sessions: state.sessions,
+      asked: visit.asked,
+    });
+    if (!plan || !open) return;
+    visit.asked.add(plan.sessionId);
+    // Earlier reads older steps beside the session when a tail is inline.
+    if (transcriptTailStaysInline(open.messages)) return;
     const bridge = window.workhorse?.loadTranscript;
     if (!bridge) return;
     const { sessionId, offloaded } = plan;
-    transcriptAsked.current.add(sessionId);
-    void bridge(sessionId)
-      .then((sidecar) => {
-        setState((current) => {
-          const live = current.sessions.find((item) => item.id === sessionId);
-          if (!live?.transcriptSidecar) return current;
-          const merged = sidecar ? mergeTranscriptRows(live.messages, sidecar) : null;
-          if (!merged) return noteMissingTranscript(current, sessionId, offloaded);
-          return {
-            ...current,
-            sessions: current.sessions.map((item) =>
-              item.id === sessionId
-                ? {
-                    ...item,
-                    messages: merged.filter((message) => message.id !== missingTranscriptId(sessionId)),
-                    // Dropped together, and only now. The pointer is what the
-                    // rows are found by, so it may not go before they are back.
-                    transcriptSidecar: undefined,
-                    transcriptOffloaded: undefined,
-                  }
-                : item,
-            ),
-          };
-        });
-      })
-      .catch(() => {
-        setState((current) => noteMissingTranscript(current, sessionId, offloaded));
+    void bridge(sessionId).catch(() => null).then(sidecar => {
+      setState(current => {
+        if (transcriptVisit.current !== visit || current.activeSessionId !== sessionId) return current;
+        const live = current.sessions.find(item => item.id === sessionId);
+        if (!live?.transcriptSidecar || live.transcriptSidecar !== visit.path || live.transcriptOffloaded !== offloaded) return current;
+        const merged = matchesTranscript(live, sidecar) ? mergeTranscriptRows(live.messages, sidecar) : null;
+        if (!merged) return noteMissingTranscript(current, sessionId, offloaded);
+        const rows = merged.filter(message => message.id !== missingTranscriptId(sessionId));
+        const inline = live.messages.filter(message => message.id !== missingTranscriptId(sessionId));
+        const source = inline.length === live.messages.length ? live : { ...live, messages: inline };
+        const view = viewTranscript(source, rows);
+        return { ...current, sessions: current.sessions.map(item => item === live ? view : item) };
       });
+    });
   }, [ready, state.activeSessionId, state.sessions]);
 
   const createProject = useCallback((name: string, folderPaths: string[] = []) => {
@@ -2047,7 +2066,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState((current) => ({
       ...current,
       projects: [project, ...current.projects],
-      sessions: dropDrafts(current.sessions),
+      sessions: withComposerDrafts(current.sessions, composerDraftsRef.current),
       activeProjectId: project.id,
       activeSessionId: null,
       panel: null,
@@ -2069,7 +2088,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       panel: null,
       activeProjectId: id,
       activeSessionId: null,
-      sessions: dropDrafts(current.sessions),
+      sessions: withComposerDrafts(current.sessions, composerDraftsRef.current),
       projects: current.projects.map((project) =>
         project.id === id ? { ...project, openedAt: Date.now() } : project,
       ),
@@ -2077,6 +2096,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const linkFolder = useCallback(async (path?: string) => {
+    const projectId = stateRef.current.activeProjectId;
     const picked = path
       ? { path }
       : window.workhorse
@@ -2099,14 +2119,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
     }
     setState((current) => {
-      const projectId = current.activeProjectId;
       if (!projectId) return current;
       return {
         ...current,
         projects: current.projects.map((project) => {
           if (project.id !== projectId) return project;
-          if (project.folders.some((folder) => folder.path === folderPath)) return project;
-          return { ...project, folders: [...project.folders, folderFromPath(folderPath, picked.bookmark)] };
+          const folders = appendProjectFolder(project.folders, folderPath, picked.bookmark);
+          return folders === project.folders ? project : { ...project, folders };
         }),
       };
     });
@@ -2123,18 +2142,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
-  const linkSessionFolder = useCallback((folderPath: string) => {
+  const linkSessionFolder = useCallback((folderPath: string, ownerId?: string) => {
     const next = folderPath.trim();
     if (!next) return;
     setState((current) => {
-      const sessionId = current.activeSessionId;
+      const sessionId = ownerId ?? current.activeSessionId;
       if (!sessionId) return current;
       return {
         ...current,
         sessions: current.sessions.map((session) => {
           if (session.id !== sessionId) return session;
-          if ((session.folders ?? []).some((folder) => folder.path === next)) return session;
-          return { ...session, folders: [...(session.folders ?? []), folderFromPath(next)] };
+          const folders = appendProjectFolder(session.folders ?? [], next);
+          return folders === session.folders ? session : { ...session, folders };
         }),
       };
     });
@@ -2164,6 +2183,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ...current,
       projects: current.projects.map((project) =>
         project.id === current.activeProjectId
+            && !(kind === "file" && project.references.some(item => item.kind === "file" && folderKey(item.value) === folderKey(trimmed)))
           ? { ...project, references: [...project.references, reference] }
           : project,
       ),
@@ -2249,7 +2269,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         mode: seat.mode,
         customBotId,
       };
-      const opened = openDraft(current.sessions, {
+      const opened = openDraft(applyComposerDrafts(current.sessions, composerDraftsRef.current), {
         id: uid("sess"),
         projectId: project?.id ?? null,
         provider: choice.provider,
@@ -2296,7 +2316,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         panel: null,
         activeProjectId: project.id,
         activeSessionId: existing,
-        sessions: dropDrafts(current.sessions, existing),
+        sessions: withComposerDrafts(current.sessions, composerDraftsRef.current, existing),
         projects: current.projects.map((item) =>
           item.id === project.id ? { ...item, openedAt: Date.now() } : item,
         ),
@@ -2323,7 +2343,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       mode: seat.mode,
       customBotId,
     };
-    const opened = openDraft(current.sessions, {
+    const opened = openDraft(applyComposerDrafts(current.sessions, composerDraftsRef.current), {
       id: uid("sess"),
       projectId: project.id,
       provider: choice.provider,
@@ -2402,14 +2422,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       session.effort !== arrival.effort ||
       (remember && Boolean(session.fastMode) !== (arrival.fastMode === true));
     if (switched) {
+      receipts.resetWindow(session.id);
       // One router for every vendor: this and the mode, sandbox and network
       // switches below had copies with no Cursor branch, so a Cursor run kept
       // going on the model or the access the person had just taken from it.
       cancelVendorSession(session);
     }
-    const grokWindow: { current: { sessionId: string; tokens: number } | null } = { current: null };
     setState((latest) => {
-      const live = latest.sessions.find((item) => item.id === latest.activeSessionId);
+      const live = latest.sessions.find((item) => item.id === session.id);
       if (!live) return latest;
       if (provider === "custom" && botId) {
         const bot = latest.settings.customBots.find((item) => item.id === botId);
@@ -2430,10 +2450,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const replied = rememberLive ? withBotContext(next, arrivalLive.contextWindow) : next;
       const modelAlways = computerModelIsAlways(latest.settings.computerAlways, provider, model, botId);
       const seated = modelAlways ? { ...replied, computer: "on" as const, computerHold: undefined } : replied;
-      if (rememberLive && seated.provider === "grok") {
-        const tokens = contextWindowFor("grok", seated.model, undefined, undefined, seated.contextWindow);
-        if (tokens > 0) grokWindow.current = { sessionId: seated.id, tokens };
-      }
       const nextState = {
         ...latest,
         botSeats: rememberLive ? noteBotSeat(bookedLive, seated) : latest.botSeats,
@@ -2445,9 +2461,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       stateRef.current = nextState;
       return nextState;
     });
-    if (grokWindow.current) {
-      void window.workhorse?.grokContextWindow?.(grokWindow.current.sessionId, grokWindow.current.tokens);
-    }
   }, []);
 
   const setSessionVendor = useCallback((provider: ProviderId, customBotId?: string) => {
@@ -2558,20 +2571,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const setSessionContextWindow = useCallback((tokens: number) => {
+  const setSessionContextWindow = useCallback(async (tokens: number) => {
     const pick = Math.round(tokens);
     const session = stateRef.current.sessions.find((item) => item.id === stateRef.current.activeSessionId);
     if (!session) return;
     if (!contextWindowsFor(session.provider, session.model).includes(pick)) return;
-    if (session.contextWindow === pick) return;
     const sessionId = session.id;
-    const tellGrok = session.provider === "grok";
+    const result = await receipts.changeWindow(session, pick, () => session.provider === "grok"
+      ? window.workhorse?.grokContextWindow?.(sessionId, pick, session.model) : undefined);
+    if (!result) return;
     setState((current) => {
       const live = current.sessions.find((item) => item.id === sessionId);
-      if (!live) return current;
-      if (!contextWindowsFor(live.provider, live.model).includes(pick)) return current;
-      if (live.contextWindow === pick) return current;
-      const seated = { ...live, contextWindow: pick };
+      if (!live || live.provider !== session.provider || live.model !== session.model) return current;
+      const applied = result.status === "rejected" ? result.effective : pick;
+      if (!applied || !contextWindowsFor(live.provider, live.model).includes(applied)) return current;
+      if (live.contextWindow === applied) return current;
+      const seated = { ...live, contextWindow: applied };
       return {
         ...current,
         botSeats: live.hidden ? current.botSeats : noteBotSeat(current.botSeats, seated),
@@ -2580,54 +2595,41 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ),
       };
     });
-    if (tellGrok) void window.workhorse?.grokContextWindow?.(sessionId, pick);
   }, []);
 
   const setSessionEnvironment = useCallback(async (kind: "local" | "worktree") => {
     const snapshot = stateRef.current;
-    const session = snapshot.sessions.find((item) => item.id === snapshot.activeSessionId);
+    const session = snapshot.sessions.find(item => item.id === snapshot.activeSessionId);
     if (!session) return { ok: false, message: "No chat is selected." };
-    if (session.status === "running") {
+    if (session.status !== "idle") {
       return { ok: false, message: "Wait for this turn to finish before changing its environment." };
     }
-    if (kind === "local") {
-      setState((current) => ({
-        ...current,
-        sessions: current.sessions.map((item) =>
-          item.id === session.id
-            ? { ...item, environment: { kind: "local" } as SessionEnvironment, vendorSessionId: undefined, vendorProvider: undefined }
-            : item,
-        ),
-      }));
-      return { ok: true, message: "This chat now works in the linked project folder." };
+    if (kind === sessionEnvironmentKind(session.environment)) {
+      return { ok: true, message: "This workspace is already selected." };
     }
-
-    const project = snapshot.projects.find((item) => item.id === session.projectId);
+    const project = snapshot.projects.find(item => item.id === session.projectId);
     const root = primaryFolder(project, folderExists)?.path ?? "";
+    const apply = (next: SessionEnvironment, message: string) => {
+      const change = (current: AppState) => applyEnvironmentChange(current, session, root, next, folderExists);
+      if (change(stateRef.current) === stateRef.current) {
+        return { ok: false, message: "The chat or folder changed. Select the workspace again." };
+      }
+      setState(change);
+      return { ok: true, message };
+    };
+    if (kind === "local") return apply({ kind }, "This chat now works in the linked project folder.");
     if (!root) return { ok: false, message: "Link a project folder before creating a worktree." };
     if (!window.workhorse?.ensureWorktree) {
       return { ok: false, message: "Restart Workhorse before creating a managed worktree." };
     }
-    const result = await window.workhorse.ensureWorktree({ sessionId: session.id, root });
+    const result = await window.workhorse.ensureWorktree({ sessionId: session.id, root })
+      .catch(() => ({ ok: false as const, message: "Could not create the worktree. Check the folder and try again." }));
     if (!result.ok) return result;
-    setState((current) => ({
-      ...current,
-      sessions: current.sessions.map((item) =>
-        item.id === session.id
-          ? {
-              ...item,
-              environment: { kind: "worktree", path: result.path, gitRoot: result.gitRoot, head: result.head },
-              vendorSessionId: undefined,
-              vendorProvider: undefined,
-            }
-          : item,
-      ),
-    }));
-    return {
-      ok: true,
-      message: result.reused ? "Reopened this chat's managed worktree." : "Created an isolated worktree for this chat.",
-    };
-  }, []);
+    return apply(
+      { kind, path: result.path, gitRoot: result.gitRoot, head: result.head },
+      result.reused ? "Reopened this chat's managed worktree." : "Created an isolated worktree for this chat.",
+    );
+  }, [folderExists]);
 
   const selectSession = useCallback((id: string) => {
     setState((current) => {
@@ -2637,21 +2639,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         panel: null,
         activeSessionId: id,
         activeProjectId: session?.projectId ?? null,
-        sessions: dropDrafts(current.sessions, id),
+        sessions: withComposerDrafts(current.sessions, composerDraftsRef.current, id),
       };
     });
   }, []);
+
+  const flushDrafts = useCallback(() => {
+    if (draftPersistTimer.current !== null) window.clearTimeout(draftPersistTimer.current);
+    draftPersistTimer.current = null;
+    pruneComposerDrafts(composerDraftsRef.current, stateRef.current.sessions);
+    void window.workhorse?.saveComposerDrafts?.(composerDraftsRef.current);
+  }, []);
+
+  // Unmount can commit once more after a project disappears. Check again at
+  // flush, and avoid building a set on every token while the list is stable.
+  const draftOwners = useRef<string[]>([]);
+  useEffect(() => {
+    if (!ready) return;
+    const ids = draftOwners.current;
+    if (ids.length === state.sessions.length && ids.every((id, i) => id === state.sessions[i]?.id)) return;
+    draftOwners.current = state.sessions.map(session => session.id);
+    if (pruneComposerDrafts(composerDraftsRef.current, state.sessions)) flushDrafts();
+  }, [ready, state.sessions, flushDrafts]);
 
   const setComposerDraft = useCallback((id: string, text: string, images?: import("./types").ChatImage[], commit = false) => {
     const snap = snapComposerDraft(text, images);
     if (sameComposerDraft(composerDraftsRef.current[id], snap)) {
       if (!commit) return;
     } else {
+      // Visiting an empty chat alone should not create a draft or schedule I/O.
+      if (!composerDraftsRef.current[id] && !snap.text && !snap.images?.length && !commit) return;
       composerDraftsRef.current[id] = snap;
       if (draftPersistTimer.current) window.clearTimeout(draftPersistTimer.current);
-      draftPersistTimer.current = window.setTimeout(() => {
-        void window.workhorse?.saveComposerDrafts?.(composerDraftsRef.current);
-      }, 800);
+      draftPersistTimer.current = window.setTimeout(flushDrafts, 800);
     }
     if (!commit) return;
     setState((current) => {
@@ -2665,7 +2685,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ),
       };
     });
-  }, []);
+  }, [flushDrafts]);
+
+  useEffect(() => {
+    const flush = () => {
+      if (draftPersistTimer.current !== null) flushDrafts();
+    };
+    window.addEventListener("beforeunload", flush);
+    return () => window.removeEventListener("beforeunload", flush);
+  }, [flushDrafts]);
 
   const renameSession = useCallback((id: string, title: string) => {
     setState((current) => {
@@ -2724,20 +2752,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const moveSession = useCallback((id: string, projectId: string) => {
-    setState((current) => {
-      if (!current.projects.some((project) => project.id === projectId)) return current;
-      const sessions = moveChat(current.sessions, id, projectId);
-      if (!sessions) return current;
-      return {
-        ...current,
-        sessions,
-        activeProjectId: projectId,
-        activeSessionId: id,
-        panel: null,
-      };
-    });
+  const moveMessage = "Finish or cancel work, approvals and scheduled prompts in this chat and its workers before moving it.";
+  const moveIfIdle = useCallback((current: AppState, id: string, projectId: string) => {
+    if (!current.projects.some(project => project.id === projectId)) return null;
+    // A vendor launch can precede React's running state. A queued prompt
+    // can also be between removal from its queue and dispatch.
+    const pending = new Set([...liveTurnPending.current, ...flushing.current]);
+    for (const approval of current.pending) pending.add(approval.sessionId);
+    if (current.chromeAccessPrompt) pending.add(current.chromeAccessPrompt.sessionId);
+    return moveChat(current.sessions, id, projectId, pending);
   }, []);
+
+  const moveSession = useCallback((id: string, projectId: string) => {
+    const snapshot = stateRef.current;
+    if (snapshot.sessions.find(item => item.id === id)?.projectId === projectId) return;
+    const moved = moveIfIdle(snapshot, id, projectId);
+    if (!moved) {
+      void window.workhorse?.notifyDesktop?.({ title: "Chat stayed in its project", body: moveMessage }).catch(() => undefined);
+      return;
+    }
+    setState(current => {
+      const sessions = current === snapshot ? moved : moveIfIdle(current, id, projectId);
+      if (!sessions) return current;
+      return { ...current, sessions, activeProjectId: projectId, activeSessionId: id, panel: null };
+    });
+  }, [moveIfIdle]);
 
   const setMode = useCallback((mode: PermissionMode) => {
     const session = stateRef.current.sessions.find((item) => item.id === stateRef.current.activeSessionId);
@@ -2833,14 +2872,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const persistDeskNow = useCallback((next: AppState) => {
     stateRef.current = next;
     setState(next);
-    persistBody.current = next;
+    persistBody.current = deskForStorage(next);
     if (persistTimer.current) {
       window.clearTimeout(persistTimer.current);
       persistTimer.current = null;
     }
     persistDirtySince.current = null;
     if (!window.workhorse?.saveState) return;
-    const saved = listedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
+    const saved = storedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
     const activeSessionId =
       next.activeSessionId && saved.some((session) => session.id === next.activeSessionId)
         ? next.activeSessionId
@@ -2939,29 +2978,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
-  const setMcpServers = useCallback(async (servers: McpServerConfig[]) => {
+  const saveToolSettings = useCallback(async <K extends "apiTools" | "mcpServers" | "workshop",>(key: K, value: AppState["settings"][K]) => {
     const current = stateRef.current;
-    const next = {
-      ...current,
-      settings: { ...current.settings, mcpServers: servers },
-    };
+    const next = { ...current, settings: { ...current.settings, [key]: value } };
     stateRef.current = next;
     setState(next);
     if (persistTimer.current) {
       window.clearTimeout(persistTimer.current);
       persistTimer.current = null;
     }
-    if (!window.workhorse?.saveState) return;
-    const saved = listedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
-    await window.workhorse.saveState({
-      ...next,
-      sessions: saved,
-      activeSessionId:
-        next.activeSessionId && saved.some((session) => session.id === next.activeSessionId)
-          ? next.activeSessionId
-          : null,
+    await confirmSettingWrite(next.settings[key], () => stateRef.current.settings[key], async () => {
+      const latest = stateRef.current;
+      const saved = storedChats(applyComposerDrafts(latest.sessions, composerDraftsRef.current));
+      if (!window.workhorse?.saveState) return;
+      const result = await window.workhorse.saveState({
+        ...latest,
+        sessions: saved,
+        activeSessionId: saved.some(row => row.id === latest.activeSessionId) ? latest.activeSessionId : null,
+      });
+      if (result?.reset) {
+        persistSentRefs.current = new Map();
+        persistSentUsageRef.current = undefined;
+      }
+      return result;
     });
   }, []);
+
+  const setMcpServers = useCallback(async (servers: McpServerConfig[]) => {
+    await saveToolSettings("mcpServers", servers);
+  }, [saveToolSettings]);
 
   const probeMcpServer = useCallback(async (serverName: string) => {
     if (!window.workhorse?.probeMcpServer) {
@@ -2971,28 +3016,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setApiTools = useCallback(async (tools: import("./types").ApiToolConfig[]) => {
-    const current = stateRef.current;
-    const next = {
-      ...current,
-      settings: { ...current.settings, apiTools: tools },
-    };
-    stateRef.current = next;
-    setState(next);
-    if (persistTimer.current) {
-      window.clearTimeout(persistTimer.current);
-      persistTimer.current = null;
-    }
-    if (!window.workhorse?.saveState) return;
-    const saved = listedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
-    await window.workhorse.saveState({
-      ...next,
-      sessions: saved,
-      activeSessionId:
-        next.activeSessionId && saved.some((session) => session.id === next.activeSessionId)
-          ? next.activeSessionId
-          : null,
-    });
-  }, []);
+    await saveToolSettings("apiTools", tools);
+  }, [saveToolSettings]);
 
   const testApiTool = useCallback(async (tool: import("./types").ApiToolConfig) => {
     if (!window.workhorse?.testApiTool) {
@@ -3148,7 +3173,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState((current) => ({ ...current, ...applyWorkhorseToggle(current.theme, current.themeReturn) }));
   }, []);
 
-  const elevatePeerReply = useRef<Map<string, (result: { text?: string; error?: string }) => void>>(new Map());
+  const elevatePeerReply = useRef<Map<string, (result: { text?: string; error?: string }) => Promise<boolean> | undefined>>(new Map());
 
   const promptChromeAccess = useCallback((sessionId: string, name?: string) => {
     const id = sessionId.trim();
@@ -3217,19 +3242,56 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     void window.workhorse?.backgroundBrowserSetChromeAlways?.(enabled);
   }, [persistDeskNow]);
 
-  const answerPermission = useCallback((id: string, answer: "once" | "session" | "deny") => {
+  const demoCards = useRef(new WeakSet<PermissionRequest>());
+  const answerPermission = useCallback(async (id: string, answer: "once" | "session" | "deny") => {
     const pending = stateRef.current.pending.find((item) => item.id === id);
-    const session = stateRef.current.sessions.find((item) => item.id === pending?.sessionId);
-    if (pending) teamRef.current.noteAnswer(pending, answer);
-    const vendorAsk = pending?.kind === "vendor" ? pending.vendor : undefined;
-    const vendorAnswer = pending?.kind === "elevate" && answer !== "deny" ? "once" : answer;
-    if (session?.provider === "codex") void window.workhorse?.codexAnswerPermission?.(id, vendorAnswer);
-    else if (session?.provider === "claude") void window.workhorse?.claudeAnswerPermission?.(id, vendorAnswer);
-    else if (session?.provider === "cursor") void window.workhorse?.cursorAnswerPermission?.(id, vendorAnswer);
-    else if (session?.provider === "gemini") void window.workhorse?.geminiAnswerPermission?.(id, vendorAnswer);
-    else if (session?.provider === "custom") void window.workhorse?.customAnswerPermission?.(id, vendorAnswer);
-    else if (!vendorAsk) void window.workhorse?.grokAnswerPermission?.(id, vendorAnswer);
+    if (!pending) return;
+    const session = stateRef.current.sessions.find((item) => item.id === pending.sessionId);
+    const expire = () => {
+      elevatePeerReply.current.delete(id);
+      const message = uid("msg");
+      setState(current => expirePermission(current, pending, message));
+    };
+    if (!session || session.provider !== pending.provider) return expire();
     const peer = elevatePeerReply.current.get(id);
+    const vendorAsk = pending.kind === "vendor" ? pending.vendor : undefined;
+    const result = await permissionDelivery.send(pending, answer, (request, decision) => {
+      if (demoCards.current.has(pending)) return Promise.resolve(true);
+      if (!peer) return deliverPermission(request, decision);
+      const live = pending.elevate ? applySessionElevation(session, pending.elevate) : session;
+      if (answer === "deny") {
+        return peer({
+          text: vendorAsk
+            ? vendorDeclinedForBot(vendorAsk.name)
+            : "The user kept the current desk limits. Do not retry the blocked action.",
+        });
+      } else if (vendorAsk) {
+        return peer({
+          text: JSON.stringify({
+            ok: true,
+            allowed: true,
+            retrySpawn: true,
+            vendor: vendorAsk.name,
+            howToUse: `${vendorAsk.name} is allowed for this chat. Continue — spawn or ask it now.`,
+          }),
+        });
+      } else {
+        return peer({
+          text: JSON.stringify({
+            ok: true,
+            elevated: true,
+            mode: live.mode,
+            sandbox: live.sandbox,
+            howToUse: `Elevated ${describeElevation(session, pending.elevate ?? {})}. Continue the work.`,
+          }),
+        });
+      }
+    });
+    if (result === "failed" || result === "duplicate") return;
+    if (!stateRef.current.pending.includes(pending)) return;
+    if (result === "expired" || !stateRef.current.sessions.some(item =>
+      item.id === session.id && item.provider === pending.provider)) return expire();
+    teamRef.current.noteAnswer(pending, answer);
     elevatePeerReply.current.delete(id);
     const allowVendor = Boolean(vendorAsk && answer !== "deny" && session);
     const vendorKey = vendorCardPermitKey(vendorAsk);
@@ -3256,6 +3318,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       stateRef.current = { ...stateRef.current, settings: nextSettings };
     }
     setState((current) => {
+      if (!current.pending.includes(pending) || !current.sessions.some(s => s.id === session.id && s.provider === pending.provider)) return current;
       const next = applyPermissionAnswer(current, id, answer);
       if (!next) return current;
       const live = next.sessions.find((item) => item.id === pending?.sessionId);
@@ -3279,37 +3342,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               sessions: { ...watchPermits[vendorKey]?.sessions, [live.id]: today },
             },
           };
-        }
-      }
-      if (peer) {
-        if (answer === "deny") {
-          void peer({
-            text: vendorAsk
-              ? vendorDeclinedForBot(vendorAsk.name)
-              : "The user kept the current desk limits. Do not retry the blocked action.",
-          });
-        } else if (vendorAsk) {
-          void peer({
-            text: JSON.stringify({
-              ok: true,
-              allowed: true,
-              retrySpawn: true,
-              vendor: vendorAsk.name,
-              howToUse: `${vendorAsk.name} is allowed for this chat. Continue — spawn or ask it now.`,
-            }),
-          });
-        } else {
-          void peer({
-            text: JSON.stringify({
-              ok: true,
-              elevated: true,
-              mode: live?.mode,
-              sandbox: live?.sandbox,
-              howToUse: live
-                ? `Elevated ${describeElevation(session ?? live, pending?.elevate ?? {})}. Continue the work.`
-                : "Elevated. Continue the work.",
-            }),
-          });
         }
       }
       return {
@@ -3341,6 +3373,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         detail: "git status",
         path: project ? primaryFolder(project, folderExists)?.path : undefined,
       };
+      demoCards.current.add(request);
       return {
         ...current,
         pending: [request, ...current.pending.filter((item) => item.sessionId !== session.id)],
@@ -3359,6 +3392,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!text && images.length === 0) return;
 
     const targetSessionId = options?.sessionId ?? stateRef.current.activeSessionId;
+    const refuse = (message: string) => {
+      options?.onRefusal?.(message);
+      if (targetSessionId && options?.fromQueue && !hideUser) {
+        setReturnedPrompts(list => [...list, { sessionId: targetSessionId, text: originalText, images }]);
+      }
+      return false as const;
+    };
     const teamStop = targetSessionId ? teamRef.current.sendStop(targetSessionId) : null;
     if (teamStop && targetSessionId) {
       setState((current) => ({
@@ -3369,24 +3409,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             : session,
         ),
       }));
-      return false;
+      return refuse(teamStop);
     }
     const liveSession = stateRef.current.sessions.find((item) => item.id === targetSessionId);
     const palette = liveSession ? commandsForSession(liveSession, deskSkillsRef.current) : [];
     const match = originalText.startsWith("/") ? matchCommand(originalText, palette) : undefined;
+    const refusal = localCommandRefusal(match?.run, targetSessionId, stateRef.current.activeSessionId,
+      !!liveSession && (liveSession.status === "running" || liveSession.status === "needs-input" || liveTurnPending.current.has(liveSession.id)),
+      options?.fromQueue === true);
+    if (refusal) return refuse(refusal);
     const prep = prepareVendorSend({
       provider: liveSession?.provider,
       text: originalText,
       goal: liveSession?.goal,
       match,
     });
-    if (prep.error && prep.skipVendor) {
+    // A local status query must not open a vendor turn. Pause and clear
+    // still use the halt path below to stop any active work.
+    if (prep.skipVendor && !prep.haltVendor) {
       const sessionId = liveSession?.id;
       if (!sessionId) return;
-      const note = prep.error;
+      const note = prep.error ?? prep.localReply ?? "Command unavailable.";
       setState((current) => ({
         ...current,
-        sessions: current.sessions.map((item) =>
+        sessions: (prep.localReply ? appendUserMessage(current.sessions, sessionId, originalText) : current.sessions).map((item) =>
           item.id === sessionId
             ? {
                 ...item,
@@ -3574,18 +3620,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
       return;
     }
-    if (liveSession?.status === "running" && options?.steer) {
-      const currentAssistant = grokAssistantId.current[liveSession.id];
-      if (currentAssistant) redirectedAssistant.current[liveSession.id] = currentAssistant;
-      cancelVendorSession(liveSession);
-    }
 
     if (!goalInput && originalText.startsWith("/")) {
-      const live = stateRef.current.sessions.find((item) => item.id === stateRef.current.activeSessionId);
+      const live = liveSession;
       if (match?.run === "new") {
         setState((current) => ({
           ...current,
-          sessions: dropDrafts(current.sessions),
+          sessions: withComposerDrafts(current.sessions, composerDraftsRef.current),
           activeSessionId: null,
         }));
         return;
@@ -3902,16 +3943,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (match?.run === "rename") {
         const title = text.replace(/^\/rename\s*/i, "");
         setState((current) => {
-          if (!current.activeSessionId) return current;
-          const sessions = renameChat(current.sessions, current.activeSessionId, title);
+          if (!targetSessionId) return current;
+          const sessions = renameChat(current.sessions, targetSessionId, title);
           return sessions ? { ...current, sessions } : current;
         });
         return;
       }
       if (match?.run === "delete") {
         setState((current) => {
-          if (!current.activeSessionId) return current;
-          const sessions = deleteChat(current.sessions, current.activeSessionId);
+          if (!targetSessionId) return current;
+          const sessions = deleteChat(current.sessions, targetSessionId);
           if (!sessions) return current;
           stopDeletedWorkerSessions(current.sessions, sessions);
           const leases = releaseDeletedSessionLeases(current.leases ?? [], current.sessions, sessions);
@@ -3922,17 +3963,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             sessions,
             leases,
             pending: current.pending.filter((item) => kept.has(item.sessionId)),
-            activeSessionId: null,
+            activeSessionId: current.activeSessionId === targetSessionId ? null : current.activeSessionId,
           };
         });
         return;
       }
       if (match?.run === "archive") {
         setState((current) => {
-          if (!current.activeSessionId) return current;
-          const sessions = archiveChat(current.sessions, current.activeSessionId, true);
+          if (!targetSessionId) return current;
+          const sessions = archiveChat(current.sessions, targetSessionId, true);
           if (!sessions) return current;
-          return { ...current, sessions, activeSessionId: null };
+          return { ...current, sessions, activeSessionId: current.activeSessionId === targetSessionId ? null : current.activeSessionId };
         });
         return;
       }
@@ -3941,7 +3982,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (match?.run === "copy") {
-        const session = stateRef.current.sessions.find((item) => item.id === stateRef.current.activeSessionId);
+        const session = liveSession;
         const last = [...(session?.messages ?? [])]
           .reverse()
           .find((message) => message.role === "assistant" && message.text.trim());
@@ -3949,7 +3990,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (match?.run === "fork") {
-        const session = stateRef.current.sessions.find((item) => item.id === stateRef.current.activeSessionId);
+        const session = liveSession;
         const last = [...(session?.messages ?? [])]
           .reverse()
           .find(
@@ -4068,7 +4109,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             settings: current.settings,
             plans: plansRef.current,
             permits: current.watchPermits,
-            permitted: options?.permit === true,
+            permitted: options?.permit === true && options.permitKey === watchKeyForSession(candidate),
             usage: current.usage,
             dayMarks: current.watchDayMarks,
           }));
@@ -4195,20 +4236,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     }
     if (!vendorAttachedForSession(session, current.settings)) {
-      setState((latest) => ({ ...latest, panel: "settings", settingsSection: "llms" }));
-      return;
+      if (session.id === current.activeSessionId) setState((latest) => ({ ...latest, panel: "settings", settingsSection: "llms" }));
+      return refuse("Connect the selected provider before sending. Your draft is here.");
     }
     const hold = evaluateWatchHold({
       session,
       settings: current.settings,
       plans: plansRef.current,
       permits: current.watchPermits,
-      permitted: options?.permit === true,
+      permitted: options?.permit === true && options.permitKey === watchKeyForSession(session),
       usage: current.usage,
       dayMarks: current.watchDayMarks,
     });
     if (hold) {
-      setWatchHold({
+      const pendingHold: WatchHold = {
         ...hold,
         sessionId: session.id,
         text,
@@ -4217,8 +4258,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         steer: options?.steer,
         hideUser,
         restoreText: originalText,
-      });
+        vendorText: suppliedVendor || undefined,
+      };
+      setWatchHolds(list => [...list, pendingHold]);
       return false;
+    }
+    if (liveSession?.status === "running" && options?.steer) {
+      const currentAssistant = grokAssistantId.current[liveSession.id];
+      if (currentAssistant) redirectedAssistant.current[liveSession.id] = currentAssistant;
+      cancelVendorSession(liveSession);
     }
     pendingRoutedCommit?.();
     const userMessageId = !hideUser && !options?.replaceUserId ? uid("msg") : undefined;
@@ -4262,7 +4310,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (previousAssistantId && (options?.steer || options?.replaceUserId)) {
         redirectedAssistant.current[session.id] = previousAssistantId;
       }
+      const previousText = grokChunkQueue.current[session.id] ?? "";
+      const finishPrevious = takeTurnTail(session.id, previousAssistantId, {
+        chunkQueue: grokChunkQueue.current, chunkTextModes: grokChunkTextModes.current,
+        thoughtQueue: grokThoughtQueue.current, thoughtTextModes: grokThoughtTextModes.current,
+      });
       grokAssistantId.current[session.id] = assistantId;
+      receipts.prepare(session.id, assistantId);
       liveTurnPending.current.add(session.id);
       const idleHandle = turnIdleTimer.current[session.id];
       if (idleHandle) window.clearTimeout(idleHandle);
@@ -4281,14 +4335,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           estimate: estimateFromSessionTurn({
             messages: session.messages,
             assistantId: previousAssistantId,
-            queuedText: grokChunkQueue.current[session.id] ?? "",
+            queuedText: previousText,
           }),
         });
         if (leftoverSettled && usageHasBilledTokens(leftoverSettled)) {
           recordUsage({
             ...leftoverSettled,
             contextUsed: occupancyForSession(session, leftoverSettled, grokContextSeen.current[session.id]),
-          });
+          }, leftover?.[0]?.workerRunId);
         }
       }
       delete grokUsagePending.current[session.id];
@@ -4319,15 +4373,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
       const cwd = callerExecutionFolder(session, primaryFolder(project, folderExists)?.path ?? "");
       setState((latest) => {
-        const queued = grokChunkQueue.current[session.id] ?? "";
-        delete grokChunkQueue.current[session.id];
-        delete grokChunkTextModes.current[session.id];
-        const thoughtQueued = grokThoughtQueue.current[session.id] ?? "";
-        delete grokThoughtQueue.current[session.id];
-        const thoughtTextMode = grokThoughtTextModes.current[session.id];
-        delete grokThoughtTextModes.current[session.id];
         const live = latest.sessions.find((item) => item.id === session.id);
-        const base = options?.replaceUserId ? working : (live?.messages ?? working);
+        const base = options?.replaceUserId || !live ? working : finishPrevious(live);
         return {
           ...latest,
           sessions: latest.sessions.map((item) =>
@@ -4345,36 +4392,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                     source: hideUser ? "goal" : "human",
                     at: userMessageCreatedAt,
                   }),
-                  messages: upsertThoughtMessage(
-                    [
-                      ...base,
-                      ...(options?.replaceUserId || hideUser
-                        ? []
-                        : [
-                            {
-                              id: userMessageId!,
-                              role: "user" as const,
-                              text: originalText,
-                              ...(images.length > 0 ? { images } : {}),
-                              createdAt: userMessageCreatedAt,
-                              correlationId: turnCorrelationId,
-                              ...brainStamp(session),
-                            },
-                          ]),
-                      {
-                        id: assistantId,
-                        role: "assistant",
-                        text: queued,
-                        ...(suppliedVendor.startsWith("Reply with one JSON object") ? { diagram: true } : {}),
-                        createdAt: Date.now(),
-                        correlationId: turnCorrelationId,
-                        ...brainStamp(session),
-                      },
-                    ],
-                    thoughtQueued,
-                    Date.now(),
-                    thoughtTextMode,
-                  ),
+                  messages: [
+                    ...base,
+                    ...(options?.replaceUserId || hideUser
+                      ? []
+                      : [
+                          {
+                            id: userMessageId!,
+                            role: "user" as const,
+                            text: originalText,
+                            ...(images.length > 0 ? { images } : {}),
+                            createdAt: userMessageCreatedAt,
+                            correlationId: turnCorrelationId,
+                            ...brainStamp(session),
+                          },
+                        ]),
+                    {
+                      id: assistantId,
+                      role: "assistant",
+                      text: "",
+                      ...(suppliedVendor.startsWith("Reply with one JSON object") ? { diagram: true } : {}),
+                      createdAt: Date.now(),
+                      correlationId: turnCorrelationId,
+                      ...brainStamp(session),
+                    },
+                  ],
                 }
               : item,
           ),
@@ -4387,16 +4429,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             sessionId: session.id,
             userMessageIds: userIdsFromMessage(session.messages, options.replaceUserId),
           });
+          if (!receipts.preparing(session.id, assistantId)) return;
           if (paths.length > 0) window.dispatchEvent(new CustomEvent("workhorse-rewind-files", { detail: paths }));
         }
         if (checkpointUserId) await window.workhorse?.armRewindCheckpoint?.({ sessionId: session.id, userMessageId: checkpointUserId });
+        if (!receipts.preparing(session.id, assistantId)) return;
         const promptText = vendorText;
         const activeCustomBot = customBotForSession(stateRef.current.settings.customBots, session);
         const activeModel = sessionPrefaceActiveModel(session, stateRef.current.settings);
         const prefaceInput: PrefaceInput = {
           sessionId: session.id,
           cwd,
-          folders: projectFolderPaths(project, folderExists),
+          folders: chatContextFolders(project, session, folderExists),
           references: project?.references ?? [],
           mode: session.mode,
           sandbox: session.sandbox,
@@ -4425,6 +4469,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           },
         };
         const promptInput = {
+          assistantId,
           sessionId: session.id,
           projectId: session.projectId ?? undefined,
           text: promptText,
@@ -4487,7 +4532,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 32_000,
             },
           );
+          if (!receipts.invoke(session.id, assistantId)) return;
           const result = await window.workhorse.customPrompt({
+            assistantId,
             sessionId: session.id,
             projectId: session.projectId ?? undefined,
             text: promptText,
@@ -4522,6 +4569,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               inputs: routingProfileForModel("custom", session.model || custom.model, "routingProfile" in custom ? custom.routingProfile : undefined).inputs,
             },
           });
+          if (stalePromptEvent("done", assistantId, grokAssistantId.current[session.id])) return;
           const reply = typeof result?.text === "string" ? result.text.trim() : "";
           setState((latest) => ({
             ...latest,
@@ -4545,11 +4593,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             throw new Error("Claude agent runs in the Workhorse desktop window.");
           }
           if (options?.replaceUserId) vendorSessionId = undefined;
+          if (!receipts.invoke(session.id, assistantId)) return;
           const result = await window.workhorse.claudePrompt({ ...promptInput, vendorSessionId }).catch((error: unknown) => {
             // The card must not keep saying On while the vendor refuses the login.
             if (claudeAuthFailure(error)) refreshClaudeLogin();
             throw error;
           });
+          if (stalePromptEvent("done", assistantId, grokAssistantId.current[session.id])) return;
           const reply = typeof result?.text === "string" ? result.text.trim() : "";
           vendorSessionId =
             typeof result?.vendorSessionId === "string" && result.vendorSessionId
@@ -4578,7 +4628,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             throw new Error("Cursor agent runs in the Workhorse desktop window.");
           }
           if (options?.replaceUserId) vendorSessionId = undefined;
+          if (!receipts.invoke(session.id, assistantId)) return;
           const result = await window.workhorse.cursorPrompt({ ...promptInput, vendorSessionId });
+          if (stalePromptEvent("done", assistantId, grokAssistantId.current[session.id])) return;
           const reply = typeof result?.text === "string" ? result.text.trim() : "";
           vendorSessionId =
             typeof result?.vendorSessionId === "string" && result.vendorSessionId
@@ -4618,7 +4670,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             throw new Error("Codex agent runs in the Workhorse desktop window.");
           }
           if (options?.replaceUserId) vendorSessionId = undefined;
+          if (!receipts.invoke(session.id, assistantId)) return;
           const result = await window.workhorse.codexPrompt({ ...promptInput, vendorSessionId });
+          if (stalePromptEvent("done", assistantId, grokAssistantId.current[session.id])) return;
           const reply = typeof result?.text === "string" ? result.text.trim() : "";
           vendorSessionId = result?.nativeSessionArchived
             ? undefined
@@ -4653,7 +4707,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           });
           if (rewound?.reset) vendorSessionId = undefined;
         }
-        const result = await window.workhorse.grokPrompt({ ...promptInput, vendorSessionId });
+        if (!receipts.invoke(session.id, assistantId)) return;
+        const result = await window.workhorse.grokPrompt({ ...promptInput, vendorSessionId, assistantId });
+        if (stalePromptEvent("done", assistantId, grokAssistantId.current[session.id])) return;
         const reply = typeof result?.text === "string" ? result.text.trim() : "";
         vendorSessionId =
           typeof result?.vendorSessionId === "string" && result.vendorSessionId
@@ -4676,6 +4732,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ),
         }));
       })().catch((error: unknown) => {
+        if (stalePromptEvent("error", assistantId, grokAssistantId.current[session.id])) return;
+        const row = receipts.read(session.id);
+        if (row.launch === assistantId && row.phase === "stopped") return;
+        if (row.launch === assistantId && !row.dispatch) receipts.observe(session.id, assistantId, "error");
         const message = error instanceof Error ? error.message : String(error);
         const failedSession = stateRef.current.sessions.find((item) => item.id === session.id);
         const turn = learningTurns.current[session.id];
@@ -4747,6 +4807,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                       entry.id === assistantId
                         ? {
                             ...entry,
+                            turnFailed: true,
                             text: entry.text || vendorFailedMessage(session.provider, message),
                           }
                         : entry,
@@ -4818,7 +4879,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const child = snapshot.sessions.find((item) => item.id === sessionId);
     if (!child) return { ok: false, message: "That chat is gone." };
     if (!child.agentRun) return { ok: false, message: "This chat is not a worker." };
-    if (child.agentRun.status === "running" || child.status === "running") {
+    if (child.agentRun.status === "running" || child.status === "running" || child.status === "needs-input") {
       return { ok: false, message: "It is already running." };
     }
     if (child.agentRun.status !== "interrupted") {
@@ -4828,13 +4889,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!brief) return { ok: false, message: "This worker has no brief to resume from." };
 
     const startedAt = Date.now();
-    setState((current) => ({
+    const runId = uid("run");
+    flushSync(() => setState((current) => ({
       ...current,
       sessions: current.sessions.map((item) => {
         if (item.id === child.id) {
           return {
             ...item,
-            agentRun: { ...item.agentRun!, status: "running" as const, startedAt, finishedAt: undefined, error: undefined },
+            agentRun: { ...item.agentRun!, runId, status: "running" as const, startedAt, finishedAt: undefined, error: undefined },
           };
         }
         if (item.id === child.parentId && item.lineup) {
@@ -4850,45 +4912,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         return item;
       }),
-    }));
-    // hideUser: the brief is already the first thing in this chat. Showing it
-    // again would read as the user asking twice.
-    const resume = () => send(brief, { sessionId: child.id, hideUser: true });
-    // The sweep may have let this worker's folder go once it kept the work at a
-    // rescue ref. Main answers with the folder as it is, or rebuilt from that
-    // ref. A folder it cannot give back, or a call that fails outright, leaves
-    // the worker interrupted and saying why; the turn never starts without it.
+    })));
+    const { start, reject: interrupt } = prepareWorkerStart(runId,
+      () => stateRef.current.sessions.find(item => item.id === child.id),
+      () => peekCancelAsked(child.id, runId),
+      error => setState(current => refuseWorkerStart(current, child.id, runId, "interrupted", error, Date.now())),
+    );
+    const resume = () => start(() => send(brief, { sessionId: child.id, hideUser: true }));
     const environment = child.environment;
     if (environment?.kind === "worktree" && environment.gitRoot && window.workhorse?.ensureWorktree) {
-      const interrupt = (error: string) => {
-        const finishedAt = Date.now();
-        setState((current) => ({
-          ...current,
-          sessions: current.sessions.map((item) => {
-            if (item.id === child.id && item.agentRun) {
-              return { ...item, agentRun: { ...item.agentRun, status: "interrupted" as const, finishedAt, error } };
-            }
-            if (item.id === child.parentId && item.lineup) {
-              return {
-                ...item,
-                lineup: {
-                  ...item.lineup,
-                  rows: item.lineup.rows.map((row) =>
-                    row.childId === child.id ? { ...row, status: "interrupted" as const, finishedAt } : row,
-                  ),
-                },
-              };
-            }
-            return item;
-          }),
-        }));
-      };
       void window.workhorse.ensureWorktree({ sessionId: child.id, root: environment.gitRoot }).then(
         (result) => (result.ok ? resume() : interrupt(result.message)),
         (error: unknown) => interrupt(`Could not get the worker's folder back: ${error instanceof Error ? error.message : String(error)}`),
       );
-    } else {
-      resume();
+    } else if (!resume()) {
+      return { ok: false, message: "Could not resume this worker. Check the connection and folder." };
     }
     return { ok: true, message: "Resumed." };
   }, [send]);
@@ -4902,7 +4940,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const child = snapshot.sessions.find((item) => item.id === sessionId);
       if (!child) return { ok: false, message: "That chat is gone." };
       if (!child.agentRun) return { ok: false, message: "This chat is not a worker." };
-      if (child.agentRun.status === "running" || child.status === "running") {
+      if (child.agentRun.status === "running" || child.status === "running" || child.status === "needs-input") {
         return { ok: false, message: "It is already running." };
       }
       if (target) {
@@ -4927,7 +4965,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!brief) return { ok: false, message: "This worker has no brief to retry from." };
 
       const startedAt = Date.now();
-      setState((current) => ({
+      const runId = uid("run");
+      flushSync(() => setState((current) => ({
         ...current,
         sessions: current.sessions.map((item) => {
           if (item.id === child.id) {
@@ -4946,6 +4985,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               agentRun: item.agentRun
                 ? {
                     ...item.agentRun,
+                    runId,
+                    verdict: undefined,
+                    judgeFailed: undefined,
                     status: "running" as const,
                     startedAt,
                     finishedAt: undefined,
@@ -4979,41 +5021,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
           return item;
         }),
-      }));
-
-      const launch = () => send(brief, { sessionId: child.id, hideUser: true });
+      })));
+      const { start, reject: failEnsure } = prepareWorkerStart(runId,
+        () => stateRef.current.sessions.find(item => item.id === child.id),
+        () => peekCancelAsked(child.id, runId),
+        error => setState(current => refuseWorkerStart(current, child.id, runId, "failed", error, Date.now())),
+      );
+      const launch = () => start(() => send(brief, { sessionId: child.id, hideUser: true }));
       const environment = child.environment;
       if (environment?.kind === "worktree" && environment.gitRoot && window.workhorse?.ensureWorktree) {
-        const failEnsure = (error: string) => {
-          const finishedAt = Date.now();
-          setState((current) => ({
-            ...current,
-            sessions: current.sessions.map((item) => {
-              if (item.id === child.id && item.agentRun) {
-                return { ...item, agentRun: { ...item.agentRun, status: "failed" as const, finishedAt, error } };
-              }
-              if (item.id === child.parentId && item.lineup) {
-                return {
-                  ...item,
-                  lineup: {
-                    ...item.lineup,
-                    rows: item.lineup.rows.map((row) =>
-                      row.childId === child.id ? { ...row, status: "failed" as const, finishedAt, error } : row,
-                    ),
-                  },
-                };
-              }
-              return item;
-            }),
-          }));
-        };
         void window.workhorse.ensureWorktree({ sessionId: child.id, root: environment.gitRoot }).then(
           (result) => (result.ok ? launch() : failEnsure(result.message)),
           (error: unknown) =>
             failEnsure(`Could not prepare the worker folder: ${error instanceof Error ? error.message : String(error)}`),
         );
-      } else {
-        launch();
+      } else if (!launch()) {
+        return { ok: false, message: "Could not retry this worker. Check the connection and folder." };
       }
       return { ok: true, message: target ? "Reassigned." : "Retried." };
     },
@@ -5063,15 +5086,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const sendRef = useRef(send);
   sendRef.current = send;
-  const flushing = useRef(new Set<string>());
   // Bumped when a queued prompt's notBefore passes. It has to be a dependency
   // of the drainer: re-setting state with the same sessions array re-ran
   // nothing, and a join queued behind an 8s cool-down sat there until a click.
   const [queueWake, setQueueWake] = useState(0);
 
   useEffect(() => {
-    if (watchHold) return;
     for (const session of state.sessions) {
+      if (watchHolds.some(hold => hold.sessionId === session.id)) continue;
       if (session.status === "running" || session.status === "needs-input") {
         flushing.current.delete(session.id);
         liveTurnPending.current.delete(session.id);
@@ -5140,7 +5162,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             promptText = rebuiltJoin;
           }
           const started = sendRef.current(promptText, {
-            images: item.images,
+            fromQueue: true,
+            ...queuedDelivery(item),
             sessionId: session.id,
             joinAttempt: item.joinAttempt,
             hideUser: item.hideUser === true,
@@ -5156,7 +5179,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (wait === null) return;
     const timer = window.setTimeout(() => setQueueWake((n) => n + 1), wait);
     return () => window.clearTimeout(timer);
-  }, [state.sessions, watchHold, queueWake]);
+  }, [state.sessions, watchHolds, queueWake]);
 
   useEffect(() => {
     if (!ready || !window.workhorse?.onGrokBotLateAnswer) return;
@@ -5247,13 +5270,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (id: string) => {
       const sessionId = stateRef.current.activeSessionId;
       const session = stateRef.current.sessions.find((item) => item.id === sessionId);
-      const item = session?.queue?.find((row) => row.id === id);
-      if (!sessionId || !item) return;
-      setState((current) => {
-        const sessions = dropQueuedPrompt(current.sessions, sessionId, id);
-        return sessions ? { ...current, sessions } : current;
+      return steerQueueItem(session, id, (item, owner, onRefusal) => {
+        send(item.text, { sessionId: owner, ...queuedDelivery(item), steer: true, onRefusal });
+      }, owner => {
+        setState(current => {
+          const sessions = dropQueuedPrompt(current.sessions, owner, id);
+          return sessions ? { ...current, sessions } : current;
+        });
       });
-      send(item.text, { images: item.images, steer: true });
     },
     [send],
   );
@@ -5357,7 +5381,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setEditMessageId(last?.id ?? null);
   }, []);
 
-  const recordUsage = useCallback((draft: UsageDraft) => {
+  const recordUsage = useCallback((draft: UsageDraft, workerRunId?: string, turnUsageId?: string) => {
     // Cursor estimates when ACP omits a bill. Grok/Claude/Codex stay unknown.
     if (draft.source === "estimate" && draft.provider !== "cursor") return;
     const model = normalizeModelId(draft.provider, draft.model);
@@ -5394,12 +5418,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
     setState((current) => {
       const sessionId = draft.sessionId ?? current.activeSessionId ?? undefined;
+      const previous = turnUsageId ? current.usage.find(row => row.id === turnUsageId) : undefined;
+      if (previous && (previous.source !== "estimate" || draft.source === "estimate")) return current;
+      // A worker can receive request bills, repeated turn totals and gauges.
+      // Its meter must use the same settled turn as the usage history.
+      const sessions = workerRunId && draft.sessionId && draft.source !== "estimate"
+        ? bookWorkerUsage(current.sessions, draft.sessionId, {
+            freshInputTokens: inputTokens, outputTokens, cacheReadTokens,
+          }, workerRunId)
+        : current.sessions;
       return {
         ...current,
         usage: [
           {
-            id: uid("use"),
-            at: Date.now(),
+            id: turnUsageId ?? uid("use"),
+            at: previous?.at ?? Date.now(),
             provider: draft.provider,
             model,
             projectId: draft.projectId ?? current.activeProjectId ?? undefined,
@@ -5414,12 +5447,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             contextUsed,
             ...(draft.source ? { source: draft.source } : {}),
           },
-          ...current.usage,
+          ...(previous ? current.usage.filter(row => row !== previous) : current.usage),
         ],
         sessions:
           contextUsed === undefined
-            ? current.sessions
-            : current.sessions.map((item) =>
+            ? sessions
+            : sessions.map((item) =>
                 item.id === sessionId ? { ...item, contextUsed } : item,
               ),
       };
@@ -5578,7 +5611,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           void window.workhorse
             ?.saveState({
               ...latest,
-              sessions: listedChats(sessions),
+              sessions: storedChats(sessions),
               leases,
               activeSessionId:
                 latest.activeSessionId && gone.has(latest.activeSessionId) ? null : latest.activeSessionId,
@@ -5618,7 +5651,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             }
             const seat = inboundAccess({ desk: latest.settings.access });
             const id = uid("sess");
-            const opened = openDraft(latest.sessions, {
+            const opened = openDraft(applyComposerDrafts(latest.sessions, composerDraftsRef.current), {
               id,
               projectId: latest.activeProjectId,
               provider: "custom",
@@ -5692,7 +5725,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const prefaceInput: PrefaceInput = {
             sessionId: session.id,
             cwd,
-            folders: projectFolderPaths(project, folderExists),
+            folders: chatContextFolders(project, session, folderExists),
             references: project?.references ?? [],
             mode: session.mode,
             sandbox: session.sandbox,
@@ -5703,6 +5736,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           };
           const preface = buildSessionPreface(prefaceInput);
           const promptInput = {
+            assistantId: grokAssistantId.current[session.id],
             sessionId: session.id,
             projectId: session.projectId ?? undefined,
             text,
@@ -5741,6 +5775,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             }
             const target = customEndpoint(custom, session.model || custom.model);
             const result = await window.workhorse.customPrompt({
+              assistantId: promptInput.assistantId,
               sessionId: session.id,
               projectId: session.projectId ?? undefined,
               text,
@@ -5844,6 +5879,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               await replyAsk({ text: JSON.stringify({ ok: true, section: asked }) });
               return;
             }
+            if (action === "draft" && payload.name === "verify-new") {
+              // Create one empty chat per explicitly named test project. Never reuse a user's draft.
+              const project = latest.projects.find(item => item.id === payload.chat && item.name.startsWith("Desk check "));
+              const provider = payload.provider;
+              const model = payload.model?.trim();
+              const bot = latest.settings.customBots.find(item => item.enabled && item.name === payload.description &&
+                (item.model === model || item.models?.includes(model ?? "")));
+              if (!window.workhorse?.development || !project || latest.sessions.some(item => item.projectId === project.id) ||
+                  !model || !((provider === "grok" && model === "grok-4.7") || (provider === "custom" && bot))) {
+                await replyAsk({ error: "Expected an empty Dev check project and an attached model." });
+                return;
+              }
+              const session: Session = {
+                id: uid("sess"), projectId: project.id, title: "Stream check", provider, model,
+                ...(provider === "custom" ? { customBotId: bot!.id } : {}),
+                effort: withEffort(provider, model, null), mode: "ask", sandbox: "read-only",
+                environment: { kind: "local" }, securityPolicy: { network: "blocked", root: "blocked" },
+                status: "idle", contextUsed: 0, messages: [], routingMode: "manual",
+              };
+              const next = { ...latest, sessions: [session, ...latest.sessions], activeProjectId: project.id,
+                activeSessionId: session.id, panel: null, sheet: null };
+              stateRef.current = next;
+              flushSync(() => setState(next));
+              await replyAsk({ text: JSON.stringify({ ok: true, sessionId: session.id, provider, model }) });
+              return;
+            }
             if (action === "draft") {
               const typed = payload.message === "draft" ? "" : payload.message;
               const wanted = (payload.chat || "").trim();
@@ -5871,7 +5932,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 const provider = "grok" as const;
                 const model = defaultModel(provider).id;
                 const seat = inboundAccess({ desk: latest.settings.access });
-                const opened = openDraft(latest.sessions, {
+                const opened = openDraft(applyComposerDrafts(latest.sessions, composerDraftsRef.current), {
                   id: uid("sess"),
                   projectId: project.id,
                   provider,
@@ -6031,9 +6092,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 panel: null as null,
                 sheet: null as null,
               };
-              stateRef.current = next;
-              flushSync(() => setState(next));
-              const marks = mode === "fast" ? [40] : [40, 180, 420, 700, 1100];
+              const interactive = window.workhorse?.development && mode === "measure";
+              const started = performance.now();
+              if (interactive) flushSync(() => selectSession(session.id));
+              else {
+                stateRef.current = next;
+                flushSync(() => setState(next));
+              }
+              const committed = performance.now() - started;
+              if (window.workhorse?.development && mode === "fast") {
+                (await import("../ui/tab-probe")).sampleChatElements();
+              }
+              let frame: number | undefined;
+              if (interactive) {
+                frame = await new Promise<number | undefined>(resolve => {
+                  let handle = requestAnimationFrame(() => {
+                    handle = requestAnimationFrame(() => {
+                      clearTimeout(timer);
+                      resolve(performance.now() - started);
+                    });
+                  });
+                  const timer = window.setTimeout(() => { cancelAnimationFrame(handle); resolve(undefined); }, 1500);
+                });
+              }
+              const marks = mode === "fast" || interactive ? [40] : [40, 180, 420, 700, 1100];
               const samples: Array<Record<string, unknown>> = [];
               let waited = 0;
               for (const mark of marks) {
@@ -6063,6 +6145,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   sessionId: session.id,
                   title: session.title,
                   mode: mode || "plain",
+                  ...(interactive ? { committed, frame, visible: document.visibilityState, focus: document.hasFocus() } : {}),
                   settled,
                   samples,
                 }),
@@ -6256,6 +6339,105 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             }
             if (action === "browser-add") {
               const kind = (payload.name || "").trim();
+              if (kind === "probe" && window.workhorse?.development) {
+                const { tabProbe, streamProbe, inspectDesk } = await import("../ui/tab-probe");
+                const operation = payload.message ?? "";
+                if (/^(history-(seed|search|open|home|latest|draft|select|clear)|setup-(show|hide)|usage-(detail|overview)|window-(256|500)|runtime-(read|pin|unpin|release))$/.test(operation)) {
+                  const chat = latest.sessions.find(s => s.id === latest.activeSessionId);
+                  const project = latest.projects.find(p => p.id === chat?.projectId);
+                  if (!chat || chat.id !== payload.chat || chat.parentId || chat.status !== "idle" ||
+                      !project || !/^Desk check [a-f0-9]{8}$/i.test(project.name)) {
+                    await replyAsk({ error: "Select the named idle check chat first." });
+                    return;
+                  }
+                  const { readingFixture, runDeskCheck } = await import("./desk-check");
+                  let ok = false;
+                  if (operation === "history-seed") {
+                    if (!chat.messages.length && !chat.composerDraft && !chat.composerImages?.length &&
+                        chat.title === "Stream check" && primaryFolder(project, folderExists)?.path.replaceAll("\\", "/").endsWith("/reading-check")) {
+                      const messages = readingFixture(Date.now() - 1000);
+                      flushSync(() => setState(current => ({
+                        ...current, sessions: current.sessions.map(row => row === chat ?
+                          { ...row, title: "Local reading check", messages } : row),
+                      })));
+                      ok = stateRef.current.sessions.some(row => row.id === chat.id && row.messages === messages);
+                    }
+                  } else if (operation.startsWith("history-") && !(chat.title === "Local reading check" &&
+                      chat.messages.some(item => item.id === "step-26"))) {
+                    ok = false;
+                  } else if (operation.startsWith("runtime-")) {
+                    const action = operation.slice(8);
+                    const snap = await window.workhorse.runtimeSnapshot?.(action === "read");
+                    const owner = snap?.rows.find(row => row.sessionId === chat.id && row.owner === chat.provider);
+                    if (action === "read") ok = Boolean(snap);
+                    else if (owner && (action === "pin" || action === "unpin" || action === "release")) {
+                      ok = Boolean((await window.workhorse.runtimeAction?.(owner.id, action))?.ok);
+                    }
+                    const fresh = action === "read" ? snap : await window.workhorse.runtimeSnapshot?.();
+                    const row = fresh?.rows.find(item => item.sessionId === chat.id && item.owner === chat.provider);
+                    await replyAsk({ text: JSON.stringify({ ok, active: Boolean(row), status: row?.status,
+                      pinned: row?.pinned, releasable: row?.canRelease, processes: row?.processCount,
+                      resident: row?.residentBytes, limit: fresh?.limit, total: fresh?.rows.length,
+                      reason: fresh?.recent.find(r => r.sessionId === chat.id)?.reason }) });
+                    return;
+                  } else if (operation.startsWith("window-") && chat.provider === "grok") {
+                    const tokens = operation === "window-256" ? 256000 : 500000;
+                    await setSessionContextWindow(tokens);
+                    ok = receipts.read(chat.id).window?.requested === tokens;
+                  } else {
+                    flushSync(() => { ok = runDeskCheck(operation); });
+                  }
+                  await replyAsk({ text: JSON.stringify({ ok }) });
+                  return;
+                }
+                if (payload.message === "attach-check") {
+                  const active = latest.sessions.find(item => item.id === latest.activeSessionId);
+                  const project = latest.projects.find(item => item.id === active?.projectId);
+                  const root = primaryFolder(project, folderExists)?.path.replaceAll("\\", "/");
+                  if (!active || active.id !== payload.chat || active.status !== "idle" || active.parentId ||
+                      active.messages.length || active.composerDraft || active.composerImages?.length || active.folders?.length ||
+                      !project || !/^Desk check [a-f0-9]{8}$/i.test(project.name) ||
+                      !root?.endsWith("/folder-final")) {
+                    await replyAsk({ error: "Expected an empty attachment check chat." });
+                    return;
+                  }
+                  const paths = project.references.filter(item => item.kind === "file" &&
+                    ["one/src", "two/src", "chosen.md", "missing.txt", "empty.md"].some(name =>
+                      item.value.replaceAll("\\", "/") === root + "/" + name)).map(item => item.value);
+                  if (paths.length !== 5) {
+                    await replyAsk({ error: "Missing attachment fixtures." });
+                    return;
+                  }
+                  driveComposer({ sessionId: active.id, text: "", caret: 0, attachPaths: paths });
+                  await replyAsk({ text: JSON.stringify({ ok: true, staged: paths.length }) });
+                  return;
+                }
+                if (payload.message === "inspect" || payload.message === "mission-on") {
+                  const active = latest.sessions.find(item => item.id === latest.activeSessionId);
+                  if (payload.message === "mission-on") {
+                    const project = latest.projects.find(item => item.id === active?.projectId);
+                    if (!active || active.id !== payload.chat || active.status !== "idle" || active.messages.length ||
+                        !project?.name.startsWith("Desk check ") || active.parentId || active.crewModes?.length) {
+                      await replyAsk({ error: "Expected a new idle check chat." });
+                      return;
+                    }
+                    flushSync(() => {
+                      setCrewMode(toggleCrewMode(active.crewModes, "mission"));
+                      setMissionCaps({ maxTokens: 50000 });
+                    });
+                  }
+                  await replyAsk({ text: JSON.stringify(inspectDesk(stateRef.current)) });
+                  return;
+                }
+                if (payload.message === "stream") {
+                  const active = latest.sessions.find(item => item.id === latest.activeSessionId);
+                  await replyAsk({ text: JSON.stringify(streamProbe(active)) });
+                  return;
+                }
+                const result = tabProbe(payload.message, latest.activeSessionId, Boolean(latest.panel || latest.sheet));
+                await replyAsk({ text: JSON.stringify(result) });
+                return;
+              }
               if (kind === "start") {
                 openNewBrowserTab();
                 await replyAsk({ text: JSON.stringify({ ok: true, opened: "start", ...browserDebugSnap() }) });
@@ -6449,9 +6631,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               }));
               void window.workhorse
                 ?.saveState({
-                  ...latest,
+                  ...deskForStorage(latest),
                   projects: applied.projects,
-                  sessions: listedChats(applied.sessions),
+                  sessions: storedChats(applied.sessions),
                   activeProjectId: applied.activeProjectId,
                   activeSessionId: nextActive,
                 })
@@ -6519,9 +6701,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 });
                 return;
               }
-              const sessions = moveChat(latest.sessions, session.id, project.id);
+              const sessions = moveIfIdle(latest, session.id, project.id);
               if (!sessions) {
-                await replyAsk({ error: "Could not move that chat." });
+                await replyAsk({ error: moveMessage });
                 return;
               }
               setState((current) => ({
@@ -6534,7 +6716,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               void window.workhorse
                 ?.saveState({
                   ...latest,
-                  sessions: listedChats(sessions),
+                  sessions: storedChats(sessions),
                   activeProjectId: project.id,
                   activeSessionId: session.id,
                 })
@@ -6568,7 +6750,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               void window.workhorse
                 ?.saveState({
                   ...latest,
-                  sessions: listedChats(applied.sessions),
+                  sessions: storedChats(applied.sessions),
                 })
                 .catch(() => undefined);
               const chatTitles = applied.sessions
@@ -6682,7 +6864,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 ?.saveState({
                   ...latest,
                   projects,
-                  sessions: listedChats(sessions),
+                  sessions: storedChats(sessions),
                   leases,
                   activeProjectId: nextActiveProject,
                   activeSessionId: nextActiveSession,
@@ -6824,7 +7006,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               }
               const need = classified.need;
               const requestId = uid("perm");
-              elevatePeerReply.current.set(requestId, replyAsk);
+              elevatePeerReply.current.set(requestId, result => window.workhorse?.replyPeerAsk({ id: payload.id, ...result }));
               setState((current) => ({
                 ...current,
                 pending: enqueuePermission(current.pending, {
@@ -6890,7 +7072,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const vendorStatus =
                 row.status === "day_bank" || row.status === "spent" || row.status === "disabled" ? row.status : "ok";
               const requestId = uid("perm");
-              elevatePeerReply.current.set(requestId, replyAsk);
+              elevatePeerReply.current.set(requestId, result => window.workhorse?.replyPeerAsk({ id: payload.id, ...result }));
               setState((current) => ({
                 ...current,
                 pending: enqueuePermission(current.pending, {
@@ -6949,19 +7131,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const from = latest.sessions.find((item) => item.id === payload.fromSessionId);
               const projectQuery = (payload.bot || "").trim().toLowerCase();
               const project =
-                (projectQuery
+                projectQuery
                   ? latest.projects.find(
                       (item) => item.id.toLowerCase() === projectQuery || item.name.toLowerCase() === projectQuery,
                     )
-                  : undefined) ??
-                latest.projects.find((item) => item.id === from?.projectId) ??
-                latest.projects.find((item) => item.id === latest.activeProjectId);
+                  : latest.projects.find((item) => item.id === (from?.projectId ?? latest.activeProjectId));
               if (!project) {
                 await replyAsk({ error: "No project is selected." });
                 return;
               }
               const already = project.references.some(
-                (item) => item.value.trim().toLowerCase() === value.toLowerCase(),
+                (item) => kind === "file" ? item.kind === "file" && folderKey(item.value) === folderKey(value)
+                  : item.value.trim().toLowerCase() === value.toLowerCase(),
               );
               if (already) {
                 await replyAsk({
@@ -6989,13 +7170,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const from = latest.sessions.find((item) => item.id === payload.fromSessionId);
               const projectQuery = (payload.name || "").trim().toLowerCase();
               const project =
-                (projectQuery
+                projectQuery
                   ? latest.projects.find(
                       (item) => item.id.toLowerCase() === projectQuery || item.name.toLowerCase() === projectQuery,
                     )
-                  : undefined) ??
-                latest.projects.find((item) => item.id === from?.projectId) ??
-                latest.projects.find((item) => item.id === latest.activeProjectId);
+                  : latest.projects.find((item) => item.id === (from?.projectId ?? latest.activeProjectId));
               if (!project) {
                 await replyAsk({ error: "No project is selected." });
                 return;
@@ -7057,7 +7236,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               void window.workhorse
                 ?.saveState({
                   ...latest,
-                  sessions: listedChats(withTakeover),
+                  sessions: storedChats(withTakeover),
                 })
                 .catch(() => undefined);
               await replyAsk({ text: JSON.stringify({ ok: true, sessionId, path, title }, null, 2) });
@@ -7078,7 +7257,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 activeSessionId: null,
                 panel: null,
                 sheet: null,
-                sessions: dropDrafts(current.sessions),
+                sessions: withComposerDrafts(current.sessions, composerDraftsRef.current),
                 projects: current.projects.map((item) =>
                   item.id === project.id ? { ...item, openedAt: Date.now() } : item,
                 ),
@@ -8443,10 +8622,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
              * hand the vendor a worker with no past and call it continuity. The
              * rows come back first, and only a merge that lines up is used.
              */
-            let priorMessages = priorWorker?.messages;
-            if (priorWorker?.transcriptSidecar && window.workhorse?.loadTranscript) {
-              const sidecar = await window.workhorse.loadTranscript(priorWorker.id).catch(() => null);
-              priorMessages = (sidecar && mergeTranscriptRows(priorWorker.messages, sidecar)) || priorWorker.messages;
+            // A fresh handoff intentionally discards the old history.
+            let priorMessages = spawnSeed === "fresh" ? undefined : priorWorker?.messages;
+            if (spawnSeed !== "fresh" && priorWorker?.transcriptSidecar) {
+              const sidecar = await window.workhorse?.loadTranscript?.(priorWorker.id).catch(() => null);
+              const merged = matchesTranscript(priorWorker, sidecar ?? null) && sidecar
+                ? mergeTranscriptRows(priorWorker.messages, sidecar) : null;
+              if (!merged) {
+                await replyAsk({ error: "Could not restore this worker's history. Retry or start a new worker." });
+                return;
+              }
+              priorMessages = merged.filter(row => row.id !== missingTranscriptId(priorWorker.id));
             }
             if (priorWorker) {
               // A reused worker stays where it already worked. Legacy saves
@@ -9481,7 +9667,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             });
             if (row && vendorOverrideNeeded(row)) {
               const requestId = uid("perm");
-              elevatePeerReply.current.set(requestId, replyAsk);
+              elevatePeerReply.current.set(requestId, result => window.workhorse?.replyPeerAsk({ id: payload.id, ...result }));
               setState((current) => ({
                 ...current,
                 pending: enqueuePermission(current.pending, {
@@ -9814,6 +10000,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }, delayMs);
     };
     const noteTrailingTurnActivity = (sessionId: string) => {
+      // A timer without a pending close cannot return a revived chat to idle.
+      if (!pendingIdleClose.current[sessionId]) return;
       const session = stateRef.current.sessions.find((item) => item.id === sessionId);
       const assistantId = grokAssistantId.current[sessionId];
       const canRevive = Boolean(
@@ -9844,7 +10032,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           turnIdleStopReason.current[sessionId] = "end_turn";
         }
       }
-      if (!pendingIdleClose.current[sessionId] && !canRevive) return;
       armTurnIdle(sessionId, TURN_IDLE_AFTER_TRAILING_MS);
     };
     const raiseBrowserAccess = (sessionId: string, tool: string) => {
@@ -9862,7 +10049,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
     const apply = (event: GrokBridgeEvent) => {
       try {
-      const redirectedId = redirectedAssistant.current[event.sessionId];
+      if (stalePromptEvent(event.type, event.assistantId, grokAssistantId.current[event.sessionId])) {
+        receipts.ignored.stale++;
+        return;
+      }
+      if (event.type === "dispatch") {
+        receipts.dispatch(event);
+        return;
+      }
+      if (event.type === "context-ack") {
+        receipts.applied(event.sessionId, event.model, event.requested, event.effective);
+        return;
+      }
+      const stopped = event.type === "done" && event.stopReason === "cancelled";
+      const draining = Boolean(pendingIdleClose.current[event.sessionId]);
+      if (!receipts.observe(event.sessionId, event.assistantId, event.type, stopped, draining)) return;
+      const redirectedId = event.assistantId ? undefined : redirectedAssistant.current[event.sessionId];
       if (
         shouldIgnoreRedirectedCancel({
           eventType: event.type,
@@ -9880,6 +10082,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const terminal = vendorTerminalAction({
         halted: goalHalted,
         eventType: event.type,
+        eventAssistantId: event.assistantId,
         liveAssistantId: grokAssistantId.current[event.sessionId],
       });
       if (terminal === "ignore") return;
@@ -10550,17 +10753,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (usageHasBilledTokens(incoming)) recordUsage(incoming);
           return;
         }
+        const closed = closedTurns.read(event.sessionId, event.assistantId ?? grokAssistantId.current[event.sessionId]);
+        if (closed) {
+          const late = closedTurns.lateBill(closed, incoming);
+          if (late) recordUsage(late, closed.runId, closed.id);
+          return;
+        }
         // A gauge has no tokens but carries the context and cost the turn
         // should end with, so it queues too; the fold books zero from it.
         if (usageHasBilledTokens(incoming) || (incoming.source === "gauge" && (incoming.contextUsed !== undefined || incoming.costUsd !== undefined))) {
           const pending = grokUsagePending.current[event.sessionId] ?? [];
-          grokUsagePending.current[event.sessionId] = [...pending, incoming];
+          grokUsagePending.current[event.sessionId] = [...pending, { ...incoming, workerRunId: owner?.agentRun?.runId }];
         }
-        const liveSession = stateRef.current.sessions.find((item) => item.id === event.sessionId);
-        if (liveSession?.agentRun?.status === "running") {
-          // Summed from the committed run, not the snapshot this event read.
-          setState((current) => ({ ...current, sessions: bookWorkerUsage(current.sessions, event.sessionId, event) }));
-        }
+        const liveSession = owner;
         const occupancy = occupancyFromUsage(
           incoming,
           liveSession
@@ -10604,11 +10809,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               })
             : undefined,
         });
+        const closed = closedTurns.close(session, event.assistantId ?? grokAssistantId.current[event.sessionId], settled);
         if (settled && usageHasBilledTokens(settled)) {
           recordUsage({
             ...settled,
             contextUsed: occupancyForSession(session, settled, grokContextSeen.current[event.sessionId]),
-          });
+          }, pending?.[0]?.workerRunId, closed?.id);
         }
         const turn = learningTurns.current[event.sessionId];
         const assistantId = grokAssistantId.current[event.sessionId];
@@ -10618,9 +10824,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (cursorAuthFailed) refreshCursorLogin();
         if (turn && session && assistantId) {
           const evidence = agentTurnEvidence({
-            messages: finishOpenToolMessages(session.messages, safetyPaused || cursorAuthFailed ? "failed" : "completed"),
+            messages: finishOpenToolMessages(session.messages, stopped ? "cancelled" : safetyPaused || cursorAuthFailed ? "failed" : "completed"),
             assistantId,
-            outcome: safetyPaused ? "safety-paused" : cursorAuthFailed ? "failed" : "completed",
+            outcome: safetyPaused ? "safety-paused" : stopped || cursorAuthFailed ? "failed" : "completed",
             queuedText: grokChunkQueue.current[event.sessionId],
             stopReason: event.stopReason,
             workedMs: Math.max(0, Date.now() - (session.messages.find((message) => message.id === assistantId)?.createdAt ?? Date.now())),
@@ -10673,7 +10879,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             "Agent paused before completing its goal.",
           );
         }
+        const closingId = assistantId;
         const closeTurn = () => {
+        if (stalePromptEvent("done", closingId, grokAssistantId.current[event.sessionId])) return;
+        // A covered window can still have the final delta waiting for a frame.
+        if (grokChunkQueue.current[event.sessionId] || grokThoughtQueue.current[event.sessionId]) streamCommits.flushNow();
         const idleHandle = turnIdleTimer.current[event.sessionId];
         if (idleHandle) window.clearTimeout(idleHandle);
         delete turnIdleTimer.current[event.sessionId];
@@ -10747,7 +10957,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   : session.messages,
                 { error: "the other chat did not answer" },
               ),
-              safetyPaused ? "failed" : "completed",
+              stopped ? "cancelled" : safetyPaused ? "failed" : "completed",
             );
             const reportedBlocked = Boolean(session.parentId) && workerReportedBlocked(childReportText({ messages }));
             const authFailed = session.provider === "cursor" && isCursorAuthRefusal(
@@ -10764,9 +10974,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 ? (assessWorkerVerification(messages, session.agentRun.verifyCommand) ??
                     unverifiedResult(session.agentRun.verifyCommand))
                 : undefined;
-            const failed = safetyPaused || reportedBlocked || authFailed || turnVerification?.status === "failed";
+            const failed = stopped || safetyPaused || reportedBlocked || authFailed || turnVerification?.status === "failed";
             const updatedSession = {
               ...session,
+              goal: stopped ? pauseStoppedGoal(session.goal) : session.goal,
               ...(turnVerification && session.agentRun
                 ? { agentRun: { ...session.agentRun, verification: turnVerification } }
                 : {}),
@@ -10797,7 +11008,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           );
           const verifyFailed = finishedTurn?.agentRun?.verification?.status === "failed";
           const alreadySettledRun = finishedTurn?.agentRun?.status;
-          const failed = safetyPaused || reportedBlocked || authFailed || verifyFailed;
+          const failed = stopped || safetyPaused || reportedBlocked || authFailed || verifyFailed;
           const subagentStatus = holdForHandoff
             ? "running"
             : alreadySettledRun === "cancelled"
@@ -10874,7 +11085,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         turnIdleStopReason.current[event.sessionId] = stopReason;
         pendingIdleClose.current[event.sessionId] = closeTurn;
-        armTurnIdle(event.sessionId, TURN_IDLE_AFTER_DONE_MS);
+        // A Grok response can precede a final pipe read. Allow a longer drain
+        // for empty replies only. Answered turns retain the normal short delay.
+        const reply = session?.messages.find(item => item.id === assistantId);
+        if (session?.provider === "grok" && !assistantHasVisibleReply(reply?.text)) {
+          armTurnIdle(event.sessionId, TURN_IDLE_AFTER_TRAILING_MS);
+        } else {
+          armTurnIdle(event.sessionId, TURN_IDLE_AFTER_DONE_MS);
+        }
         return;
       }
       if (event.type === "error") {
@@ -10920,11 +11138,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               })
             : undefined,
         });
+        const closed = closedTurns.close(failedSession, event.assistantId ?? grokAssistantId.current[event.sessionId], settled);
         if (settled && usageHasBilledTokens(settled)) {
           recordUsage({
             ...settled,
             contextUsed: occupancyForSession(failedSession, settled, grokContextSeen.current[event.sessionId]),
-          });
+          }, pending?.[0]?.workerRunId, closed?.id);
         }
         const assistantId = grokAssistantId.current[event.sessionId];
         const turn = learningTurns.current[event.sessionId];
@@ -10973,13 +11192,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                           if (isJoinAssistantTurn(session.messages, assistantId ?? "")) return message;
                           return {
                             ...message,
+                            turnFailed: !deskAskedToStop,
                             text: vendorFailedMessage(
                               session.provider,
                               authFailed ? "Authentication required" : event.message,
                             ),
                           };
                         }
-                        return message;
+                        return deskAskedToStop ? message : { ...message, turnFailed: true };
                       }),
                       "failed",
                       event.message,
@@ -11145,9 +11365,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [linkedFolderKey, projectFolders, applyMissingFolders]);
 
+  const skillRequest = useRef(0);
   const listDeskSkills = useCallback(async () => {
     if (!window.workhorse?.listDeskSkills) return deskSkillsRef.current;
-    const rows = await window.workhorse.listDeskSkills(projectFolders());
+    const request = ++skillRequest.current;
+    const folders = projectFolders();
+    const rows = await window.workhorse.listDeskSkills(folders);
+    if (request !== skillRequest.current || JSON.stringify(projectFolders()) !== JSON.stringify(folders)) {
+      return deskSkillsRef.current;
+    }
     if (sameDeskSkills(deskSkillsRef.current, rows)) return deskSkillsRef.current;
     deskSkillsRef.current = rows;
     setDeskSkills(rows);
@@ -11160,8 +11386,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready) return;
-    void listDeskSkills();
-  }, [ready, listDeskSkills]);
+    void listDeskSkills().catch(() => { /* Keep the last catalog. Settings offers a retry. */ });
+  }, [ready, listDeskSkills, linkedFolderKey]);
 
   const massSendVendor = useCallback(
     async (
@@ -11327,48 +11553,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const probeCustomDraft = useCallback(async () => {
     const draft = stateRef.current.settings.llms.custom;
     if (!window.workhorse?.probeCustom) return { ok: false, message: "Restart Workhorse to test this API." };
-    const result = await window.workhorse.probeCustom({
-      baseUrl: draft.baseUrl,
-      apiKey: draft.apiKey,
-      model: draft.model,
-      api: draft.api,
+    const current = () => stateRef.current.settings.llms.custom === draft;
+    const { result, discovered } = await checkCustomConnection(draft, current, window.workhorse);
+    if (!current()) return { ok: false, message: "The connection changed. Test the current settings again." };
+    setState(state => {
+      if (state.settings.llms.custom !== draft) return state;
+      const custom = {
+        ...draft,
+        tested: result.ok,
+        contextWindow: result.contextWindow ?? draft.contextWindow,
+        api: result.api ?? draft.api,
+        model: result.model ?? draft.model,
+        ...(discovered ? { discovered } : {}),
+      };
+      return { ...state, settings: { ...state.settings, llms: { ...state.settings.llms, custom } } };
     });
-    // Ask the provider what it serves. Synthetic sells many models behind one
-    // key and one quota, and typing one id by hand made each its own bot —
-    // which draws one leftover ring per bot from a single shared pool.
-    //
-    // This is the offer, not the choice. The owner ticks what they want; a
-    // chat should never reach a model nobody approved. A provider that
-    // publishes no /models simply keeps the id that was typed.
-    const listed = result.ok && window.workhorse?.customModels
-      ? await window.workhorse.customModels({ baseUrl: draft.baseUrl, apiKey: draft.apiKey }).catch(() => [])
-      : [];
-    const discovered = normalizeCustomModelList(listed);
-    setState((current) => ({
-      ...current,
-      settings: {
-        ...current.settings,
-        llms: {
-          ...current.settings.llms,
-          custom: {
-            ...current.settings.llms.custom,
-            tested: result.ok,
-            contextWindow: result.contextWindow ?? current.settings.llms.custom.contextWindow,
-            api: result.api ?? current.settings.llms.custom.api,
-            model: result.model ?? current.settings.llms.custom.model,
-            ...(discovered ? { discovered } : {}),
-          },
-        },
-      },
-    }));
-    const offered = discovered ? discovered.filter((id) => id !== (result.model ?? draft.model)).length : 0;
-    return {
-      ok: result.ok,
-      message:
-        offered > 0
-          ? `${result.message} This key also serves ${offered} other model${offered === 1 ? "" : "s"} — tick the ones you want.`
-          : result.message,
-    };
+    return { ok: result.ok, message: result.message };
   }, []);
 
   const createCustomBot = useCallback(() => {
@@ -11430,7 +11630,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [forgetCustomSlotRecords],
   );
 
-  const updateCustomBot = useCallback((id: string, patch: Partial<CustomBot>) => {
+  const updateCustomBot = useCallback((id: string, patch: Partial<CustomBot>, expected?: CustomBot) => {
     // A new key, host, model list or on-switch on a bot the judge could borrow
     // is the person asking for the reports it gave up on to be tried again. A
     // name or a routing edit, or any edit to another bot, is not. The judge's
@@ -11442,6 +11642,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       (["apiKey", "credentialId", "baseUrl", "models", "model", "enabled"] as const).some((field) => field in patch);
     if (rearmsJudge) rearmJudgeSlots(judgeSlotsRef.current);
     setState((current) => {
+      if (expected && !current.settings.customBots.includes(expected)) return current;
       const customBots = applyUpdateCustomBot(current.settings.customBots, id, patch);
       const bot = customBots.find((item) => item.id === id);
       const repairModel = (model: string) => bot && customBotServes(bot, model) ? model : bot?.model ?? model;
@@ -11467,34 +11668,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const bot = stateRef.current.settings.customBots.find((item) => item.id === id);
     if (!bot) return { ok: false, message: "That bot is gone." };
     if (!window.workhorse?.probeCustom) return { ok: false, message: "Restart Workhorse to test this API." };
-    const result = await window.workhorse.probeCustom({
-      baseUrl: bot.baseUrl,
-      apiKey: bot.apiKey,
-      model: bot.model,
-      api: bot.api,
-    });
-    // Same as a new connection: ask what else this key serves, and cache the
-    // offer so more models can be approved later without testing again.
-    const listed = result.ok && window.workhorse?.customModels
-      ? await window.workhorse.customModels({ baseUrl: bot.baseUrl, apiKey: bot.apiKey }).catch(() => [])
-      : [];
-    const discovered = normalizeCustomModelList(listed);
+    const current = () => stateRef.current.settings.customBots.find(item => item.id === id) === bot;
+    const { result, discovered } = await checkCustomConnection(bot, current, window.workhorse);
+    if (!current()) return { ok: false, message: "The connection changed. Test the current settings again." };
     if (result.ok) {
       updateCustomBot(id, {
         ...(result.contextWindow ? { contextWindow: result.contextWindow } : {}),
         ...(result.api ? { api: result.api } : {}),
         ...(result.model ? { model: result.model } : {}),
         ...(discovered ? { discovered } : {}),
-      });
+      }, bot);
     }
-    const offered = discovered ? discovered.filter((item) => item !== (result.model ?? bot.model)).length : 0;
-    return {
-      ok: result.ok,
-      message:
-        offered > 0
-          ? `${result.message} This key also serves ${offered} other model${offered === 1 ? "" : "s"} — tick the ones you want.`
-          : result.message,
-    };
+    return { ok: result.ok, message: result.message };
   }, [updateCustomBot]);
 
   /**
@@ -11893,31 +12078,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateWorkshop = useCallback(async (settings: WorkshopSettings) => {
-    const current = stateRef.current;
-    const next = {
-      ...current,
-      settings: {
-        ...current.settings,
-        workshop: normalizeWorkshopSettings(settings),
-      },
-    };
-    stateRef.current = next;
-    setState(next);
-    if (persistTimer.current) {
-      window.clearTimeout(persistTimer.current);
-      persistTimer.current = null;
-    }
-    if (!window.workhorse?.saveState) return;
-    const saved = listedChats(applyComposerDrafts(next.sessions, composerDraftsRef.current));
-    await window.workhorse.saveState({
-      ...next,
-      sessions: saved,
-      activeSessionId:
-        next.activeSessionId && saved.some((session) => session.id === next.activeSessionId)
-          ? next.activeSessionId
-          : null,
-    });
-  }, []);
+    await saveToolSettings("workshop", normalizeWorkshopSettings(settings));
+  }, [saveToolSettings]);
 
   const setSessionWorkshopPacks = useCallback((sessionId: string, packIds: string[]) => {
     const ids = normalizeWorkshopPackIds(packIds) ?? [];
@@ -12080,23 +12242,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const denyWatchHold = useCallback(() => {
-    setWatchHold((current) => {
-      if (current) setWatchRestore({ text: current.restoreText ?? current.text, images: current.images });
-      return null;
-    });
-  }, []);
+    if (!watchHold || consumedHolds.current.has(watchHold)) return;
+    consumedHolds.current.add(watchHold);
+    setWatchHolds(list => list.filter(item => item !== watchHold));
+    if (!watchHold.hideUser) setReturnedPrompts(list => [...list, {
+      sessionId: watchHold.sessionId, text: watchHold.restoreText ?? watchHold.text, images: watchHold.images,
+    }]);
+  }, [watchHold]);
 
   const clearWatchRestore = useCallback(() => {
-    setWatchRestore(null);
-  }, []);
+    setReturnedPrompts(list => list.filter(item => item !== watchRestore));
+  }, [watchRestore]);
 
   const permitWatchHold = useCallback(
     (kind: "once" | "conversation" | "until-reset") => {
       const hold = watchHold;
-      const sessionId = hold?.sessionId ?? stateRef.current.activeSessionId;
-      const key = hold?.key ?? (sessionId
-        ? watchKeyForSession(stateRef.current.sessions.find((item) => item.id === sessionId) ?? { provider: "grok", model: "" })
-        : null);
+      const sessionId = state.activeSessionId;
+      const session = stateRef.current.sessions.find(item => item.id === sessionId);
+      if (!session || !canApplyWatch(hold, stateRef.current.activeSessionId, session)) {
+        if (hold) denyWatchHold();
+        return;
+      }
+      if (hold && consumedHolds.current.has(hold)) return;
+      if (hold) consumedHolds.current.add(hold);
+      const key = watchKeyForSession(session);
       if (kind === "until-reset" && key) {
         setState((current) => ({
           ...current,
@@ -12119,17 +12288,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           },
         }));
       }
-      setWatchHold(null);
+      setWatchHolds(list => list.filter(item => item !== hold));
       if (!hold?.text.trim() && !(hold?.images && hold.images.length > 0)) return;
-      send(hold.text, {
+      send(hold.restoreText ?? hold.text, {
+        sessionId: hold.sessionId,
+        permitKey: key,
+        onRefusal: () => {
+          if (!hold.hideUser) setReturnedPrompts(list => [...list, {
+            sessionId: hold.sessionId, text: hold.restoreText ?? hold.text, images: hold.images,
+          }]);
+        },
         images: hold.images,
         replaceUserId: hold.replaceUserId,
         steer: hold.steer,
+        vendorText: hold.vendorText,
         permit: true,
         hideUser: hold.hideUser,
       });
     },
-    [send, watchHold],
+    [send, watchHold, state.activeSessionId, denyWatchHold],
   );
 
   const watchStatuses = useMemo(
@@ -12160,23 +12337,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const cancelRun = useCallback((sessionId?: string) => {
     const asked = sessionId ?? stateRef.current.activeSessionId;
-    if (asked && !teamRef.current.canStop(asked)) return;
+    if (!asked || !teamRef.current.canStop(asked)) return;
+    const snapshot = stateRef.current;
+    const targets = new Set([asked, ...descendantSessionIds(snapshot.sessions, asked)]);
+    const active = (session: Session) => session.status === "running" || session.status === "needs-input" || session.agentRun?.status === "running";
+    const awaiting = new Set<string>();
+    for (const child of snapshot.sessions) {
+      if (!targets.has(child.id) || (!active(child) && !liveTurnPending.current.has(child.id))) continue;
+      liveTurnPending.current.delete(child.id);
+      if (receipts.requestStop(child.id, grokAssistantId.current[child.id])) awaiting.add(child.id);
+      cancelVendorSession(child);
+    }
     setState((current) => {
-      const id = sessionId ?? current.activeSessionId;
-      const targets = id ? new Set([id, ...descendantSessionIds(current.sessions, id)]) : new Set<string>();
       const now = Date.now();
-      const active = (session: Session) => session.status === "running" || session.status === "needs-input" || session.agentRun?.status === "running";
-      for (const child of current.sessions) {
-        if (targets.has(child.id) && active(child)) cancelVendorSession(child);
-      }
       let sessions = current.sessions.map((session) => {
         if (!targets.has(session.id)) return session;
         return {
           ...session,
-          queue: (session.queue ?? []).filter((item) => item.joinAttempt == null),
+          queue: (session.queue ?? []).filter(item => item.joinAttempt == null &&
+            !(session.goal?.status === "active" && item.hideUser && !item.scheduledRunId)),
+          goal: pauseStoppedGoal(session.goal),
           lineup: session.lineup ? { ...session.lineup, notifiedAt: now } : undefined,
-          status: "idle" as const,
-          agentRun: session.agentRun && active(session) ? {
+          status: awaiting.has(session.id) && active(session) ? "running" as const : "idle" as const,
+          agentRun: session.agentRun && active(session) && !awaiting.has(session.id) ? {
             ...session.agentRun,
             status: "cancelled" as const,
             finishedAt: now,
@@ -12186,7 +12369,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
       for (const session of current.sessions) {
         if (!targets.has(session.id) || !session.parentId) continue;
-        if (!active(session)) continue;
+        if (!active(session) || awaiting.has(session.id)) continue;
         sessions = applyChildIdleSync(sessions, session.id, "cancelled", { now });
         const stepId = session.agentRun?.planStepId;
         const parentId = session.parentId;
@@ -12206,20 +12389,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const snapshot = stateRef.current;
     const owner = snapshot.sessions.find((item) => item.id === sessionId);
     const target = owner?.vendorTasks?.find((task) => task.id === taskId);
-    if (!owner || !target) return;
-    if (target.status === "running") {
-      cancelVendorSession(owner);
-    }
-    const now = Date.now();
-    setState((current) => ({
-      ...current,
-      sessions: current.sessions.map((session) => {
-        if (session.id !== sessionId) return session;
-        const vendorTasks = stopVendorTaskInList(session.vendorTasks, taskId, now);
-        return vendorTasks === session.vendorTasks ? session : { ...session, vendorTasks };
-      }),
-    }));
-  }, []);
+    if (!owner || target?.status !== "running" ||
+        (owner.status !== "running" && owner.status !== "needs-input")) return;
+    // This protocol cancels a turn and cannot attest to an individual task's exit.
+    // Keep the vendor task protected until an actual task update arrives.
+    cancelRun(sessionId);
+  }, [cancelRun]);
 
   const dismissVendorTask = useCallback((sessionId: string, taskId: string) => {
     setState((current) => ({
@@ -12655,6 +12830,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     for (const listener of selectorListeners.current) listener();
   }, [value]);
 
+  // An empty, editable desk during startup could swallow the first chat
+  // when the saved snapshot arrived. Keep actions off the placeholder.
+  if (!ready) {
+    return (
+      <main style={{ display: "grid", placeContent: "center", height: "100vh", textAlign: "center", gap: 12 }}>
+        {restoreFailed ? (
+          <>
+            <p role="alert">Workhorse couldn’t open this desk. Check that its files are available.</p>
+            <button type="button" onClick={() => window.location.reload()}>Try again</button>
+          </>
+        ) : <p role="status">Opening your desk…</p>}
+      </main>
+    );
+  }
   return (
     <StoreRuntimeContext.Provider value={selectorRuntime}>
       <StoreContext.Provider value={value}>{children}</StoreContext.Provider>

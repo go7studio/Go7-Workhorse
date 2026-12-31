@@ -171,22 +171,30 @@ export function archiveChat(sessions: Session[], id: string, archived: boolean, 
   );
 }
 
-export function moveChat(sessions: Session[], id: string, projectId: string): Session[] | null {
+export function moveChat(sessions: Session[], id: string, projectId: string, pending?: ReadonlySet<string>): Session[] | null {
   const session = sessions.find((item) => item.id === id);
   if (!session || !projectId || session.projectId === projectId) return null;
   // The chat's crew moves with it. Left behind, each worker lost its parent in
   // the old project's list and showed there as a chat of its own. A worker
   // bound to some other project by its folder stays bound there.
   const crew = withDescendants(sessions, [id]);
+  // Resetting the runtime while a worker is live would detach it from
+  // the checkout it is still editing. Refuse the move as a unit.
+  if (sessions.some(item =>
+    crew.has(item.id) && item.projectId === session.projectId && (
+      crewTurnInFlight(item) || pending?.has(item.id) || item.queue?.length ||
+      (item.goal?.status === "active" && !item.goal.terminal) ||
+      item.scheduledRuns?.some(run => run.status === "pending" || run.status === "queued" || run.status === "running")
+    )
+  )) return null;
   return sessions.map((item) => {
-    if (item.id === id) {
-      // The folder this chat runs in is the project it just joined.
-      const next = { ...item, projectId };
-      delete next.boundFolder;
-      return next;
-    }
-    if (crew.has(item.id) && item.projectId === session.projectId) return { ...item, projectId };
-    return item;
+    if (!crew.has(item.id) || item.projectId !== session.projectId) return item;
+    // Only move the association. Leave the original checkout and its files
+    // alone. No previous-project runtime or remembered grant follows the move.
+    return {
+      ...item, projectId, boundFolder: undefined, environment: { kind: "local" as const },
+      vendorSessionId: undefined, vendorProvider: undefined, permissionGrants: undefined,
+    };
   });
 }
 
@@ -528,6 +536,24 @@ export function sameComposerDraft(left?: ComposerDraftSnap, right?: ComposerDraf
   return (left?.text ?? undefined) === (right?.text ?? undefined) && sameComposerImages(left?.images, right?.images);
 }
 
+/** The overlay lives outside React. Forget deleted chats, but keep empty
+ * entries for live chats so their previous draft cannot return after send. */
+export function pruneComposerDrafts(
+  drafts: Record<string, ComposerDraftSnap>,
+  sessions: readonly { id: string }[],
+): boolean {
+  const keys = Object.keys(drafts);
+  if (!keys.length) return false;
+  const live = new Set(sessions.map(session => session.id));
+  let changed = false;
+  for (const key of keys) {
+    if (live.has(key)) continue;
+    delete drafts[key];
+    changed = true;
+  }
+  return changed;
+}
+
 export function applyComposerDrafts<T extends { id: string; composerDraft?: string; composerImages?: Session["composerImages"] }>(
   sessions: T[],
   drafts: Record<string, ComposerDraftSnap>,
@@ -580,6 +606,8 @@ export function withComposerDrafts(
 }
 
 type DraftFields =
+  | "folders"
+  | "lineup"
   | "messages"
   | "archivedAt"
   | "composerDraft"
@@ -602,7 +630,9 @@ type DraftFields =
  * retired worker into the new chat and dropped 102 others.
  */
 export function isDraftChat(session: Pick<Session, DraftFields>): boolean {
-  if (session.linkBridge) return false;
+  // A Link mission can start on an empty chat. Its workers need the same
+  // parent after restart, even if the parent never sent a user prompt.
+  if (session.linkBridge || session.lineup?.rows.length || session.folders?.length) return false;
   if (typeof session.archivedAt === "number") return false;
   if (session.parentId || session.hidden || session.agentRun) return false;
   if (session.transcriptSidecar || session.transcriptOffloaded || session.retainedReport) return false;
@@ -852,6 +882,7 @@ export function shouldEnqueueInsteadOfLiveSend(input: {
   steer?: boolean;
   replaceUserId?: string;
 }): boolean {
+  if (input.status === "needs-input" && !input.skipQueue && !input.afterGoalHalt) return true;
   if (input.skipQueue || input.afterGoalHalt || input.steer || Boolean(input.replaceUserId)) return false;
   return input.status === "running" || input.liveTurnPending === true;
 }
@@ -1091,8 +1122,27 @@ export function forkChat(
   // back in the composer so the fork is visibly ready to retry, including any
   // stored attachments, instead of presenting the copied error as a new run.
   const kept = retry ? source.messages.slice(0, retryIndex) : through;
+  // Copy conversation choices explicitly. Spreading a live chat also copied
+  // queues, scheduled work, approvals and handles owned by the other thread.
   const session: Session = {
-    ...source,
+    projectId: source.projectId,
+    provider: source.provider,
+    model: source.model,
+    customBotId: source.customBotId,
+    effort: source.effort,
+    contextWindow: source.contextWindow,
+    fastMode: source.fastMode,
+    agentName: source.agentName,
+    mode: source.mode,
+    sandbox: source.sandbox,
+    computer: source.computer,
+    computerHold: source.computerHold,
+    securityPolicy: source.securityPolicy,
+    presets: source.presets,
+    folders: source.folders,
+    spawnAllowlist: source.spawnAllowlist,
+    workshopPacks: source.workshopPacks,
+    routingMode: source.routingMode,
     id: nextId,
     parentId: source.id,
     hidden: undefined,

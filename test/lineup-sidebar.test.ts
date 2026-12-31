@@ -59,6 +59,12 @@ test("both sidebar lists share the one rule", () => {
 });
 
 test("a nested worker subtitle names a clean finish as Done", () => {
+  const stillBusy: Parameters<typeof workerSidebarLabel>[0] = {
+    id: "still-busy", projectId: null, effort: null, title: "Worker", sandbox: "read-only", contextUsed: 0,
+    provider: "grok", model: "grok-4.7", mode: "ask", status: "running", messages: [],
+    agentRun: { status: "completed", startedAt: 1, isolation: "shared" },
+  };
+  assert.doesNotMatch(workerSidebarLabel(stillBusy), /Done/);
   assert.equal(
     workerSidebarLabel({
       id: "worker_terra",

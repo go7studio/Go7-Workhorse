@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { crewActivity, crewIsLive, crewWorkers } from "../src/lib/crew-tray";
+import { missionRowLook } from "../src/lib/lineup";
+import { crewActivity, crewIsLive, crewWorkers, missionProgress } from "../src/lib/crew-tray";
 import type { Session } from "../src/lib/types";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -62,7 +63,31 @@ test("crew tray chip sits left of the composer and does not span the chat", () =
   assert.match(css, /\.crew-tray-caret/);
   assert.doesNotMatch(css, /margin-left:\s*auto/);
   assert.match(tray, /crew-tray-caret/);
-  assert.match(tray, /Crew history/);
-  assert.match(tray, /finished · 0 active/);
+  assert.match(tray, /crewTraySummaryText\(counts\)/);
+  assert.match(tray, /progress\.detail/);
   assert.match(tray, /setOpen\(!open\)/);
+});
+
+test("mission badge follows the current pass, including interruptions and delayed child completion", () => {
+  const lineup = {
+    id: "wave", folder: ".", startedAt: 1,
+    mission: { id: "test", mode: "adaptive", objective: "check", acceptanceCriteria: ["ok"], iteration: 2,
+      maxIterations: 3, previousWorkerIds: ["old"], phase: "review" },
+    rows: ["old", "new"].map((childId, i) => ({ childId, iteration: i + 1, missionId: "test",
+      title: "Fixture", slice: "check", folder: ".", vendor: "grok", status: "completed", startedAt: 1 })),
+  } as NonNullable<Session["lineup"]>;
+  const read = (status: NonNullable<Session["agentRun"]>["status"]) => missionProgress(lineup, [
+    worker("new", { agentRun: { startedAt: 1, isolation: "shared", status } }),
+  ]);
+  assert.equal(read("running")?.title, "Mission · Review · Pass 2 of 3");
+  assert.equal(read("running")?.detail, "0 of 1 complete · 1 active");
+  assert.equal(read("cancelled")?.detail, "0 of 1 complete · Cancelled");
+  assert.equal(read("interrupted")?.detail, "0 of 1 complete · Interrupted");
+  assert.equal(read("completed")?.detail, "1 of 1 complete");
+  lineup.rows[0].status = "failed";
+  const waiting = [worker("new", { status: "needs-input" })];
+  assert.equal(missionProgress(lineup, waiting)?.detail, "0 of 1 complete · Needs you");
+  assert.equal(missionRowLook({ lineup }, waiting)?.word, "Needs you");
+  assert.equal(missionRowLook({ lineup }, [worker("new", { status: "idle" })])?.word, undefined);
+  assert.equal(missionProgress(undefined, []), undefined);
 });

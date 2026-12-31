@@ -90,6 +90,7 @@ export function crewTrayCounts(workers: Array<Pick<Session, "status" | "agentRun
   let working = 0;
   let needsYou = 0;
   let failed = 0;
+  let done = 0;
   for (const worker of workers) {
     const isLive = crewTurnInFlight(worker);
     if (isLive) {
@@ -98,10 +99,11 @@ export function crewTrayCounts(workers: Array<Pick<Session, "status" | "agentRun
       else working += 1;
     } else if (worker.agentRun?.status === "failed") {
       failed += 1;
+    } else if (!worker.agentRun || worker.agentRun.status === "completed") {
+      done += 1;
     }
   }
   const total = workers.length;
-  const done = Math.max(0, total - active - failed);
   return { total, active, working, needsYou, failed, done };
 }
 
@@ -114,7 +116,7 @@ export function crewTraySummaryText(counts: CrewTrayCounts): { title: string; de
   }
   return {
     title: "Crew history",
-    detail: `${counts.total} finished · 0 active`,
+    detail: counts.done === counts.total ? `${counts.total} finished · 0 active` : `${counts.done} of ${counts.total} finished · 0 active`,
   };
 }
 

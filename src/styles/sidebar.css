@@ -125,7 +125,7 @@ button {
 
 @property --browser-track {
   syntax: "<length>";
-  inherits: true;
+  inherits: false;
   initial-value: 0px;
 }
 
@@ -136,19 +136,9 @@ button {
   grid-template-columns: var(--sidebar) minmax(0, 1fr) var(--browser, auto);
 }
 
-/* Open and close ease the track on the same clock as the activity drawer. */
+/* The pane animates on its own layer. The chat wraps once per resize. */
 .workspace.is-browser-open {
   grid-template-columns: var(--sidebar) minmax(0, 1fr) var(--browser-track);
-  transition: --browser-track var(--pane-open) var(--ease);
-}
-
-html.pane-dragging .workspace.is-browser-open,
-.workspace.is-browser-open.is-browser-snap {
-  transition: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .workspace.is-browser-open { transition: none; }
 }
 
 .sidebar {

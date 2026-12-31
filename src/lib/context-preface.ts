@@ -94,7 +94,7 @@ export function buildVendorPreface(input: PrefaceInput): string {
     );
   }
   if (extras.length > 0) {
-    lines.push("Additional linked folders (already on this project — list_dir their absolute path):");
+    lines.push("Additional linked folders (already on this project or chat — list_dir their absolute path):");
     for (const folder of extras) lines.push(`- ${folder}`);
   }
   if (refs.length > 0) {
@@ -297,5 +297,7 @@ export function composeVendorPrompt(
       .filter((item) => item?.trim())
       .join("\n\n");
   }
-  return live ? `${live}\n\n${hinted}` : hinted;
+  // A native resume restores the conversation. The current folder links,
+  // references and desk controls can have changed while the CLI was cold.
+  return [live, turnContext, hinted].filter(item => item?.trim()).join("\n\n");
 }

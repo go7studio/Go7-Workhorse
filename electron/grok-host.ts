@@ -1,3 +1,4 @@
+import { enqueueSession } from "./session-queue";
 import fs from "node:fs";
 import path from "node:path";
 import { deskRoleOf } from "../src/lib/subagents";
@@ -45,6 +46,7 @@ export type GrokSessionOpenInput = {
 };
 
 export type GrokPromptInput = GrokSessionOpenInput & {
+  assistantId?: string;
   text: string;
   /** Exact visible user prompt, before Workhorse adds goal/skill/desk context. */
   visibleText?: string;
@@ -64,6 +66,7 @@ export type GrokCompactInput = GrokSessionOpenInput & {
 };
 
 export type GrokIpcEvent =
+  | { type: "context-ack"; sessionId: string; model: string; requested: number; effective?: number }
   | { type: "chunk"; sessionId: string; text: string; textMode?: "delta" }
   | { type: "thought"; sessionId: string; text: string; textMode?: "delta" }
   | { type: "done"; sessionId: string; stopReason?: string }
@@ -205,7 +208,7 @@ export class GrokSessionHost {
   liveSessionIds(): string[] {
     return [...this.slots.keys()];
   }
-  private tails = new Map<string, Promise<unknown>>();
+  private readonly tails = new Map<string, Promise<void>>();
   /**
    * Sessions whose vendor is still starting, and the ones Stop reached then.
    * Until `session/new` answers there is no vendor session to cancel, so a
@@ -217,19 +220,7 @@ export class GrokSessionHost {
   constructor(private readonly spawn: GrokSpawnFn = spawnGrokProcess) {}
 
   async prompt(input: GrokPromptInput, emit: GrokEventSink): Promise<GrokPromptResult> {
-    const previous = this.tails.get(input.sessionId) ?? Promise.resolve();
-    const run = previous.then(
-      () => this.promptUnlocked(input, emit),
-      () => this.promptUnlocked(input, emit),
-    );
-    this.tails.set(
-      input.sessionId,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return run;
+    return enqueueSession(this.tails, input.sessionId, () => this.promptUnlocked(input, emit));
   }
 
   private async promptUnlocked(input: GrokPromptInput, emit: GrokEventSink): Promise<GrokPromptResult> {
@@ -238,6 +229,10 @@ export class GrokSessionHost {
     await this.ensureAgent(input, emit);
     const slot = this.slots.get(input.sessionId);
     if (!slot) throw new Error("grok agent is not running");
+    if (input.contextWindow && input.assistantId) emit({
+      type: "context-ack", sessionId: input.sessionId, model: input.model,
+      requested: input.contextWindow, effective: slot.agent.acknowledgedWindow,
+    });
     const text = composeVendorPrompt(input.text, input.preface, slot.agent.promptContext, {
       mode: input.mode,
       sandbox: input.sandbox,
@@ -270,19 +265,7 @@ export class GrokSessionHost {
   }
 
   async compact(input: GrokCompactInput, emit: GrokEventSink): Promise<import("./grok-agent").GrokCompactEvent> {
-    const previous = this.tails.get(input.sessionId) ?? Promise.resolve();
-    const run = previous.then(
-      () => this.compactUnlocked(input, emit),
-      () => this.compactUnlocked(input, emit),
-    );
-    this.tails.set(
-      input.sessionId,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return run;
+    return enqueueSession(this.tails, input.sessionId, () => this.compactUnlocked(input, emit));
   }
 
   private async compactUnlocked(input: GrokCompactInput, emit: GrokEventSink) {
@@ -404,9 +387,14 @@ export class GrokSessionHost {
     });
     const agent = new GrokAgent(spec, this.spawn);
     agent.noteSeat(input);
+    const chatId = input.sessionId;
     this.starting.add(input.sessionId);
     try {
       const started = await agent.start({
+        chatId, owner: "grok",
+        onExit: () => {
+          if (this.slots.get(chatId)?.agent === agent) this.slots.delete(chatId);
+        },
         vendorSessionId: action === "load" ? input.vendorSessionId : undefined,
       });
       emit({
@@ -462,13 +450,19 @@ export class GrokSessionHost {
   }
 
   /** Push a 256k/500k pick into the live Grok session. No slot yet means the next prompt applies it. */
-  async preferContextWindow(sessionId: string, tokens: number): Promise<boolean> {
+  async preferContextWindow(sessionId: string, tokens: number, model?: string): Promise<import("../src/lib/turn-receipts").WindowAck> {
     const slot = this.slots.get(sessionId);
-    if (!slot) return false;
+    if (!slot || !slot.agent.sessionId || (model && slot.agent.launchModel !== model)) return { status: "next" };
     const pick = Math.round(tokens);
-    if (!Number.isFinite(pick) || pick <= 0) return false;
-    await slot.agent.preferContextWindow(pick);
-    return true;
+    if (!Number.isFinite(pick) || pick <= 0) return { status: "rejected" };
+    try {
+      await slot.agent.preferContextWindow(pick);
+    } catch {
+      return { status: "rejected", effective: slot.agent.acknowledgedWindow };
+    }
+    if (this.slots.get(sessionId) !== slot) return { status: "next" };
+    const effective = slot.agent.acknowledgedWindow;
+    return { status: effective === pick ? "accepted" : "rejected", effective };
   }
 
   async rewind(
@@ -495,9 +489,16 @@ export class GrokSessionHost {
     this.slots.get(sessionId)?.agent.cancel();
   }
 
-  dispose(sessionId: string): void {
-    this.slots.get(sessionId)?.agent.dispose();
+  runtimeSlots() {
+    return Array.from(this.slots, ([sessionId, { agent }]) => ({
+      sessionId, agent, busy: this.tails.has(sessionId) || this.starting.has(sessionId),
+    }));
+  }
+
+  dispose(sessionId: string) {
+    const agent = this.slots.get(sessionId)?.agent;
     this.slots.delete(sessionId);
+    return agent?.dispose();
   }
 
   disposeAll(): void {

@@ -1,3 +1,4 @@
+import { useReceipt } from "../lib/turn-receipts";
 import { primaryFolder } from "../lib/project";
 import { useEffect, useRef, useState } from "react";
 import { customBotEnabled, customBotModels, customEndpoint } from "../lib/custom-bots";
@@ -127,7 +128,20 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
     };
   }, [onClose]);
 
+  const receipt = useReceipt(session?.id ?? "");
   if (!session) return null;
+  const changingTurn = session.status === "running" || session.status === "needs-input";
+  let dispatched = receipt.dispatch;
+  if (changingTurn && dispatched) {
+    let assistantId: string | undefined;
+    for (let i = session.messages.length - 1; i >= 0; i--) {
+      const message = session.messages[i];
+      if (message.role === "user") break;
+      if (message.role === "assistant" && !message.kind) { assistantId = message.id; break; }
+    }
+    if (assistantId !== dispatched.assistantId) dispatched = undefined;
+  }
+  const windowAck = receipt.window?.model === session.model && session.provider === "grok" ? receipt.window : undefined;
   const bot = session.customBotId
     ? settings.customBots.find((item) => item.id === session.customBotId)
     : undefined;
@@ -252,7 +266,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                 className={session.routingMode === "auto" ? "on" : undefined}
                 type="button"
                 aria-selected={session.routingMode === "auto"}
-                onClick={() => setSessionRoutingMode("auto")}
+                disabled={changingTurn} onClick={() => setSessionRoutingMode("auto")}
               >
                 <span className="setup-provider-dot" aria-hidden="true" />
                 Auto
@@ -268,7 +282,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                     type="button"
                     aria-selected={on}
                     style={tint ? { ["--setup-chip" as string]: tint } : undefined}
-                    onClick={() => setSessionVendor(id)}
+                    disabled={changingTurn} onClick={() => setSessionVendor(id)}
                   >
                     <span className="setup-provider-dot" aria-hidden="true" />
                     {vendorLabel(id, settings.llms[id])}
@@ -290,7 +304,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                     type="button"
                     aria-selected={session.customBotId === bot.id}
                     style={{ ["--setup-chip" as string]: bot.color }}
-                    onClick={() => setSessionVendor("custom", bot.id)}
+                    disabled={changingTurn} onClick={() => setSessionVendor("custom", bot.id)}
                   >
                     <span className="setup-provider-dot" aria-hidden="true" />
                     {bot.name}
@@ -360,7 +374,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                           type="button"
                           aria-selected={on}
                           title={id}
-                          onClick={() => setSessionModel("custom", id, bot?.id)}
+                          disabled={changingTurn} onClick={() => setSessionModel("custom", id, bot?.id)}
                         >
                           <strong>{modelChipLabel(parsed)}</strong>
                           <span>
@@ -391,7 +405,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                         className={on ? "on" : undefined}
                         type="button"
                         aria-selected={on}
-                        onClick={() => setSessionModel(session.provider, model.id)}
+                        disabled={changingTurn} onClick={() => setSessionModel(session.provider, model.id)}
                       >
                         <strong>{modelName(session.provider, model.id)}</strong>
                       </button>
@@ -404,6 +418,16 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
         </section>
 
         <div className="setup-compact-stack">
+          <section className="setup-card setup-request-card" aria-label="Adapter request">
+            <strong>{changingTurn ? "Current turn" : "Last request"}</strong>
+            {dispatched ? <span className="row-meta" data-request-model={dispatched.model}>
+              {dispatched.provider} · {dispatched.model} · {dispatched.effort ?? "default effort"} · {dispatched.mode ?? "default mode"} · {dispatched.sandbox ?? "default sandbox"} · {dispatched.servers} MCP {dispatched.servers === 1 ? "server" : "servers"}
+              {dispatched.contextWindow ? " · " + formatWindow(dispatched.contextWindow) + " requested" : ""}
+            </span> : <span className="row-meta">No request recorded in this window yet.</span>}
+            <span className="row-meta">{changingTurn
+              ? "Finish or stop this turn before switching models, speed or effort. Changing access or Blender stops this turn."
+              : "Changes apply to the next request."}</span>
+          </section>
           <section className="setup-card setup-environment-card">
             <div className="setup-heading compact">
               <div className="setup-label-row">
@@ -419,7 +443,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                 className={environmentKind === "local" ? "on" : undefined}
                 type="button"
                 aria-selected={environmentKind === "local"}
-                disabled={environmentBusy !== null}
+                disabled={changingTurn || environmentKind === "local" || environmentBusy !== null}
                 onClick={() => void chooseEnvironment("local")}
               >
                 {environmentBusy === "local" ? "Opening…" : "Local folder"}
@@ -428,7 +452,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                 className={environmentKind === "worktree" ? "on" : undefined}
                 type="button"
                 aria-selected={environmentKind === "worktree"}
-                disabled={!localRoot || environmentBusy !== null}
+                disabled={changingTurn || environmentKind === "worktree" || !localRoot || environmentBusy !== null}
                 title={localRoot ? "Create an isolated Git worktree for this chat" : "Link a project folder first"}
                 onClick={() => void chooseEnvironment("worktree")}
               >
@@ -469,7 +493,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                     type="button"
                     className={!session.fastMode ? "on" : undefined}
                     aria-selected={!session.fastMode}
-                    onClick={() => setSessionFastMode(false)}
+                    disabled={changingTurn} onClick={() => setSessionFastMode(false)}
                   >
                     Off
                   </button>
@@ -477,7 +501,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                     type="button"
                     className={session.fastMode ? "on" : undefined}
                     aria-selected={Boolean(session.fastMode)}
-                    onClick={() => setSessionFastMode(true)}
+                    disabled={changingTurn} onClick={() => setSessionFastMode(true)}
                   >
                     Fast
                   </button>
@@ -505,7 +529,7 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                       type="button"
                       className={item.id === shownEffort ? "on" : undefined}
                       aria-selected={item.id === shownEffort}
-                      onClick={() => setSessionEffort(item.id as EffortLevel)}
+                      disabled={changingTurn} onClick={() => setSessionEffort(item.id as EffortLevel)}
                     >
                       {item.label}
                     </button>
@@ -524,13 +548,22 @@ export function SessionSetup({ onClose }: { onClose: () => void }) {
                     <button
                       key={size}
                       type="button"
-                      className={size === selectedWindow ? "on" : undefined}
-                      aria-selected={size === selectedWindow}
+                      className={size === (windowAck?.effective ?? selectedWindow) ? "on" : undefined}
+                      aria-selected={size === (windowAck?.effective ?? selectedWindow)}
                       onClick={() => setSessionContextWindow(size)}
                     >
                       {formatWindow(size)}
                     </button>
                   ))}
+                </div>
+                <div className="row-meta" role="status" data-context-state={windowAck?.status ?? "next"}>
+                  {windowAck?.status === "pending" ? "Requesting " + formatWindow(windowAck.requested) + "…"
+                    : windowAck?.status === "accepted" ? "Grok acknowledged " + formatWindow(windowAck.requested) + "."
+                    : windowAck?.status === "rejected" ? <>
+                      Grok did not confirm {formatWindow(windowAck.requested)}.
+                      {windowAck.effective ? " Last confirmed " + formatWindow(windowAck.effective) + "." : " Current size unknown."}
+                      {" "}<button type="button" className="tiny" onClick={() => setSessionContextWindow(windowAck.requested)}>Retry</button>
+                    </> : "Requested on the next turn."}
                 </div>
               </div>
             )}

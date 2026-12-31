@@ -403,6 +403,11 @@ export function applyDeskGoalAfterTurnIdle(input: {
   };
 }
 
+/** A user stop must survive a delayed vendor reply and the next idle event. */
+export function pauseStoppedGoal(goal: GoalState | undefined): GoalState | undefined {
+  return goal?.status === "active" ? { ...goal, status: "paused" } : goal;
+}
+
 /** Same helper the store uses: idle session gets the next hideUser continuation on its own queue. */
 export function applyGoalIdleAndQueue(
   session: Session,

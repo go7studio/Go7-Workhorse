@@ -835,7 +835,8 @@ export function projectLinkStatus(state: LinkReadState, id: string, from = ""): 
 
 /** A reply that outgrows the bound is refused with a name, never quietly cut. */
 export function boundLinkRead(text: string, max = LINK_READ_MAX_BYTES): { text: string } | { error: string } {
-  const bytes = Buffer.byteLength(text, "utf8");
+  // This code also runs in a sandboxed renderer, where Node globals do not exist.
+  const bytes = typeof Buffer === "undefined" ? new TextEncoder().encode(text).byteLength : Buffer.byteLength(text, "utf8");
   if (bytes <= max) return { text };
   return { error: `link read reply is ${bytes} bytes, over the ${max} byte bound. Ask for a smaller slice.` };
 }

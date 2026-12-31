@@ -32,7 +32,9 @@
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
-    "dev": "node scripts/build-mac-dictation.mjs && node scripts/build-windows-dictation.mjs && vite",
+    "prebuild": "node scripts/build-windows-sampler.mjs",
+    "pretest": "node scripts/build-windows-sampler.mjs",
+    "dev": "node scripts/build-mac-dictation.mjs && node scripts/build-windows-dictation.mjs && node scripts/build-windows-sampler.mjs && vite",
     "build": "npm run eval:validate && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit && vite build",
     "verify": "npm run build && npm test",
     "eval:validate": "node scripts/workhorse-eval.mjs validate",
@@ -59,7 +61,7 @@
     "eval:score": "node scripts/workhorse-eval.mjs score",
     "eval:finalize": "node scripts/workhorse-eval.mjs finalize",
     "pack:win": "npm run build && node scripts/build-windows-dictation.mjs && electron-builder --win --dir",
-    "package:win": "node scripts/build-windows-dictation.mjs && electron-builder --win nsis --publish never",
+    "package:win": "node scripts/build-windows-dictation.mjs && node scripts/build-windows-sampler.mjs && electron-builder --win nsis --publish never",
     "dist:win": "npm run build && npm run package:win",
     "pack:mac": "npm run build && node scripts/build-mac-dictation.mjs && electron-builder --mac --dir --arm64 --x64 --publish never",
     "package:mac": "node scripts/build-mac-dictation.mjs && electron-builder --mac dmg zip --arm64 --x64 --publish never",
@@ -100,6 +102,7 @@
     "productName": "Go7 Workhorse",
     "copyright": "Copyright © 2026 Go7 Studio",
     "asar": true,
+    "asarUnpack": ["dist-electron/desk-jobs.mjs", "dist-electron/meter-job.mjs"],
     "afterPack": "scripts/after-pack.cjs",
     "afterSign": "scripts/after-sign.cjs",
     "directories": {
@@ -144,6 +147,7 @@
     ],
     "win": {
       "target": "nsis",
+      "extraResources": [{ "from": "build/windows-process-sample.exe", "to": "windows-process-sample.exe" }],
       "icon": "assets/app-icons/go7-workhorse.ico",
       "executableName": "Go7 Workhorse"
     },

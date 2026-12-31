@@ -3,6 +3,14 @@ import type { PermissionAnswer } from "../src/lib/permissions";
 import type { GrokCompactInput, GrokIpcEvent, GrokPromptInput } from "./grok-host";
 import type { CodexPromptInput } from "./codex-host";
 
+ipcRenderer.on("desk:hidden", (_event, hidden: boolean) => {
+  const root = document.documentElement;
+  // The main process sends the current state again after every load.
+  if (!root || root.hasAttribute("data-desk-hidden") === hidden) return;
+  root.toggleAttribute("data-desk-hidden", hidden);
+  document.dispatchEvent(new Event("desk-visibility"));
+});
+
 contextBridge.exposeInMainWorld("workhorse", {
   development: ipcRenderer.sendSync("workhorse:development") === true,
   pickFolder: () =>
@@ -71,7 +79,7 @@ contextBridge.exposeInMainWorld("workhorse", {
   onMicDictation: (handler: (event: import("./mic-host").DictationLine) => void) => {
     const listener = (_event: IpcRendererEvent, payload: import("./mic-host").DictationLine) => handler(payload);
     ipcRenderer.on("mic:dictation", listener);
-    return () => ipcRenderer.removeListener("mic:dictation", listener);
+    return () => { ipcRenderer.removeListener("mic:dictation", listener); };
   },
   pickLocalComputeTokenFile: () => ipcRenderer.invoke("localCompute:pickTokenFile") as Promise<string | null>,
   mediaSrc: (href: string, cwd?: string, vendorSessionId?: string) =>
@@ -83,7 +91,7 @@ contextBridge.exposeInMainWorld("workhorse", {
   onMediaOpen: (handler: (filePath: string) => void) => {
     const listener = (_event: IpcRendererEvent, filePath: string) => handler(filePath);
     ipcRenderer.on("media:open", listener);
-    return () => ipcRenderer.removeListener("media:open", listener);
+    return () => { ipcRenderer.removeListener("media:open", listener); };
   },
   pathForFile: (file: File) => {
     try {
@@ -92,7 +100,7 @@ contextBridge.exposeInMainWorld("workhorse", {
       return "";
     }
   },
-  listDropFiles: (paths: string[]) => ipcRenderer.invoke("drop:list", paths) as Promise<import("./drop-files").ListedDropFile[]>,
+  listDropFiles: (paths: string[]) => ipcRenderer.invoke("drop:list", paths) as Promise<ReturnType<typeof import("./drop-files").listDropBatch>>,
   revealProject: (folder: string) => ipcRenderer.invoke("project:reveal", folder),
   missingFolders: (folders: string[]) => ipcRenderer.invoke("project:missing-folders", folders),
   openExternal: (href: string) => ipcRenderer.invoke("shell:open", href) as Promise<boolean>,
@@ -132,10 +140,12 @@ contextBridge.exposeInMainWorld("workhorse", {
   terminalStart: (sessionId: string, cwd: string) => ipcRenderer.invoke("terminal:start", { sessionId, cwd }),
   terminalWrite: (sessionId: string, text: string) => ipcRenderer.invoke("terminal:write", { sessionId, text }),
   terminalStop: (sessionId: string) => ipcRenderer.invoke("terminal:stop", sessionId),
+  runtimeSnapshot: (measure?: boolean) => ipcRenderer.invoke("runtime:snapshot", measure),
+  runtimeAction: (id: string, action: import("./runtime-leases").RuntimeAction) => ipcRenderer.invoke("runtime:action", id, action),
   onTerminalEvent: (handler: (event: import("./terminal-host").TerminalEvent) => void) => {
     const listener = (_event: IpcRendererEvent, payload: import("./terminal-host").TerminalEvent) => handler(payload);
     ipcRenderer.on("terminal:event", listener);
-    return () => ipcRenderer.removeListener("terminal:event", listener);
+    return () => { ipcRenderer.removeListener("terminal:event", listener); };
   },
   /* Browser seat — Piper Chrome grant + background fallback. Wren mic / Dexter Computer sit beside this. */
   backgroundBrowserSetChromeAccess: (sessionId: string, access: import("../src/lib/background-browser").ChromeAccessState) =>
@@ -183,7 +193,7 @@ contextBridge.exposeInMainWorld("workhorse", {
     const listener = (_event: IpcRendererEvent, payload: import("./background-browser-host").BackgroundBrowserEvent) =>
       handler(payload);
     ipcRenderer.on("background-browser:event", listener);
-    return () => ipcRenderer.removeListener("background-browser:event", listener);
+    return () => { ipcRenderer.removeListener("background-browser:event", listener); };
   },
   loadState: () => ipcRenderer.invoke("state:load") as Promise<Record<string, unknown>>,
   liveRunIds: () => ipcRenderer.invoke("runs:live") as Promise<string[]>,
@@ -191,6 +201,8 @@ contextBridge.exposeInMainWorld("workhorse", {
   /** One routing:decision line in the desk's own main.log. Identities and numbers only. */
   recordRoutingDecision: (detail: string) => ipcRenderer.invoke("routing:record-decision", detail),
   /** A finished worker's offloaded thinking and tool rows, each with the seat it held. */
+  searchOlder: (query: string, ids: string[]) =>
+    ipcRenderer.invoke("transcript:lookup", query, ids) as Promise<import("../src/lib/older-search").OlderResults | null>,
   loadTranscript: (sessionId: string) =>
     ipcRenderer.invoke("transcript:load", sessionId) as Promise<
       import("../src/lib/transcript-sidecar").TranscriptSidecar | null
@@ -208,7 +220,7 @@ contextBridge.exposeInMainWorld("workhorse", {
   onLinkHistory: (handler: () => void) => {
     const listener = () => handler();
     ipcRenderer.on("link:history", listener);
-    return () => ipcRenderer.removeListener("link:history", listener);
+    return () => { ipcRenderer.removeListener("link:history", listener); };
   },
   grokBotWakeStatus: () =>
     ipcRenderer.invoke("grokBotWake:status") as Promise<import("../src/lib/grok-bot-wake").GrokBotWakeStatus>,
@@ -224,12 +236,12 @@ contextBridge.exposeInMainWorld("workhorse", {
   onJobDue: (handler: (events: import("./job-engine").DurableJobEvent[]) => void) => {
     const listener = (_event: IpcRendererEvent, events: import("./job-engine").DurableJobEvent[]) => handler(events);
     ipcRenderer.on("jobs:due", listener);
-    return () => ipcRenderer.removeListener("jobs:due", listener);
+    return () => { ipcRenderer.removeListener("jobs:due", listener); };
   },
   onGrokBotLateAnswer: (handler: (answers: import("./grok-bot-late").GrokBotLateAnswer[]) => void) => {
     const listener = (_event: IpcRendererEvent, answers: import("./grok-bot-late").GrokBotLateAnswer[]) => handler(answers);
     ipcRenderer.on("grok-bot:late-answer", listener);
-    return () => ipcRenderer.removeListener("grok-bot:late-answer", listener);
+    return () => { ipcRenderer.removeListener("grok-bot:late-answer", listener); };
   },
   lateGrokBotAnswers: () => ipcRenderer.invoke("grokBot:lateAnswers") as Promise<import("./grok-bot-late").GrokBotLateAnswer[]>,
   ackGrokBotLateAnswer: (reqId: string) => ipcRenderer.invoke("grokBot:ackLateAnswer", reqId) as Promise<void>,
@@ -343,8 +355,8 @@ contextBridge.exposeInMainWorld("workhorse", {
   },
   grokCompact: (input: GrokCompactInput) => ipcRenderer.invoke("grok:compact", input),
   grokSessionInfo: (sessionId: string) => ipcRenderer.invoke("grok:session-info", sessionId),
-  grokContextWindow: (sessionId: string, tokens: number) =>
-    ipcRenderer.invoke("grok:context-window", sessionId, tokens) as Promise<boolean>,
+  grokContextWindow: (sessionId: string, tokens: number, model?: string) =>
+    ipcRenderer.invoke("grok:context-window", sessionId, tokens, model) as Promise<import("../src/lib/turn-receipts").WindowAck>,
   grokRewind: (input: GrokPromptInput & { keepUserIndex: number }) => ipcRenderer.invoke("grok:rewind", input),
   grokFork: (input: GrokPromptInput) => ipcRenderer.invoke("grok:fork", input),
   detectGrokLogin: () =>
@@ -371,7 +383,7 @@ contextBridge.exposeInMainWorld("workhorse", {
   onPeerCancel: (handler: (payload: { childSessionId: string; reason: "timed-out" | "cancelled" }) => void) => {
     const listener = (_event: IpcRendererEvent, payload: { childSessionId: string; reason: "timed-out" | "cancelled" }) => handler(payload);
     ipcRenderer.on("grok:peer-cancel", listener);
-    return () => ipcRenderer.removeListener("grok:peer-cancel", listener);
+    return () => { ipcRenderer.removeListener("grok:peer-cancel", listener); };
   },
   onGrokEvent: (handler: (event: GrokIpcEvent) => void) => {
     const listener = (_event: IpcRendererEvent, payload: GrokIpcEvent) => handler(payload);
@@ -452,18 +464,18 @@ contextBridge.exposeInMainWorld("workhorse", {
   onViewerRequest: (handler: (request: import("./viewer-host").ViewerRequest) => void) => {
     const listener = (_event: IpcRendererEvent, request: import("./viewer-host").ViewerRequest) => handler(request);
     ipcRenderer.on("viewer:request", listener);
-    return () => ipcRenderer.removeListener("viewer:request", listener);
+    return () => { ipcRenderer.removeListener("viewer:request", listener); };
   },
   onBrowserResize: (handler: (width: number) => void) => {
     const listener = (_event: IpcRendererEvent, width: number) => handler(width);
     ipcRenderer.on("browser:resize", listener);
-    return () => ipcRenderer.removeListener("browser:resize", listener);
+    return () => { ipcRenderer.removeListener("browser:resize", listener); };
   },
   viewerReplyRequest: (reply: import("./viewer-host").ViewerReply) =>
     ipcRenderer.invoke("viewer:reply-request", reply) as Promise<boolean>,
   onViewerFileChanged: (handler: (event: { sessionId: string; path: string; format: string; type: string }) => void) => {
     const listener = (_event: IpcRendererEvent, payload: { sessionId: string; path: string; format: string; type: string }) => handler(payload);
     ipcRenderer.on("viewer:file-changed", listener);
-    return () => ipcRenderer.removeListener("viewer:file-changed", listener);
+    return () => { ipcRenderer.removeListener("viewer:file-changed", listener); };
   },
 });

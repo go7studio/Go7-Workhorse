@@ -642,6 +642,7 @@ export type ActivityPanelDesk = {
   sessionId: string | null;
   sessionTitle: string;
   planRun?: Session["planRun"];
+  taskOwnerActive?: boolean;
   vendorTasks?: Session["vendorTasks"];
   backgroundBrowsers?: Session["backgroundBrowsers"];
   scheduledRuns?: Session["scheduledRuns"];
@@ -671,6 +672,7 @@ export function selectActivityPanelDesk(store: Store): ActivityPanelDesk {
     sessionId: session?.id ?? null,
     sessionTitle: session?.title ?? "",
     planRun: session?.planRun,
+    taskOwnerActive: session?.status === "running" || session?.status === "needs-input",
     vendorTasks: session?.vendorTasks,
     backgroundBrowsers: session?.backgroundBrowsers,
     scheduledRuns: session?.scheduledRuns,
@@ -695,6 +697,7 @@ export function sameActivityPanelDesk(left: ActivityPanelDesk, right: ActivityPa
     left.sessionId === right.sessionId &&
     left.sessionTitle === right.sessionTitle &&
     left.planRun === right.planRun &&
+    left.taskOwnerActive === right.taskOwnerActive &&
     left.vendorTasks === right.vendorTasks &&
     left.backgroundBrowsers === right.backgroundBrowsers &&
     left.scheduledRuns === right.scheduledRuns &&

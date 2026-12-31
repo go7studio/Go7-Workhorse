@@ -11,6 +11,7 @@ import { resolveClaudeModel } from "./claude-launch";
 import { CursorSessionHost, type CursorPromptInput } from "./cursor-host";
 import { CustomSessionHost, type CustomPromptInput } from "./custom-host";
 import { bindDefaultComputerIo, cancelComputerWaits, deskComputerAnswer, disposeComputerHost } from "./computer-host";
+import { devRecording } from "./dev-recording";
 import { observedMcpServer, probeMcpServer } from "./mcp-tool-bridge";
 import { mcpInventorySnapshot } from "./mcp-inventory";
 import { applyCursorMcpHandoff, loadCursorMcpHandoff, type HandoffVendor } from "./mcp-foreign-load";
@@ -34,8 +35,6 @@ import { GEMINI_LOGIN_REMOVED } from "../src/lib/providers";
 import { listVendorModels, listVendorModelsAsync, rememberDeskCatalog, rememberVendorModels, type CustomBotCatalog } from "./vendor-models";
 import { fetchGrokPlanUsage } from "./grok-plan";
 import { fetchCodexPlanUsage } from "./codex-plan";
-import { fetchClaudePlanUsage } from "./claude-plan";
-import { fetchCursorPlanUsage, fetchCursorLedgerEvents } from "./cursor-plan";
 import { fetchCustomPlanUsage, grokBotLeftoverPath } from "./custom-plan";
 import { fetchCustomModels } from "./custom-models";
 import type { PermissionAnswer } from "../src/lib/permissions";
@@ -51,7 +50,7 @@ import { drainInboundJsonl } from "../src/lib/learning-inbound";
 import { learningInboundPath } from "../src/lib/learning-paths";
 import { peerAskTimeoutMs, watchPeerInbox, writeBridgeRecord, type PeerAsk } from "./peer-inbox";
 import { existingPeerReply } from "../src/lib/session-bridge";
-import { listDropFiles } from "./drop-files";
+import { coalesceReads, runDeskJob, SweepGuard } from "./desk-jobs-host";
 import { attachDialogProperties, attachDialogTitle, windowsNeedsAttachChoice } from "./attach-pick";
 import {
   getMicrophoneAccessStatus,
@@ -79,14 +78,13 @@ import {
   exportChatToFolder,
   exportVendorBundle,
   importSkillFromPath,
-  listDeskSkills,
+  resolveShippedWorkhorseSkills,
   pushSkillToVendor,
-  readDeskSkill,
 } from "./desk-export-host";
 import { showDesktopNotice } from "./notify";
 import { applyAppUpdate, checkAppUpdate } from "./app-update";
-import { deskToolEnv, ensureDeskRipgrep } from "./desk-path";
-import { ensureManagedWorktree, folderLeftBehind, pruneOrphanWorktrees, type EnsureWorktreeInput, type WorktreeSweepReport } from "./worktree-host";
+import { deskToolEnv, ensureDeskRipgrep, warmWindowsPersistedPath } from "./desk-path";
+import { ensureManagedWorktree, folderLeftBehind, type EnsureWorktreeInput, type WorktreeSweepReport } from "./worktree-host";
 import { offloadStateAttachments } from "./attachment-store";
 import {
   CredentialStore,
@@ -105,23 +103,27 @@ import { grokBotWakePath, inspectGrokBotWake, saveGrokBotWake } from "./grok-bot
 import { LINK_HOSTS, type LinkHost } from "../src/lib/workhorse-link";
 import { buildSupportReport } from "./diagnostics";
 import { APP_VERSION } from "../src/lib/app-info";
-import { measureWorktreeStore, sweepAgedStateBackups, sweepStaleUserData, WORKTREE_MAX_TREES } from "./user-data-hygiene";
+import { measureWorktreeStore, sweepStaleUserData, WORKTREE_MAX_TREES } from "./user-data-hygiene";
 import { faultDetail, memoryDetail, nullMainLog, openMainLog, startMemoryLog } from "./main-log";
 import {
+  beginProcessShutdown,
   configureProcRegistry,
+  drainProcessStops,
   procReapDetail,
   reapOrphanProcessGroups,
   runInProcessGroup,
   stopProcessGroup,
   stopTrackedProcessGroups,
 } from "./process-registry";
-import { clearPerfCause, setPerfBackgrounded, setPerfCause, stallThresholdMs, startPerfHeartbeat, withPerfCause } from "./perf-heartbeat";
+import { RuntimeLeases, type RuntimeAction } from "./runtime-leases";
+import { sampleStartup } from "./startup-samples";
+import { clearPerfCause, setPerfBackgrounded, setPerfCause, perfTraceEnabled, stallThresholdMs, startPerfHeartbeat, withPerfCause } from "./perf-heartbeat";
 import { offloadStateTranscripts, readTranscriptSidecar, repairRetiredSidecars, transcriptSidecarPath } from "./transcript-store";
 import { createHotDeskMemory, mergeDeskSave, prepareDeskSaveText, type HotDeskMemory } from "./hot-desk-save";
 import { appendTeamEvents, readTeamJournal, readTeamPresence, teamDeviceId, writeTeamPresence } from "./team-journal";
 import { uid } from "../src/lib/id";
 import { applyComposerDrafts, type ComposerDraftSnap } from "../src/lib/chats";
-import { createSaveQueue, dueByInterval, migrateState, readComposerDraftFile, readStringMapFile, readVersionedState, sameJsonValue, STATE_BACKUP_INTERVAL_MS, STATE_FSYNC_INTERVAL_MS, syncFileInPlace, worktreeKeepSet,
+import { checkpointSessions, createSaveQueue, dueByInterval, migrateState, readComposerDraftFile, readStringMapFile, readVersionedState, sameJsonValue, STATE_BACKUP_INTERVAL_MS, STATE_FSYNC_INTERVAL_MS, syncFileInPlace, worktreeKeepSet,
   worktreeResumableSet, worktreePruneDecision, writeComposerDraftFile, writeStringMapFile, writeVersionedState, writeVersionedStateAsync } from "./state-persistence";
 import { createDebouncedWrite, setAsideNewerState } from "./state-persistence";
 import { boundInstances } from "../src/lib/file-instances";
@@ -259,6 +261,11 @@ const runtimeIdentity = workhorseRuntimeIdentity(
   installedWorkhorseBuildChannel(packagedBuildChannel(), process.execPath),
 );
 app.setName(runtimeIdentity.name);
+const devCaptureDir = process.platform === "win32" && isInstalledDevExe() &&
+  runtimeIdentity.install === "development" && process.env.WORKHORSE_QUIET === "1"
+  ? process.env.WORKHORSE_DEV_CAPTURE_DIR : undefined;
+delete process.env.WORKHORSE_DEV_CAPTURE_DIR;
+let recording: ReturnType<typeof devRecording> | undefined;
 const windowsAppUserModelId =
   runtimeIdentity.userDataDirectory === WORKHORSE_DEV_USER_DATA_DIR ? WORKHORSE_DEV_APP_ID : WORKHORSE_APP_ID;
 if (process.platform === "win32") app.setAppUserModelId(windowsAppUserModelId);
@@ -301,6 +308,32 @@ if (!isMcpHelper) startPerfHeartbeat(app.getPath("userData"), { thresholdMs: sta
  * racing itself.
  */
 const mainLog = isMcpHelper ? nullMainLog() : openMainLog(app.getPath("userData"));
+
+// The heartbeat measures delayed ticks. With tracing enabled, record the
+// synchronous work between ticks separately. Only static labels belong here.
+const traceSync = !isMcpHelper && perfTraceEnabled()
+  ? (name: string, ms: number) => {
+      if (ms < 5 && !name.startsWith("boot:")) return;
+      mainLog.record("perf:sync", `step=${name} ms=${ms.toFixed(1)} uptime=${Math.round(process.uptime() * 1000)}`);
+    }
+  : undefined;
+
+if (traceSync && runtimeIdentity.install === "development" && isInstalledDevExe() &&
+    process.env.WORKHORSE_SAMPLE_STARTUP === "1") {
+  void sampleStartup(import.meta.url, message => mainLog.record("perf:startup", message));
+}
+delete process.env.WORKHORSE_SAMPLE_STARTUP;
+
+// Chromium otherwise rounds the renderer's heap to coarse buckets. Limit
+// precision to the opt-in background test window on the installed Dev app.
+if (traceSync && devCaptureDir) app.commandLine.appendSwitch("enable-precise-memory-info");
+
+function bootStep<T>(name: string, run: () => T): T {
+  if (!traceSync) return run();
+  const start = performance.now();
+  try { return run(); }
+  finally { traceSync("boot:" + name, performance.now() - start); }
+}
 
 /*
  * Keep the operating system's own crash record.
@@ -382,6 +415,7 @@ if (!isPrimaryInstance) {
   mainLog.record("shutdown", "reason=second-instance");
   app.quit();
 } else if (!isMcpHelper) {
+  void warmWindowsPersistedPath();
   app.on("second-instance", () => {
     const win = liveDeskWindow() ?? BrowserWindow.getAllWindows()[0];
     if (!win) return;
@@ -420,10 +454,10 @@ if (isPrimaryInstance && !isMcpHelper) {
  */
 if (isPrimaryInstance && !isMcpHelper) {
   try {
-    const swept = sweepStaleUserData(app.getPath("userData"), {
+    const swept = bootStep("cache", () => sweepStaleUserData(app.getPath("userData"), {
       appVersion: APP_VERSION,
       tmpDir: os.tmpdir(),
-    });
+    }));
     if (swept.removed.length) {
       console.info(`Cleared leftover desk cache (${swept.removed.join(", ")}).`);
       mainLog.record("hygiene", `removed=${swept.removed.length} bytes=${swept.bytes}`);
@@ -928,6 +962,17 @@ async function writeState(state: Persistable): Promise<boolean> {
  * of the first frames and still well inside a session anybody would call short.
  */
 const HOUSEKEEPING_DELAY_MS = 30_000;
+const deskJobEntry = app.isPackaged
+  ? path.join(process.resourcesPath, "app.asar.unpacked", "dist-electron", "desk-jobs.mjs")
+  : path.join(__dirname, "desk-jobs.mjs");
+const meterEntry = path.join(path.dirname(deskJobEntry), "meter-job.mjs");
+const cursorMeter = coalesceReads(() => runDeskJob(meterEntry, { type: "cursorPlan" }));
+const claudeMeter = coalesceReads(() => runDeskJob(meterEntry, { type: "claudePlan" }));
+const sweepGuard = new SweepGuard();
+const skillReads = coalesceReads(folders => runDeskJob(deskJobEntry, {
+  type: "skills", folders, home: os.homedir(), shipped: resolveShippedWorkhorseSkills(),
+}));
+let selectionQueue: Promise<unknown> = Promise.resolve();
 let housekeepingScheduled = false;
 
 /**
@@ -956,11 +1001,8 @@ function scheduleHousekeeping(sessions: readonly unknown[]) {
   if (housekeepingScheduled) return;
   housekeepingScheduled = true;
   const timer = setTimeout(() => {
-    try {
-      withPerfCause("housekeeping", () => runHousekeeping(latestSavedSessions ?? sessions));
-    } catch (error) {
-      mainLog.record("housekeeping", `failed ${faultDetail(error)}`);
-    }
+    void runHousekeeping(latestSavedSessions ?? sessions)
+      .catch(error => mainLog.record("housekeeping", `deferred ${faultDetail(error)}`));
     // Sidecars an earlier build bloated by retiring the same worker on every
     // save. Bounded, yielded between files, and logged only when it did work.
     void repairRetiredSidecars(sessions, app.getPath("userData"))
@@ -976,26 +1018,21 @@ function scheduleHousekeeping(sessions: readonly unknown[]) {
   timer.unref?.();
 }
 
-function runHousekeeping(sessions: readonly unknown[]) {
+async function runHousekeeping(sessions: readonly unknown[]) {
   const userData = app.getPath("userData");
-  const root = path.join(userData, "worktrees");
-
-  /*
-   * The live set, and the reason the reaper collected nothing.
-   *
-   * `state:load` handed the sweep every session id in the desk. Hidden workers
-   * are sessions, so every worker's tree named a chat that still existed and
-   * the sweep skipped all of them: 626 hidden rows, 624 of them finished, 137
-   * trees, 59 GB — 98% of userData — and a prune that had never removed
-   * anything. `worktreeKeepSet` is the same list minus the finished workers
-   * whose age floor has passed; every one of `worktree-host`'s refusals still
-   * has to agree before a single folder goes.
-   */
-  const keep = worktreeKeepSet(sessions);
-  const resumable = new Set(worktreeResumableSet(sessions));
-  const before = measureWorktreeStore(root);
-  const pruned = pruneOrphanWorktrees(root, keep, { resumable });
-  const after = measureWorktreeStore(root);
+  if (quitDrained || process.env.WORKHORSE_DEFER_SWEEP === "1") return;
+  // Never send credentials or transcripts to the maintenance worker. A more
+  // recent in-memory desk can only add guards, not authorize a removal.
+  const current = Array.isArray(residentDesk?.sessions) ? residentDesk.sessions : [];
+  const keep = [...new Set([...worktreeKeepSet(sessions), ...worktreeKeepSet(current)])];
+  const resumable = [...new Set([...worktreeResumableSet(sessions), ...worktreeResumableSet(current)])];
+  if (!keep.length) return;
+  const result = await sweepGuard.start(stop => runDeskJob(deskJobEntry, {
+    type: "maintenance", userData, keep, resumable, stop,
+  }));
+  if (!result) return;
+  const { before, after, pruned, backups } = result;
+  if (result.cancelled) mainLog.record("housekeeping", "cancelled during desk activity");
   mainLog.record(
     "prune:run",
     `sessions=${sessions.length} keep=${keep.length} trees_before=${before.trees} removed=${pruned.removed.length} kept=${pruned.kept.length} trees_after=${after.trees} over_ceiling=${after.overTrees}`,
@@ -1023,7 +1060,6 @@ function runHousekeeping(sessions: readonly unknown[]) {
     held: pruned.kept.map(({ name, reason }) => ({ name, reason })),
   };
 
-  const backups = sweepAgedStateBackups(userData);
   if (backups.removed.length) {
     mainLog.record("hygiene", `aged state backups removed=${backups.removed.length} bytes=${backups.bytes}`);
   }
@@ -1077,6 +1113,21 @@ function syncPerfBackgrounded(): void {
   );
 }
 
+let archiveScheduled = false;
+function scheduleWorkerArchive() {
+  if (archiveScheduled) return;
+  archiveScheduled = true;
+  const timer = setTimeout(() => {
+    void bootStep("archive", () => archiveWorkhorseWorkerThreads())
+      .then((result) => {
+        if (result.archived > 0) console.info(`Archived ${result.archived} Workhorse Codex worker logs.`);
+      })
+      .catch((error) => console.warn("Workhorse Codex worker cleanup failed", error));
+  }, 10_000);
+  timer.unref();
+  disposeAtQuit("worker-archive", () => clearTimeout(timer));
+}
+
 function createWindow() {
   const dark = nativeTheme.shouldUseDarkColors;
   const development = isInstalledDevExe();
@@ -1112,13 +1163,36 @@ function createWindow() {
     event.preventDefault();
   });
   win.once("ready-to-show", () => {
-    win.show();
+    if (devCaptureDir) win.minimize();
+    else if (development && process.env.WORKHORSE_QUIET === "1") win.showInactive();
+    else win.show();
     syncPerfBackgrounded();
+    traceSync?.("boot:ready-to-show", 0);
+    // Listing old worker threads starts a vendor CLI. Keep it off the path
+    // to the first usable chat, and skip it entirely for short launches.
+    scheduleWorkerArchive();
   });
+  if (development && runtimeIdentity.install === "development") {
+    const session = devRecording(win, devCaptureDir);
+    recording = session;
+    win.on("focus", session.end);
+    win.on("restore", session.end);
+    win.once("closed", session.end);
+  }
   win.on("focus", syncPerfBackgrounded);
   win.on("blur", syncPerfBackgrounded);
   win.on("show", syncPerfBackgrounded);
   win.on("hide", syncPerfBackgrounded);
+  // Keep native visibility independent of focus and any temporary capture.
+  const tellRendererVisibility = () => {
+    if (win.isDestroyed() || win.webContents.isDestroyed()) return;
+    win.webContents.send("desk:hidden", win.isMinimized() || !win.isVisible());
+  };
+  win.webContents.on("did-finish-load", tellRendererVisibility);
+  win.on("minimize", tellRendererVisibility);
+  win.on("restore", tellRendererVisibility);
+  win.on("show", tellRendererVisibility);
+  win.on("hide", tellRendererVisibility);
   win.on("minimize", syncPerfBackgrounded);
   win.on("restore", syncPerfBackgrounded);
 
@@ -1154,6 +1228,7 @@ function createWindow() {
 const grokHost = new GrokSessionHost();
 const codexHost = new CodexSessionHost();
 const terminalHost = new TerminalHost();
+let lastRuntimeSaveAt = 0;
 /*
  * Chat-owned background browser (Playwright/Chromium under userData).
  * Piper Chrome grant: setChromeAccess("granted") for this chat.
@@ -1209,7 +1284,7 @@ app.whenReady().then(async () => {
   // is a channel written next month. It sat below attachLearningIpc once, and
   // the eleven learning channels, registered from their own module, answered
   // any frame at all while the test that guards the order read only main.ts.
-  guardIpcSender(ipcMain, process.env.VITE_DEV_SERVER_URL, DESK_INDEX_FILE);
+  guardIpcSender(ipcMain, process.env.VITE_DEV_SERVER_URL, DESK_INDEX_FILE, process.platform, traceSync);
   installDeskMediaPermissions(session.defaultSession, isDeskAppUrl);
   app.on("child-process-gone", (_event, details) => {
     mainLog.record(
@@ -1237,22 +1312,17 @@ app.whenReady().then(async () => {
   protocol.handle("workhorse-media", handleMediaProtocol);
   claimLinkedFolders();
   fileInstances = boundInstances(readStringMapFile(fileInstancesPath()));
-  loadRewindCheckpoints(app.getPath("userData"));
+  bootStep("rewind", () => loadRewindCheckpoints(app.getPath("userData")));
   ipcMain.on("workhorse:development", (event) => {
     event.returnValue = isInstalledDevExe();
   });
-  void archiveWorkhorseWorkerThreads()
-    .then((result) => {
-      if (result.archived > 0) console.info(`Archived ${result.archived} Workhorse Codex worker logs.`);
-    })
-    .catch((error) => console.warn("Workhorse Codex worker cleanup failed", error));
   if (process.platform === "win32") {
     app.setAppUserModelId(windowsAppUserModelId);
   }
-  useStoredClaudeToken();
+  bootStep("credentials", useStoredClaudeToken);
   debugStartup("credentials ready");
   try {
-    ensureDeskRipgrep();
+    bootStep("search-tool", ensureDeskRipgrep);
   } catch {
     /* rg copy is best-effort */
   }
@@ -1457,6 +1527,32 @@ app.whenReady().then(async () => {
   const handlePeerAsk = async (ask: PeerAsk) => {
     const win = liveDeskWindow();
     if (!win || win.webContents.isDestroyed()) return { error: "Workhorse window is closed" };
+    // An occluded Chromium window can keep presenting the last frame throughout
+    // a successful tab check. Allow a short capture on the installed Dev desk.
+    // Ordinary measurements must keep the normal background policy.
+    if (ask.mode === "bots" && ask.action === "browser-add" && ask.name === "probe" &&
+        recording && isInstalledDevExe() && runtimeIdentity.install === "development") {
+      if (traceSync && devCaptureDir && ask.message === "collect-sample") {
+        try {
+          return { text: JSON.stringify({ ok: true, ...await recording.collect() }) };
+        } catch {
+          return { error: "No verified background memory sample available." };
+        }
+      }
+      if (ask.message === "record-frame") {
+        try {
+          const frame = await recording.frame();
+          return { text: JSON.stringify({ ok: true, ...frame }) };
+        } catch {
+          return { error: "No verified background frame available." };
+        }
+      }
+      if (ask.message === "record" || ask.message === "record-end") {
+        if (ask.message === "record") recording.begin();
+        else recording.end();
+        return { text: JSON.stringify({ ok: true, throttled: win.webContents.getBackgroundThrottling() }) };
+      }
+    }
     if (ask.action === "viewer") return viewerHost.handle(ask);
     if (ask.action === "open-media") {
       const file = ask.message.trim();
@@ -1615,7 +1711,9 @@ app.whenReady().then(async () => {
   void startWorkhorseBridge(handlePeerAsk)
     .then((bridge) => {
       linkBridgeListening = true;
-      const record = writeBridgeRecord(statePath(), { url: bridge.url, token: bridge.token });
+      const record = writeBridgeRecord(statePath(), {
+        url: bridge.url, token: bridge.token, install: runtimeIdentity.install, name: runtimeIdentity.name,
+      });
       watchPeerInbox(record.inbox, handlePeerAsk);
       process.env.WORKHORSE_BRIDGE_URL = bridge.url;
       process.env.WORKHORSE_BRIDGE_TOKEN = bridge.token;
@@ -1818,7 +1916,7 @@ app.whenReady().then(async () => {
     const folders = Array.isArray(projectFolders)
       ? projectFolders.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
       : [];
-    return listDeskSkills(folders);
+    return skillReads.read(folders);
   });
 
   ipcMain.handle("desk:export-vendor", (_event, payload: unknown) => {
@@ -1855,16 +1953,17 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("desk:import-skill", (_event, from: unknown) => {
     if (typeof from !== "string" || !from.trim()) return { ok: false, message: "Pick a skill folder." };
+    skillReads.invalidate();
     return importSkillFromPath(from);
   });
 
-  ipcMain.handle("desk:read-skill", (_event, query: unknown, projectFolders: unknown) => {
+  ipcMain.handle("desk:read-skill", async (_event, query: unknown, projectFolders: unknown) => {
     if (typeof query !== "string" || !query.trim()) return { ok: false, message: "Skill name is required." };
     const folders = Array.isArray(projectFolders)
       ? projectFolders.filter((item): item is string => typeof item === "string")
       : [];
     try {
-      return { ok: true, skill: readDeskSkill(query, folders) };
+      return { ok: true, skill: await runDeskJob(deskJobEntry, { type: "readSkill", query, folders, home: os.homedir(), shipped: resolveShippedWorkhorseSkills(), }) };
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) };
     }
@@ -1872,6 +1971,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("desk:delete-skill", (_event, dir: unknown) => {
     if (typeof dir !== "string" || !dir.trim()) return { ok: false, message: "Skill folder is required." };
+    skillReads.invalidate();
     return deleteDeskSkill(dir);
   });
 
@@ -1883,6 +1983,7 @@ app.whenReady().then(async () => {
     ) {
       return { ok: false, message: "Push needs a skill folder and Grok, Codex, Claude, or Cursor." };
     }
+    skillReads.invalidate();
     return pushSkillToVendor({
       dir: record.dir,
       name: typeof record.name === "string" ? record.name : undefined,
@@ -1890,7 +1991,12 @@ app.whenReady().then(async () => {
     });
   });
 
-  ipcMain.handle("drop:list", (_event, paths: unknown) => withPerfCause("drop:list", () => listDropFiles(paths)));
+  ipcMain.handle("drop:list", (_event, paths: unknown) => {
+    const selected = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === "string") : [];
+    const run = selectionQueue.then(() => runDeskJob(deskJobEntry, { type: "selection", paths: selected }));
+    selectionQueue = run.then(() => undefined, () => undefined);
+    return run;
+  });
 
   ipcMain.handle("file:pick", async () => {
     const result = await dialog.showOpenDialog({
@@ -2150,8 +2256,9 @@ app.whenReady().then(async () => {
       typeof raw?.text === "string" ? raw.text : "",
     ),
   );
-  ipcMain.handle("terminal:stop", (_event, sessionId: unknown) => {
-    if (typeof sessionId === "string") terminalHost.stop(sessionId);
+  ipcMain.handle("terminal:stop", (event, sessionId: unknown) => {
+    if (!fromDesk(event) || typeof sessionId !== "string") return { ok: false, message: "Invalid terminal." };
+    return terminalHost.stop(sessionId);
   });
 
   /* ---- browser seat (Piper Chrome grant + background fallback) ----
@@ -2253,13 +2360,13 @@ app.whenReady().then(async () => {
       return { ok: false, message: "Invalid worktree request." };
     }
     const record = raw as Partial<EnsureWorktreeInput>;
-    return ensureManagedWorktree(
+    return sweepGuard.open(() => ensureManagedWorktree(
       {
         sessionId: typeof record.sessionId === "string" ? record.sessionId : "",
         root: typeof record.root === "string" ? record.root : "",
       },
       path.join(app.getPath("userData"), "worktrees"),
-    );
+    )).catch(error => ({ ok: false, message: error instanceof Error ? error.message : "Could not prepare the workspace." }));
   });
 
   /*
@@ -2271,6 +2378,22 @@ app.whenReady().then(async () => {
    * back; the chat already holds its prose, and the renderer merges the two
    * halves with the same function this process does.
    */
+  let searchStop: Int32Array | undefined;
+  let searchQueue = Promise.resolve();
+  ipcMain.handle("transcript:lookup", (event, query: unknown, ids: unknown) => {
+    if (!fromDesk(event)) return null;
+    if (searchStop) Atomics.store(searchStop, 0, 1);
+    if (typeof query !== "string" || !query.trim() || !Array.isArray(ids) ||
+        !ids.length || !ids.every(id => typeof id === "string" && id.length > 0)) return null;
+    const stop = searchStop = new Int32Array(new SharedArrayBuffer(4));
+    const task = searchQueue.then(async () => {
+      if (Atomics.load(stop, 0)) return null;
+      return runDeskJob(deskJobEntry, { type: "older", userData: app.getPath("userData"), ids, query, stop });
+    });
+    searchQueue = task.then(() => {}, () => {});
+    return task;
+  });
+
   ipcMain.handle("transcript:load", (_event, sessionId: unknown) => {
     if (typeof sessionId !== "string" || !sessionId.trim()) return null;
     return withPerfCause("transcript:load", () =>
@@ -2281,6 +2404,7 @@ app.whenReady().then(async () => {
   ipcMain.handle("state:load", () => {
     const load = readStateWithSource();
     const loaded = load.state;
+    sweepGuard.cancel();
     residentDesk = loaded;
     liveSettings = normalizeSettings(loaded.settings);
     liveSettingsLoaded = true;
@@ -2316,7 +2440,7 @@ app.whenReady().then(async () => {
       console.info(`Workhorse skipped the worktree sweep: ${decision.reason}.`);
       mainLog.record("prune:skip", decision.reason);
     } else {
-      scheduleHousekeeping(sessions);
+      scheduleHousekeeping(checkpointSessions(sessions));
     }
 
     /*
@@ -2365,8 +2489,12 @@ app.whenReady().then(async () => {
     // what it sent and ships the whole desk next.
     if (merged.refuse) return { written: false, reset: true };
     state = merged.state;
+    sweepGuard.cancel();
     residentDesk = state;
-    const saved = (state as { sessions?: unknown }).sessions;
+    const pending = (state as { sessions?: unknown }).sessions;
+    const saved = Array.isArray(pending) ? checkpointSessions(pending) : undefined;
+    // A slow write submitted mid-turn must never certify a later completion.
+    const submittedAt = performance.now();
     if ("settings" in state) {
       const nextSettings = normalizeSettings((state as { settings?: unknown }).settings);
       const workshopChanged = JSON.stringify(liveSettings.workshop) !== JSON.stringify(nextSettings.workshop);
@@ -2389,6 +2517,7 @@ app.whenReady().then(async () => {
     // being empty, or superseded before it landed, never becomes its keep list.
     return stateSaves.enqueue(state).then((result) => {
       if (result?.written && Array.isArray(saved)) latestSavedSessions = saved;
+      if (result?.written && saved && saved === latestSavedSessions) lastRuntimeSaveAt = submittedAt;
       return result;
     });
   });
@@ -3159,7 +3288,7 @@ app.whenReady().then(async () => {
   ipcMain.removeHandler("claude:plan-usage");
   ipcMain.handle("claude:plan-usage", async () => {
     try {
-      return (await fetchClaudePlanUsage()) ?? null;
+      return (await claudeMeter.read([])) ?? null;
     } catch {
       return null;
     }
@@ -3167,7 +3296,7 @@ app.whenReady().then(async () => {
   ipcMain.removeHandler("cursor:plan-usage");
   ipcMain.handle("cursor:plan-usage", async () => {
     try {
-      return (await fetchCursorPlanUsage()) ?? null;
+      return (await cursorMeter.read([])) ?? null;
     } catch {
       return null;
     }
@@ -3178,7 +3307,8 @@ app.whenReady().then(async () => {
   ipcMain.handle("cursor:ledger-events", async (_event, raw?: { startDate?: number; endDate?: number }) => {
     try {
       return (
-        (await fetchCursorLedgerEvents({
+        (await runDeskJob(meterEntry, {
+          type: "cursorLedger",
           startDate: typeof raw?.startDate === "number" ? raw.startDate : undefined,
           endDate: typeof raw?.endDate === "number" ? raw.endDate : undefined,
         })) ?? null
@@ -3220,14 +3350,28 @@ app.whenReady().then(async () => {
     }
   });
 
+  const dispatched = (
+    origin: Electron.WebContents, provider: import("../src/lib/types").ProviderId,
+    input: GrokPromptInput | CustomPromptInput,
+  ) => {
+    if (!input.assistantId) return;
+    const receipt: import("../src/lib/turn-receipts").Dispatch = {
+      type: "dispatch", provider, sessionId: input.sessionId, assistantId: input.assistantId,
+      model: input.model, effort: input.effort, mode: input.mode, sandbox: input.sandbox,
+      servers: input.mcpServers?.length ?? 0, contextWindow: "contextWindow" in input ? input.contextWindow : undefined,
+    };
+    sendToDesk(origin, provider + ":event", receipt);
+  };
+
   ipcMain.handle("codex:prompt", async (event, raw: CodexPromptInput) => {
     const input: CodexPromptInput = withCursorMcpHandoff("codex", {
       ...raw,
       cwd: requireSessionCwd(raw.cwd),
     });
+    dispatched(event.sender, "codex", input);
     const result = await codexHost.prompt(input, (payload) => {
       try {
-        sendToDesk(event.sender, "codex:event", payload);
+        sendToDesk(event.sender, "codex:event", input.assistantId ? { ...payload, assistantId: input.assistantId } : payload);
       } catch (error) {
         console.error("workhorse codex event send failed", error);
       }
@@ -3252,10 +3396,11 @@ app.whenReady().then(async () => {
       cwd: requireSessionCwd(raw.cwd),
       unlistedModel: !claudeModelListed(raw.model),
     });
+    dispatched(event.sender, "claude", input);
     return await claudeHost.prompt(input, (payload) => {
       if (payload.type === "vendor-models") rememberVendorModels(app.getPath("userData"), payload.provider, payload.models);
       try {
-        sendToDesk(event.sender, "claude:event", payload);
+        sendToDesk(event.sender, "claude:event", input.assistantId ? { ...payload, assistantId: input.assistantId } : payload);
       } catch (error) {
         console.error("workhorse claude event send failed", error);
       }
@@ -3272,14 +3417,39 @@ app.whenReady().then(async () => {
   ipcMain.handle("cursor:detect-login", () => detectCursorLoginAsync());
   const cursorHost = new CursorSessionHost();
   disposeAtQuit("cursor", () => cursorHost.disposeAll());
+
+  const runtimes = new RuntimeLeases({
+    grok: grokHost, codex: codexHost, claude: claudeHost, cursor: cursorHost,
+  }, () => ({
+    current: residentDesk?.sessions, saved: latestSavedSessions,
+    savedAt: lastRuntimeSaveAt, pending: residentDesk?.pending,
+  }), Date.now, (id, sessionId, pid) => terminalHost.retryStop(id, sessionId, pid));
+  const sweep = setInterval(() => {
+    void runtimes.sweep().then(results => {
+      if (results.length) mainLog.record("runtime:idle", `released=${results.filter(r => r.ok).length} attempted=${results.length}`);
+    }).catch(() => mainLog.record("runtime:idle", "idle check failed"));
+  }, 15_000);
+  sweep.unref();
+  disposeAtQuit("runtime-sweep", () => clearInterval(sweep));
+  ipcMain.handle("runtime:snapshot", (event, measure: unknown) => {
+    if (!fromDesk(event)) throw new Error("Runtime activity is available only in the desk.");
+    return runtimes.snapshot(measure === true);
+  });
+  ipcMain.handle("runtime:action", (event, id: unknown, action: RuntimeAction) => {
+    if (!fromDesk(event) || typeof id !== "string" || !["pin", "unpin", "release", "retry"].includes(action)) {
+      return { ok: false, message: "Invalid runtime request." };
+    }
+    return runtimes.act(id, action);
+  });
   ipcMain.handle("cursor:prompt", async (event, raw: CursorPromptInput) => {
     const input: CursorPromptInput = {
       ...raw,
       cwd: requireSessionCwd(raw.cwd),
     };
+    dispatched(event.sender, "cursor", input);
     const result = await cursorHost.prompt(input, (payload) => {
       try {
-        sendToDesk(event.sender, "cursor:event", payload);
+        sendToDesk(event.sender, "cursor:event", input.assistantId ? { ...payload, assistantId: input.assistantId } : payload);
       } catch (error) {
         console.error("workhorse cursor event send failed", error);
       }
@@ -3326,9 +3496,10 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("custom:prompt", async (event, raw: CustomPromptInput) => {
     const input = withCursorMcpHandoff("custom", { ...raw, cwd: requireSessionCwd(raw.cwd), config: customConfigForPrompt(raw) });
+    dispatched(event.sender, "custom", input);
     const result = await customHost.prompt(input, (payload) => {
       try {
-        sendToDesk(event.sender, "custom:event", payload);
+        sendToDesk(event.sender, "custom:event", input.assistantId ? { ...payload, assistantId: input.assistantId } : payload);
       } catch (error) {
         console.error("workhorse custom event send failed", error);
       }
@@ -3348,9 +3519,11 @@ app.whenReady().then(async () => {
       ...raw,
       cwd: requireSessionCwd(raw.cwd),
     });
+    dispatched(event.sender, "grok", input);
     const result = await grokHost.prompt(input, (payload) => {
       try {
-        sendToDesk(event.sender, "grok:event", payload);
+        // The session survives Steer. Bind each callback to the prompt that owns it.
+        sendToDesk(event.sender, "grok:event", input.assistantId ? { ...payload, assistantId: input.assistantId } : payload);
       } catch (error) {
         console.error("workhorse grok event send failed", error);
       }
@@ -3390,14 +3563,9 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.handle("grok:context-window", async (_event, sessionId: string, tokens: number) => {
-    if (typeof sessionId !== "string" || !sessionId.trim()) return false;
-    if (typeof tokens !== "number" || !Number.isFinite(tokens)) return false;
-    try {
-      return await grokHost.preferContextWindow(sessionId, tokens);
-    } catch {
-      return false;
-    }
+  ipcMain.handle("grok:context-window", (_event, sessionId: string, tokens: number, model?: string) => {
+    if (typeof sessionId !== "string" || !sessionId.trim() || !Number.isFinite(tokens)) return { status: "rejected" };
+    return grokHost.preferContextWindow(sessionId, tokens, model);
   });
 
   ipcMain.handle("grok:fork", async (event, raw: GrokPromptInput) => {
@@ -3434,7 +3602,7 @@ app.whenReady().then(async () => {
   });
 
   debugStartup("creating window");
-  createWindow();
+  bootStep("window", createWindow);
   setDockIcon();
 
   app.on("activate", () => {
@@ -3469,6 +3637,7 @@ app.whenReady().then(async () => {
  */
 const QUIT_DRAIN_MS = 5_000;
 let quitDrained = false;
+let draining = false;
 
 /**
  * `state:save` returns as soon as the write is *queued*, not written. Quitting
@@ -3482,6 +3651,9 @@ let quitDrained = false;
  */
 async function drainStateForQuit(): Promise<void> {
   const started = Date.now();
+  // Drain alongside the save. One budget for all trees, including tools
+  // outside a vendor host and releases already underway.
+  const processDrain = drainProcessStops(QUIT_DRAIN_MS);
   let timer: NodeJS.Timeout | undefined;
   try {
     await Promise.race([
@@ -3499,17 +3671,22 @@ async function drainStateForQuit(): Promise<void> {
   } catch {
     /* nothing left to do about it at quit */
   }
-  mainLog.record("shutdown", `reason=quit drained_ms=${drained} timed_out=${drained >= QUIT_DRAIN_MS}`);
+  const unconfirmed = await processDrain;
+  mainLog.record("shutdown", `reason=quit drained_ms=${drained} timed_out=${drained >= QUIT_DRAIN_MS} unconfirmed_groups=${unconfirmed}`);
 }
 
 app.on("before-quit", (event) => {
-  // The drain calls `app.quit()` again, so this handler runs twice. Everything
-  // below it disposes something once; the second pass has to fall straight
-  // through, and so does a second Cmd-Q while the first drain is still going.
+  // A second quit request during the drain must not bypass the budget.
+  if (draining) {
+    event.preventDefault();
+    return;
+  }
   if (quitDrained) return;
   quitDrained = true;
+  sweepGuard.cancel();
   stopMacDictation();
   learningCloser?.pause();
+  beginProcessShutdown();
   learningCloser?.close();
   // Every host that registered itself, in the order it was built. One that
   // throws must not keep the rest of them open.
@@ -3528,12 +3705,16 @@ app.on("before-quit", (event) => {
    * whatever the disposals left running is taken here by its group.
    */
   const stopped = stopTrackedProcessGroups();
-  if (stopped) mainLog.record("proc:reaped", `quit groups=${stopped}`);
+  if (stopped) mainLog.record("proc:stopping", `quit groups=${stopped}`);
   // After the disposals, so Lane 0's guard keeps every one of them behind the
   // second-pass return, and once per quit rather than once per handler run.
   mainLog.record("before-quit", memoryDetail());
   event.preventDefault();
-  void drainStateForQuit().finally(() => app.quit());
+  draining = true;
+  void drainStateForQuit().finally(() => {
+    draining = false;
+    app.quit();
+  });
 });
 
 app.on("will-quit", () => {

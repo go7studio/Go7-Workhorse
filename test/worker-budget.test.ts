@@ -20,6 +20,7 @@ import {
   CACHE_BILLED_RATIO,
   DEFAULT_WORKER_TOKEN_BUDGET,
 } from "../src/lib/worker-budget";
+import { finalizeTurnUsage } from "../src/lib/usage";
 import { lineupJoinPrompt } from "../src/lib/lineup";
 import { isParentTakeoverTool } from "../src/lib/project-edits";
 import {
@@ -402,8 +403,27 @@ test("two usage reports that land before a render both reach the meter", () => {
   const store = readFileSync(path.join(ROOT, "src", "lib", "store.tsx"), "utf8");
   assert.match(
     store,
-    /setState\(\(current\) => \(\{ \.\.\.current, sessions: bookWorkerUsage\(current\.sessions, event\.sessionId, event\) \}\)\)/,
+    /bookWorkerUsage\(current\.sessions, draft\.sessionId,/,
     "the store books the report against the committed run, inside the updater",
   );
+  assert.doesNotMatch(store, /bookWorkerUsage\(current\.sessions, event\.sessionId/);
+  assert.equal(store.match(/\?\.\[0\]\?\.workerRunId/g)?.length, 3, "success, failure and interrupted turn settle the owner's meter");
   assert.doesNotMatch(store, /applyWorkerBudgetUsage\(liveSession\.agentRun, event\)/);
+});
+
+test("a worker books a settled bill once, without subtracting cached tokens twice", () => {
+  const worker = { id: "worker", agentRun: { runId: "current", outputTokensTotal: 0, cacheTokensTotal: 0, budgetBaseline: undefined as number | undefined } };
+  const request = { provider: "grok", model: "grok-4.7", inputTokens: 14000, outputTokens: 807, cacheReadTokens: 8192, source: "request" } as const;
+  const turn = { ...request, source: "turn" } as const;
+  const bill = finalizeTurnUsage([request, turn, { ...turn }]);
+  const meter = { ...bill, freshInputTokens: bill.inputTokens };
+  assert.equal(bookWorkerUsage([worker], "worker", meter, "previous")[0], worker);
+  const once = bookWorkerUsage([worker], "worker", meter, "current");
+  assert.equal(once[0]?.agentRun.outputTokensTotal, 807);
+  assert.equal(once[0]?.agentRun.cacheTokensTotal, 8192);
+  assert.equal(once[0]?.agentRun.budgetBaseline, 14000);
+  const twoCalls = finalizeTurnUsage([request, { ...request }]);
+  const next = bookWorkerUsage(once, "worker", { ...twoCalls, freshInputTokens: twoCalls.inputTokens }, "current");
+  assert.equal(next[0]?.agentRun.outputTokensTotal, 2421);
+  assert.equal(next[0]?.agentRun.cacheTokensTotal, 24576);
 });

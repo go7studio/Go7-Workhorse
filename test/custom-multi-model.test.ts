@@ -200,9 +200,12 @@ test("the provider's list is read, and a bad one cannot poison the bot", () => {
 test("discovery offers; only the owner approves", () => {
   const store = read("src/lib/store.tsx");
   // The probe writes what the provider listed to `discovered`, never to `models`.
-  assert.match(store, /const discovered = normalizeCustomModelList\(listed\)/);
+  assert.match(store, /await checkCustomConnection/);
+  const probe = read("src/lib/custom-bots.ts");
+  assert.match(probe, /const discovered = normalizeCustomModelList\(listed\)/);
   assert.doesNotMatch(store, /const models = normalizeCustomModelList\(listed\)/);
-  assert.match(store, /tick the ones you want/);
+  assert.doesNotMatch(probe, /const models = normalizeCustomModelList\(listed\)/);
+  assert.match(probe, /tick the ones you want/);
 
   const form = read("src/ui/BotForm.tsx");
   assert.match(form, /value\.discovered/);

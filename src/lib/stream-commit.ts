@@ -119,3 +119,24 @@ export function applyStreamQueues(input: {
 
   return { sessions, chunkQueue, chunkTextModes, thoughtQueue, thoughtTextModes, changed };
 }
+
+/** Detach before changing the owner. React may run or replay the send updater
+ * after the next prompt has already started streaming. */
+export function takeTurnTail(id: string, assistantId: string | undefined, queues: Omit<StreamQueueDrain, "sessions" | "changed">) {
+  const chunk = queues.chunkQueue[id];
+  const mode = queues.chunkTextModes[id];
+  const thought = queues.thoughtQueue[id];
+  const thoughtMode = queues.thoughtTextModes[id];
+  delete queues.chunkQueue[id];
+  delete queues.chunkTextModes[id];
+  delete queues.thoughtQueue[id];
+  delete queues.thoughtTextModes[id];
+  return (session: Session) => {
+    if (!assistantId || session.id !== id || (!chunk && !thought)) return session.messages;
+    return applyStreamQueues({
+      sessions: [session], assistantIdFor: () => assistantId,
+      chunkQueue: { [id]: chunk }, chunkTextModes: { [id]: mode },
+      thoughtQueue: { [id]: thought }, thoughtTextModes: { [id]: thoughtMode },
+    }).sessions[0].messages;
+  };
+}

@@ -1,3 +1,4 @@
+import { enqueueSession } from "./session-queue";
 import type { ChatImage, CrewMode, EffortLevel, McpServerConfig, PermissionGrant, PermissionMode, SandboxProfile, SessionSecurityPolicy } from "../src/lib/types";
 import { buildPolicyContext } from "../src/lib/context-preface";
 import { isDeskNoticeText } from "../src/lib/custom-history";
@@ -40,6 +41,7 @@ import { McpToolBridge } from "./mcp-tool-bridge";
 import { restrictMcpServersToTools } from "../src/lib/mcp-servers";
 
 export type CustomPromptInput = {
+  assistantId?: string;
   sessionId: string;
   projectId?: string;
   text: string;
@@ -420,7 +422,7 @@ function positiveLimit(value: number | undefined, fallback: number): number {
 
 /** Custom HTTP has no session_info / generated_title. Models rename via workhorse_rename_chat. */
 export class CustomSessionHost {
-  private tails = new Map<string, Promise<unknown>>();
+  private readonly tails = new Map<string, Promise<void>>();
   private aborts = new Map<string, AbortController>();
   /**
    * Open permission cards, each with the chat it belongs to. One host serves
@@ -470,19 +472,7 @@ export class CustomSessionHost {
   }
 
   async prompt(input: CustomPromptInput, emit: GrokEventSink): Promise<GrokPromptResult> {
-    const previous = this.tails.get(input.sessionId) ?? Promise.resolve();
-    const run = previous.then(
-      () => this.promptUnlocked(input, emit),
-      () => this.promptUnlocked(input, emit),
-    );
-    this.tails.set(
-      input.sessionId,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return run;
+    return enqueueSession(this.tails, input.sessionId, () => this.promptUnlocked(input, emit));
   }
 
   private async promptUnlocked(input: CustomPromptInput, emit: GrokEventSink): Promise<GrokPromptResult> {
@@ -587,7 +577,6 @@ export class CustomSessionHost {
     let unfulfilledContinuations = 0;
     let previousContinuation = "";
     let malformedToolRetries = 0;
-    let streamTimeoutRetries = 0;
     let contextOverflowRetries = 0;
     let safetyPause: SafetyPause | null = null;
     // Every HTTP call in the tool loop is its own bill, and goes out on its own
@@ -702,27 +691,9 @@ export class CustomSessionHost {
             messages = compactCustomTurnTranscript(messages, baseMessageCount, this.safety.maxTranscriptChars);
             continue;
           }
-          if (isStreamIdleTimeoutError(error) && streamTimeoutRetries < 1) {
-            streamTimeoutRetries += 1;
-            emit({
-              type: "thought",
-              sessionId: input.sessionId,
-              text: `\nModel stream timed out (${msg}); retrying once…`,
-              textMode: "delta",
-            });
-            messages = [
-              ...messages,
-              ...(roundText.trim() || roundThought.trim()
-                ? [{ role: "assistant" as const, text: roundText.trim() || "(timed-out turn)", ...(roundThought.trim() ? { reasoning: roundThought.trim() } : {}) }]
-                : []),
-              {
-                role: "user" as const,
-                text: `The previous model stream timed out before finishing (${msg}). Continue cleanly — if you were writing a very large file in one tool call, split it into smaller write_file/edit_file steps.`,
-              },
-            ];
-            messages = compactCustomTurnTranscript(messages, baseMessageCount, this.safety.maxTranscriptChars);
-            continue;
-          }
+          // A lost transport can leave a billable turn or a tool running on
+          // the server. Never manufacture a follow-up prompt for a timeout.
+          if (isStreamIdleTimeoutError(error) || (error instanceof Error && error.name === "ProgressTimeoutError")) throw error;
           if (isContextLengthError(error) && contextOverflowRetries < 2) {
             contextOverflowRetries += 1;
             const shrunk = shrinkMessagesForContextRetry(messages, baseMessageCount, contextOverflowRetries);
@@ -741,7 +712,6 @@ export class CustomSessionHost {
           throw error;
         }
         malformedToolRetries = 0;
-        streamTimeoutRetries = 0;
         contextOverflowRetries = 0;
         if (!emittedRoundText && result.text) {
           text = text ? `${text}\n\n${result.text.trimStart()}` : result.text;

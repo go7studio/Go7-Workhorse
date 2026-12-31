@@ -1,3 +1,4 @@
+import { useDelivery } from "../lib/permission-delivery";
 import { modeLabel, sandboxLabel } from "../lib/commands";
 import { permissionCardSubject } from "../lib/orchestration-ui";
 import { describeElevation } from "../lib/permissions";
@@ -18,6 +19,8 @@ export function PermissionCard() {
     answerPermission,
     selectSession,
   } = useStoreSelector(selectPermissionBarDesk, samePermissionBarDesk);
+  const delivery = useDelivery(request);
+  const sending = delivery === "sending";
   if (!request) return null;
   const provider = providerById(request.provider);
   const stock = request.provider !== "custom" ? settings.llms[request.provider] : undefined;
@@ -62,25 +65,27 @@ export function PermissionCard() {
         ) : null}
         <strong>{elevate ? `${subject.who} needs more access` : `${subject.who} wants to ${action}`}</strong>
         {detail ? <span className="permission-detail">{detail}</span> : null}
+        {sending && <span role="status">Sending decision…</span>}
+        {delivery === "failed" && <span role="alert">Couldn’t confirm delivery. Choose again to retry.</span>}
         <div className="actions">
           {canOpenWorker ? (
             <button className="tiny permission-jump" type="button" onClick={() => selectSession(request.sessionId)}>
               Open worker
             </button>
           ) : null}
-          <button className="tiny deny" type="button" onClick={() => answerPermission(request.id, "deny")}>
+          <button className="tiny deny" type="button" disabled={sending} onClick={() => answerPermission(request.id, "deny")}>
             Deny
           </button>
           {elevate ? (
-            <button className="primary" type="button" onClick={() => answerPermission(request.id, "session")}>
+            <button className="primary" type="button" disabled={sending} onClick={() => answerPermission(request.id, "session")}>
               {nextMode && nextBox ? `Elevate to ${nextMode} · ${nextBox}` : "Elevate"}
             </button>
           ) : (
             <>
-              <button className="ghost" type="button" onClick={() => answerPermission(request.id, "once")}>
+              <button className="ghost" type="button" disabled={sending} onClick={() => answerPermission(request.id, "once")}>
                 Allow once
               </button>
-              <button className="primary" type="button" onClick={() => answerPermission(request.id, "session")}>
+              <button className="primary" type="button" disabled={sending} onClick={() => answerPermission(request.id, "session")}>
                 Allow for session
               </button>
             </>

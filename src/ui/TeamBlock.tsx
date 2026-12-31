@@ -32,6 +32,12 @@ function money(value: number): string {
  * the teammates, the inbox owner, and the project's usage across every seat.
  */
 export function TeamBlock({ project }: { project: Project }) {
+  // A late share response, pending handoff or Leave confirmation belongs to
+  // the original project, even while the same project panel stays open.
+  return <ProjectTeam key={project.id} project={project} />;
+}
+
+function ProjectTeam({ project }: { project: Project }) {
   const { team, localCompute, workshopPacks } = useStoreSelector(selectTeamBlockDesk, sameTeamBlockDesk);
   const snap = team.snapshots[project.id];
   const [note, setNote] = useState("");
@@ -165,7 +171,7 @@ export function TeamBlock({ project }: { project: Project }) {
                 </option>
               ))}
             </select>
-            <button className="tiny" type="button" disabled={!handTo} onClick={() => void team.handInbox(project.id, handTo).then(say)}>
+            <button className="tiny" type="button" disabled={!others.includes(handTo)} onClick={() => void team.handInbox(project.id, handTo).then(say)}>
               Hand over
             </button>
           </>

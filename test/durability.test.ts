@@ -90,9 +90,13 @@ test("state:load routes the sweep through that decision and logs the skip", () =
   );
   const scheduled = main.indexOf("function scheduleHousekeeping");
   // The call may pass options (the resumable set); the rule is where it sits.
-  const pruneCall = main.indexOf("pruneOrphanWorktrees(root, keep");
-  assert.ok(scheduled > 0 && pruneCall > scheduled, "the only prune call must be the one the timer reaches");
-  assert.equal(main.split("pruneOrphanWorktrees(").length - 1, 1, "exactly one call site, and the timer owns it");
+  const worker = fs.readFileSync(new URL("../electron/desk-jobs.ts", import.meta.url), "utf8");
+  const submit = main.indexOf('type: "maintenance", userData, keep, resumable, stop');
+  assert.ok(scheduled > 0 && submit > scheduled);
+  assert.equal(main.split('type: "maintenance"').length - 1, 1);
+  assert.doesNotMatch(main, /pruneOrphanWorktrees\(/);
+  assert.match(worker, /pruneOrphanWorktrees\(root, keep, [\s\S]*?cleanOnly: true/);
+  assert.equal(worker.split("pruneOrphanWorktrees(").length - 1, 1);
   assert.match(main, /const load = readStateWithSource\(\)/, "the handler must read the source, not just the state");
 });
 
@@ -151,10 +155,13 @@ test("quit waits for the save chain, bounded, and flushes the file", () => {
   assert.match(main, /event\.preventDefault\(\)/, "quit has to be held open or the wait is theatre");
   assert.match(
     main,
-    /if \(quitDrained\) return;\s*\n\s*quitDrained = true;\s*\n\s*stopMacDictation\(\);\s*\n\s*learningCloser\?\.pause\(\)/,
+    /if \(quitDrained\) return;\s*\n\s*quitDrained = true;\s*sweepGuard\.cancel\(\);\s*stopMacDictation\(\);\s*\n\s*learningCloser\?\.pause\(\)/,
     "the drain quits again, so every disposal below must be behind the guard",
   );
-  assert.match(main, /void drainStateForQuit\(\)\.finally\(\(\) => app\.quit\(\)\)/);
+  assert.match(main, /if \(draining\) \{\s*event\.preventDefault\(\);\s*return;/);
+  assert.match(main, /void drainStateForQuit\(\)\.finally\(\(\) => \{\s*draining = false;\s*app\.quit\(\);/);
+  assert.match(main, /const processDrain = drainProcessStops\(QUIT_DRAIN_MS\)/);
+  assert.match(main, /await processDrain/);
   assert.match(main, /await Promise\.race\(\[\s*\n\s*stateSaves\.idle\(\)/, "the queue is the thing being waited on");
   assert.match(main, /setTimeout\(resolve, QUIT_DRAIN_MS\)/, "a save that will not finish must not hold the desk open");
   assert.match(main, /await syncFileInPlace\(statePath\(\)\)/, "the last save before a quit is a hot save; nothing else will flush it");
@@ -263,7 +270,7 @@ test("startup hygiene runs only once this process holds the single-instance lock
     lock < sweep,
     "sweeping first lets a second launch delete the first desk's in-flight replacement file",
   );
-  assert.match(main, /if \(isPrimaryInstance && !isMcpHelper\) \{\s*\n\s*try \{\s*\n\s*const swept = sweepStaleUserData/);
+  assert.match(main, /if \(isPrimaryInstance && !isMcpHelper\) \{\s*\n\s*try \{\s*\n\s*const swept = bootStep\("cache", \(\) => sweepStaleUserData/);
 });
 
 /* ----------------------------------------------------------------- item 10 */

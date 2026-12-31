@@ -114,7 +114,9 @@ test("hot state saves skip fsync so an 11MB desk does not stall the UI", async (
   assert.match(main, /sweepStaleUserData/);
   assert.match(main, /offloadStateAttachments/);
   assert.match(main, /disk-cache-size/);
-  assert.match(main, /pruneOrphanWorktrees/);
+  assert.match(main, /runDeskJob\(deskJobEntry, \{\s*type: "maintenance"/);
+  const jobs = fs.readFileSync(path.join(root, "electron", "desk-jobs.ts"), "utf8");
+  assert.match(jobs, /pruneOrphanWorktrees\(root, keep,/);
 });
 
 test("hot state saves can skip rotating multi-megabyte backups", () => {

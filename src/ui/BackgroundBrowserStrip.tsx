@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useElapsedClock } from "./useElapsedClock";
+import { useState } from "react";
 import {
   backgroundBrowserElapsedMs,
   backgroundBrowserStatusLabel,
@@ -7,6 +8,28 @@ import {
 } from "../lib/background-browser";
 import { formatWorked } from "../lib/turns";
 
+export function BrowserStopButton({ session, onStop }: {
+  session: BackgroundBrowserSession;
+  onStop: (id: string) => Promise<boolean> | undefined;
+}) {
+  const [state, setState] = useState<"ready" | "pending" | "failed">("ready");
+  const stop = async () => {
+    setState("pending");
+    try {
+      setState(await onStop(session.id) ? "ready" : "failed");
+    } catch {
+      setState("failed");
+    }
+  };
+  return <>
+    <button className="tiny" type="button" aria-label={`Stop ${session.name || "background browser"}`}
+      disabled={state === "pending"} onClick={() => void stop()}>
+      {state === "pending" ? "Stopping…" : "Stop"}
+    </button>
+    {state === "failed" && <span role="status">Could not confirm Stop. Try again.</span>}
+  </>;
+}
+
 function BrowserRow({
   session,
   now,
@@ -14,7 +37,7 @@ function BrowserRow({
 }: {
   session: BackgroundBrowserSession;
   now: number;
-  onStop?: (id: string) => void;
+  onStop?: (id: string) => Promise<boolean> | undefined;
 }) {
   const elapsed = formatWorked(backgroundBrowserElapsedMs(session, now));
   const status = backgroundBrowserStatusLabel(session.status);
@@ -37,14 +60,7 @@ function BrowserRow({
         {status ? ` · ${status}` : ""}
       </span>
       {live && onStop ? (
-        <button
-          className="tiny"
-          type="button"
-          aria-label={`Stop ${session.name}`}
-          onClick={() => onStop(session.id)}
-        >
-          Stop
-        </button>
+        <BrowserStopButton session={session} onStop={onStop} />
       ) : null}
     </div>
   );
@@ -56,16 +72,11 @@ export function BackgroundBrowserStrip({
   onStop,
 }: {
   sessions?: BackgroundBrowserSession[];
-  onStop?: (id: string) => void;
+  onStop?: (id: string) => Promise<boolean> | undefined;
 }) {
   const visible = visibleBackgroundBrowsers(sessions);
   const live = visible.some((item) => item.status === "running");
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!live) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [live]);
+  const now = useElapsedClock(live);
   if (visible.length === 0) return null;
   return (
     <div className="vendor-tasks" role="region" aria-label="Background browser">

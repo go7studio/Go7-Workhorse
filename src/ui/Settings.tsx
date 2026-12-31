@@ -992,6 +992,7 @@ function OfferedModels({ bot }: { bot: import("../lib/types").CustomBot }) {
   const [query, setQuery] = useState("");
   const [approvedOnly, setApprovedOnly] = useState(false);
   const { id: botId, baseUrl } = bot;
+  const { refreshVendorModels } = store;
   // A bot that is off is off. Opening its editor must not reach its host or
   // spend its key, so the section reads back what it already offers and asks
   // nothing. Turning the bot on is what asks.
@@ -1013,7 +1014,7 @@ function OfferedModels({ bot }: { bot: import("../lib/types").CustomBot }) {
         setCatalog(next);
         // A window the host published beats the one saved on the bot, and the
         // chat picker reads it from the desk catalog rather than from here.
-        if (next) store.refreshVendorModels();
+        if (next) refreshVendorModels();
       })
       .catch(() => {
         if (alive) setCatalog(null);
@@ -1021,7 +1022,7 @@ function OfferedModels({ bot }: { bot: import("../lib/types").CustomBot }) {
     return () => {
       alive = false;
     };
-  }, [botId, baseUrl, live, store]);
+  }, [botId, baseUrl, bot.api, bot.apiKey, bot.credentialId, live, refreshVendorModels]);
 
   const primary = bot.model.trim();
   const approved = new Set(bot.models ?? []);
@@ -1194,6 +1195,7 @@ function CustomBotDetail({
   const bot = store.settings.customBots.find((item) => item.id === botId);
   const [probeNote, setProbeNote] = useState("");
   const [probing, setProbing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   if (!bot) return null;
   const live = customBotEnabled(bot);
   return (
@@ -1208,12 +1210,14 @@ function CustomBotDetail({
             className="tiny"
             type="button"
             onClick={() => {
+              if (!confirmDelete) { setConfirmDelete(true); return; }
               store.deleteCustomBot(bot.id);
               onGone();
             }}
           >
-            Delete
+            {confirmDelete ? "Delete bot for good" : "Delete"}
           </button>
+          {confirmDelete && <button type="button" className="tiny" onClick={() => setConfirmDelete(false)}>Cancel</button>}
         </div>
       </div>
 
@@ -1279,10 +1283,10 @@ function CustomBotDetail({
           disabled={probing}
           onClick={() => {
             setProbing(true);
-            void store.probeCustomBot(bot.id).then((result) => {
-              setProbeNote(result.message);
-              setProbing(false);
-            });
+            void store.probeCustomBot(bot.id).then(
+              result => setProbeNote(result.message),
+              () => setProbeNote("Could not test the connection. Try again."),
+            ).finally(() => setProbing(false));
           }}
         >
           Test API

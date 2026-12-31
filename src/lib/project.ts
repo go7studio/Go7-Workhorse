@@ -90,8 +90,8 @@ export function uniqueFolders(folderPaths: string[]): LinkedFolder[] {
   const folders: LinkedFolder[] = [];
   for (const raw of folderPaths) {
     const path = raw.trim();
-    if (!path || seen.has(path)) continue;
-    seen.add(path);
+    if (!path || seen.has(folderKey(path))) continue;
+    seen.add(folderKey(path));
     folders.push(folderFromPath(path));
   }
   return folders;
@@ -100,11 +100,11 @@ export function uniqueFolders(folderPaths: string[]): LinkedFolder[] {
 /** Keep existing folder ids; append a new path only if it is not already linked. */
 export function appendProjectFolder(folders: LinkedFolder[], folderPath: string, bookmark?: string): LinkedFolder[] {
   const next = folderPath.trim();
-  if (!next || folders.some((item) => item.path === next)) return folders;
+  if (!next || folders.some((item) => folderKey(item.path) === folderKey(next))) return folders;
   return [...folders, folderFromPath(next, bookmark)];
 }
 
-/** Project folders plus extra folders linked on a chat. First live path is cwd. */
+/** Project folders plus extra folders linked on a chat. */
 export function combinedFolders(
   project: Pick<Project, "folders"> | undefined,
   extra?: LinkedFolder[],
@@ -113,8 +113,8 @@ export function combinedFolders(
   const folders: LinkedFolder[] = [];
   for (const folder of [...(project?.folders ?? []), ...(extra ?? [])]) {
     const path = folder.path.trim();
-    if (!path || seen.has(path)) continue;
-    seen.add(path);
+    if (!path || seen.has(folderKey(path))) continue;
+    seen.add(folderKey(path));
     folders.push(folder);
   }
   return folders;
@@ -180,6 +180,16 @@ export function projectFolderPaths(
   if (!folderExists) return paths;
   const live = paths.filter((path) => folderExists(path));
   return live.length > 0 ? live : paths;
+}
+
+/** Context only. Attaching a folder must not change cwd or grant new tool roots. */
+export function chatContextFolders(
+  project: Pick<Project, "folders"> | undefined,
+  session: Pick<import("./types").Session, "folders" | "parentId" | "agentRun">,
+  exists: (path: string) => boolean,
+): string[] {
+  const extra = !session.parentId && !session.agentRun ? session.folders?.filter(item => exists(item.path)) : undefined;
+  return projectFolderPaths({ folders: combinedFolders(project, extra) }, exists);
 }
 
 export function folderSummary(project: Project): string {
@@ -280,7 +290,7 @@ export function findProjectByQuery<T extends { id: string; name: string; archive
   );
 }
 
-function folderKey(value: string): string {
+export function folderKey(value: string): string {
   const normalized = value.trim().replace(/\\/g, "/").replace(/\/+$/, "");
   return /^[a-z]:\//i.test(normalized) ? normalized.toLowerCase() : normalized;
 }

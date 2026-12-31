@@ -148,3 +148,12 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Pause only repeating decoration. Keep transitions with completion handlers live. */
+:root[data-desk-hidden] :is(
+  .live-pill i, .dots i, .dot.pulse, .dot.needs-you,
+  .horse-status, .horse-cube, .sidebar-update-icon,
+  .profile-horse-blob, .setup-tide-wave, .setup-tide-glint
+) {
+  animation-play-state: paused;
+}

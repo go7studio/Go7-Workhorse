@@ -221,7 +221,7 @@ test("mac-dictation.swift and Composer upgrade macOS dictation with SpeechAnalyz
   assert.match(composer, /event\.type === "partial" \|\| event\.type === "final"[\s\S]{0,80}if \(!event\.text\.trim\(\)\) return;/);
 });
 
-test("closeBrowser closes all browser tabs and workshop, and SessionPane header toggles it", () => {
+test("closeBrowser closes all browser tabs and workshop, and the header hides the pane independently", () => {
   closeBrowser();
   const closed: string[] = [];
   const unsubscribe = subscribeBrowserClose((id) => closed.push(id));
@@ -239,8 +239,7 @@ test("closeBrowser closes all browser tabs and workshop, and SessionPane header 
   assert.deepEqual(closed, ["start", "review"]);
 
   const sessionPane = fs.readFileSync(path.join(ROOT, "src", "ui", "SessionPane.tsx"), "utf8");
-  assert.match(sessionPane, /const browserOpen = browser\.pages\.length > 0 \|\| browser\.workshop;/);
-  assert.match(sessionPane, /const toggleBrowser = \(\) => \{\s*if \(browserOpen\) closeBrowser\(\);\s*else openBrowser\(\);\s*\};/);
-  assert.match(sessionPane, /title=\{browserOpen \? "Close the browser" : "Open the browser"\}/);
-  assert.match(sessionPane, /onClick=\{toggleBrowser\}/);
+  assert.match(sessionPane, /const browserOpen = browser\.open;/);
+  assert.match(sessionPane, /title=\{browserOpen \? "Hide the browser" : browser\.hidden \? "Show the browser" : "Open the browser"\}/);
+  assert.match(sessionPane, /onClick=\{pressHeaderBrowser\}/);
 });

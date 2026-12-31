@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 type GrokPromptBridgeInput = {
+  assistantId?: string;
   sessionId: string;
   projectId?: string;
   text: string;
@@ -25,7 +26,11 @@ type GrokPromptBridgeInput = {
   spawnNames?: string[];
 };
 
-type GrokBridgeEvent =
+type GrokBridgeEvent = GrokEventPayload & { assistantId?: string };
+
+type GrokEventPayload =
+  | import("./lib/turn-receipts").Dispatch
+  | { type: "context-ack"; sessionId: string; model: string; requested: number; effective?: number }
   | { type: "chunk"; sessionId: string; text: string; textMode?: "delta" }
   | { type: "thought"; sessionId: string; text: string; textMode?: "delta" }
   | { type: "done"; sessionId: string; stopReason?: string }
@@ -149,20 +154,7 @@ type WorkhorseBridge = {
   mediaWave?: (filePath: string) => Promise<Array<{ label: string; peaks: number[] }>>;
   onMediaOpen?: (handler: (filePath: string) => void) => () => void;
   pathForFile: (file: File) => string;
-  listDropFiles: (paths: string[]) => Promise<
-    {
-      name: string;
-      mimeType: string;
-      kind: import("./lib/types").AttachmentKind;
-      text?: string;
-      data?: string;
-      sourcePath?: string;
-      size?: number;
-      folder?: string;
-      folderPath?: string;
-      directory?: boolean;
-    }[]
-  >;
+  listDropFiles: (paths: string[]) => Promise<ReturnType<typeof import("../electron/drop-files").listDropBatch>>;
   revealProject: (folder: string) => Promise<void>;
   missingFolders: (folders: string[]) => Promise<string[]>;
   openExternal?: (href: string) => Promise<boolean>;
@@ -196,9 +188,11 @@ type WorkhorseBridge = {
   folderLeft?: (sessionId: string) => Promise<import("../electron/worktree-host").FolderLeft>;
   worktreesReport?: () => Promise<import("../electron/worktree-host").WorktreeSweepReport | null>;
   revealWorktrees?: () => Promise<void>;
-  terminalStart?: (sessionId: string, cwd: string) => Promise<{ ok: boolean; message?: string }>;
+  terminalStart?: (sessionId: string, cwd: string) => Promise<{ ok: boolean; message?: string; retryStop?: boolean }>;
   terminalWrite?: (sessionId: string, text: string) => Promise<{ ok: boolean; message?: string }>;
-  terminalStop?: (sessionId: string) => Promise<void>;
+  terminalStop?: (sessionId: string) => Promise<import("../electron/owned-process").StopResult>;
+  runtimeSnapshot?: (measure?: boolean) => Promise<import("../electron/runtime-leases").RuntimeSnapshot>;
+  runtimeAction?: (id: string, action: import("../electron/runtime-leases").RuntimeAction) => Promise<import("../electron/owned-process").StopResult>;
   onTerminalEvent?: (handler: (event: import("../electron/terminal-host").TerminalEvent) => void) => () => void;
   backgroundBrowserSetChromeAccess?: (
     sessionId: string,
@@ -242,6 +236,7 @@ type WorkhorseBridge = {
   /** One routing:decision line in main.log. Optional, like every other bridge method. */
   recordRoutingDecision?: (detail: string) => Promise<void>;
   /** Optional, like every other bridge method: an older shell simply shows the prose. */
+  searchOlder?: (query: string, ids: string[]) => Promise<import("./lib/older-search").OlderResults | null>;
   loadTranscript?: (sessionId: string) => Promise<import("./lib/transcript-sidecar").TranscriptSidecar | null>;
   saveComposerDrafts?: (drafts: Record<string, { text?: string; images?: import("./lib/types").ChatImage[] }>) => Promise<void>;
   syncJobs?: (sessions: import("./lib/types").Session[]) => Promise<import("../electron/job-engine").DurableJobEvent[]>;
@@ -325,6 +320,7 @@ type WorkhorseBridge = {
   ) => Promise<import("../electron/custom-http").CustomModelTestResult>;
   customAnswerPermission: (requestId: string, answer: import("./lib/permissions").PermissionAnswer) => Promise<boolean>;
   customPrompt: (input: {
+    assistantId?: string;
     sessionId: string;
     projectId?: string;
     text: string;
@@ -390,7 +386,7 @@ type WorkhorseBridge = {
     tokensAfter?: number;
   }>;
   grokSessionInfo: (sessionId: string) => Promise<import("./lib/context-stats").ChatContextStats | null>;
-  grokContextWindow: (sessionId: string, tokens: number) => Promise<boolean>;
+  grokContextWindow: (sessionId: string, tokens: number, model?: string) => Promise<import("./lib/turn-receipts").WindowAck>;
   grokRewind: (input: GrokPromptBridgeInput & { keepUserIndex: number }) => Promise<{
     reset?: boolean;
     rewound?: boolean;

@@ -64,7 +64,7 @@ test("a burst still gathers into one write, and a settled worker still writes at
 });
 
 test("the store arms its save through that wait and clears it when the save goes out", () => {
-  const effect = STORE.slice(STORE.indexOf("if (previous && deskPersistBodyEqual(previous, state)) return;"), STORE.indexOf("}, [ready, state]);"));
+  const effect = STORE.slice(STORE.indexOf("if (previous && deskPersistBodyEqual(previous, durable)) return;"), STORE.indexOf("}, [ready, state]);"));
   assert.match(effect, /persistDelayMs\(\{ settled: settledPending\.current, busy, dirtySince, now \}\)/);
   assert.match(effect, /persistDirtySince\.current = null;/);
   assert.doesNotMatch(effect, /settledPending\.current \? 0 : busy \? 2_000 : 400/);

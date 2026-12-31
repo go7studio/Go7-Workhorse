@@ -1,14 +1,17 @@
-import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { collectAudio, discardAudio, finishAudio, releaseTracks, restartDictation, stopRecognition } from "../lib/mic-session";
+import { restorePrompt } from "../lib/send-ownership";
+import { useDeskCheck } from "../lib/desk-check";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { commandsForSession, composerEnterAction, filterPalette, highlightedSlashCommand, insertSlashCommand, logicalSlashDraft, presentSlashDraft, SLASH_MARK, slashBubbleCommand, slashBubbleLabel, slashDraftParts, slashFillSuffix, slashTokenAtCaret, spaceAroundSlashBubbles } from "../lib/commands";
-import { currentComposerDrive, subscribeComposerDrive } from "../lib/composer-drive";
+import { takeComposerDrive, subscribeComposerDrive, type ComposerStage } from "../lib/composer-drive";
 import { applyPaste } from "../lib/edit-menu";
+import { draftSelection, readingPlace } from "../lib/reading-place";
 import {
   collectDroppedFiles,
   dataTransferLooksLikeFiles,
   droppedFromDiskPaths,
   droppedFromPickerFile,
   filesFromClipboard,
-  folderNameFromPath,
   folderChipLabel,
   folderPathsFromAttachments,
   groupAttachments,
@@ -16,10 +19,12 @@ import {
   isPicture,
   attachmentLabel,
   MAX_IMAGES,
+  mergeAttachments,
   readChatAttachment,
   type DroppedFile,
 } from "../lib/images";
 import { vendorTurnWorking } from "../lib/crew-live";
+import { folderKey } from "../lib/project";
 import { uid } from "../lib/id";
 import { wrapMarkdown } from "../lib/markdown";
 import { deskInk } from "../lib/settings";
@@ -91,14 +96,11 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export function isEditableKeyTarget(el: EventTarget | null): boolean {
-  if (!(el instanceof Element)) return false;
-  if (el instanceof HTMLElement && el.isContentEditable) return true;
-  if (el.closest("textarea, select, [contenteditable='true'], [data-keep-keys], .terminal-pane")) return true;
-  const input = el instanceof HTMLInputElement ? el : el.closest("input");
-  if (!input) return false;
-  const type = input.type;
-  return !["button", "submit", "checkbox", "radio", "file", "reset", "range", "color", "hidden"].includes(type);
+export function keepsComposerKey(el: Pick<Element, "closest">, key: string): boolean {
+  if (el.closest("input, textarea, select, [contenteditable='true'], [data-keep-keys], " +
+    ".terminal-pane, [role='dialog'], [role='menu']")) return true;
+  // Document capture runs first. Preserve Space activation and normal type-to-focus after chat selection.
+  return key === " " && Boolean(el.closest("button, a[href], summary, [role='tab'], [role='button'], .transcript"));
 }
 
 export function isComposerTypeToFocus(event: {
@@ -358,7 +360,7 @@ export const Composer = memo(function Composer({
   setupOpen?: boolean;
   onToggleSetup?: () => void;
   dropRoot?: RefObject<HTMLElement | null>;
-  stage?: { id: number; text?: string; attachPaths?: string[] } | null;
+  stage?: ComposerStage | null;
 }) {
   const {
     session,
@@ -382,10 +384,11 @@ export const Composer = memo(function Composer({
   const queue = session?.queue ?? [];
   const queueRef = useRef(queue);
   queueRef.current = queue;
-  const lastQueue = useRef<{ id: string; at: number; text: string } | null>(null);
+  const lastQueue = useRef<{ id: string; at: number } | null>(null);
   const pressEnterRef = useRef<(alt: boolean, meta: boolean, highlight?: number) => void>(() => {});
   const [value, setValue] = useState(() => session?.composerDraft ?? "");
-  const [caret, setCaret] = useState(() => (session?.composerDraft ?? "").length);
+  const place = useMemo(() => readingPlace(session?.id ?? ""), [session?.id]);
+  const [caret, setCaret] = useState(() => draftSelection(place, value.length).start);
   const [images, setImages] = useState<ChatImage[]>(() => session?.composerImages ?? []);
   const [over, setOver] = useState(false);
   const [active, setActive] = useState(0);
@@ -398,6 +401,7 @@ export const Composer = memo(function Composer({
   const [recording, setRecording] = useState(false);
   const [listenStatus, setListenStatus] = useState("");
   const [listenLevel, setListenLevel] = useState(0);
+  const [micChanging, setMicChanging] = useState(false);
   const [micMenuOpen, setMicMenuOpen] = useState(false);
   const [micDevices, setMicDevices] = useState<Array<{ id: string; name: string; default?: boolean }>>([]);
   const [micDeviceName, setMicDeviceName] = useState("");
@@ -425,6 +429,14 @@ export const Composer = memo(function Composer({
   const sessionId = session?.id;
   const valueRef = useRef(value);
   const imagesRef = useRef(images);
+  // A new visit gets a new owner, even when the person switches A → B → A.
+  const intake = useMemo(() => ({ sessionId, count: 0 }), [sessionId]);
+  const attachmentOwner = useRef(intake);
+  attachmentOwner.current = intake;
+  const [waitingFor, setWaitingFor] = useState<typeof intake>();
+  const readingFiles = waitingFor === intake && intake.count > 0;
+  const [attachNotice, setAttachNotice] = useState("");
+  const appliedRestore = useRef<typeof watchRestore>(null);
   const caretRef = useRef(caret);
   const paintRef = useRef<HTMLDivElement>(null);
   const slashTipClose = useRef<number | null>(null);
@@ -435,7 +447,9 @@ export const Composer = memo(function Composer({
   imagesRef.current = images;
 
   const extras = useMemo(() => commandsForSession(session, deskSkills), [deskSkills, session]);
-  const crewModes = orderedCrewModes(session?.crewModes);
+  // The exit animation retains the last visible modes. A fresh array on
+  // every render would feed its own state update, even on a finished chat.
+  const crewModes = useMemo(() => orderedCrewModes(session?.crewModes), [session?.crewModes]);
   const spawnRows = useMemo(() => spawnPickerRows(settings), [settings]);
   const spawnFiltered = spawnAllowlistActive(session?.spawnAllowlist);
 
@@ -451,8 +465,12 @@ export const Composer = memo(function Composer({
   }), []);
 
   useEffect(() => {
-    const apply = (drive: { id: number; sessionId: string; text: string; caret: number; enter?: boolean; highlight?: number; tip?: boolean }) => {
-      if (drive.sessionId !== sessionId) return;
+    const apply = (drive: import("../lib/composer-drive").ComposerDrive) => {
+      if (drive.sessionId !== sessionId || !takeComposerDrive(drive.id)) return;
+      if (window.workhorse?.development && drive.attachPaths?.length) {
+        void stageFiles(droppedFromDiskPaths(drive.attachPaths));
+        return;
+      }
       valueRef.current = drive.text;
       caretRef.current = drive.caret;
       setValue(drive.text);
@@ -483,8 +501,6 @@ export const Composer = memo(function Composer({
         });
       });
     };
-    const pending = currentComposerDrive();
-    if (pending) apply(pending);
     return subscribeComposerDrive(apply);
   }, [sessionId]);
 
@@ -494,7 +510,7 @@ export const Composer = memo(function Composer({
 
   useEffect(() => {
     if (crewModes.length > 0) setShownCrew(crewModes);
-  }, [crewModes]);
+  }, [crewModes, sessionId]);
 
   useEffect(() => {
     const el = crewInner.current;
@@ -517,7 +533,21 @@ export const Composer = memo(function Composer({
   const slashFill = slash && caret === slash.end && slash.end === value.length
     ? slashFillSuffix(slash.query, highlighted ? [highlighted] : [])
     : "";
-  const canSend = Boolean(value.trim() || images.length);
+  useDeskCheck(command => {
+    const el = field.current;
+    if (!el || images.length || readingFiles) return false;
+    const sample = "Local draft selection";
+    if (command === "history-draft" && (value === "" || value === sample)) { setValue(sample); return true; }
+    if (value !== sample) return false;
+    if (command === "history-clear") { setValue(""); return true; }
+    if (command === "history-select") {
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(6, 11, "backward");
+      return true;
+    }
+    return false;
+  });
+  const canSend = !readingFiles && Boolean(value.trim() || images.length);
   const spaced = spaceAroundSlashBubbles(value, extras);
   const shown = presentSlashDraft(value, extras);
 
@@ -539,15 +569,21 @@ export const Composer = memo(function Composer({
     return () => observer.disconnect();
   }, [sessionId]);
 
-  useEffect(() => {
-    if (!watchRestore) return;
-    setValue(watchRestore.text);
-    setImages(watchRestore.images ?? []);
+  useLayoutEffect(() => {
+    if (!sessionId || watchRestore?.sessionId !== sessionId || appliedRestore.current === watchRestore) return;
+    appliedRestore.current = watchRestore;
+    const next = restorePrompt({ sessionId, text: valueRef.current, images: imagesRef.current }, watchRestore);
+    valueRef.current = next.text;
+    imagesRef.current = next.images ?? [];
+    setValue(next.text);
+    setImages(imagesRef.current);
+    setComposerDraft(sessionId, next.text, imagesRef.current, true);
+    setAttachNotice("Returned an unsent prompt to this draft. Review it before sending.");
     clearWatchRestore();
-  }, [watchRestore, clearWatchRestore]);
+  }, [watchRestore, clearWatchRestore, sessionId, setComposerDraft]);
 
   useEffect(() => {
-    if (!stage || stagedId.current === stage.id) return;
+    if (!stage || stage.sessionId !== sessionId || stagedId.current === stage.id) return;
     stagedId.current = stage.id;
     const stageText = stage.text;
     if (stageText) {
@@ -563,17 +599,9 @@ export const Composer = memo(function Composer({
     }
     const attachPaths = stage.attachPaths?.filter((item) => item.trim());
     if (attachPaths && attachPaths.length > 0) {
-      void droppedFromDiskPaths(attachPaths).then((dropped) => {
-        if (dropped.length > 0) {
-          void addFiles(dropped);
-        } else {
-          const fallback = attachPaths.join("\n");
-          setValue((current) => (current.trim() ? `${current.replace(/\s+$/, "")}\n\n${fallback}` : fallback));
-        }
-        field.current?.focus();
-      });
+      void stageFiles(droppedFromDiskPaths(attachPaths));
     }
-  }, [stage]);
+  }, [stage, sessionId]);
 
   useEffect(() => {
     const onNote = (event: Event) => {
@@ -586,12 +614,10 @@ export const Composer = memo(function Composer({
     return () => window.removeEventListener("workhorse-media-note", onNote);
   }, []);
 
-  useEffect(() => {
-    if (!sessionId) return;
-    const timer = window.setTimeout(() => {
-      setComposerDraft(sessionId, value, images);
-    }, 120);
-    return () => window.clearTimeout(timer);
+  // Update the lightweight sidecar before a second navigation event can
+  // reuse this still-empty chat. The store debounces the actual disk write.
+  useLayoutEffect(() => {
+    if (sessionId) setComposerDraft(sessionId, value, images);
   }, [sessionId, value, images, setComposerDraft]);
 
   useEffect(() => {
@@ -600,22 +626,54 @@ export const Composer = memo(function Composer({
     };
   }, [sessionId, setComposerDraft]);
 
-  useEffect(() => {
+  // The composer is keyed by chat. Capture the DOM selection before the old
+  // textarea disappears, even when focus already moved to the sidebar.
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!sessionId || !el) return;
+    const saved = draftSelection(place, valueRef.current.length);
+    if (place.region === "draft" && !document.querySelector("[aria-modal=true]")) {
+      el.focus({ preventScroll: true });
+    }
+    if (el.selectionStart !== saved.start || el.selectionEnd !== saved.end || el.selectionDirection !== saved.direction) {
+      el.setSelectionRange(saved.start, saved.end, saved.direction);
+    }
+    if (el.scrollTop !== saved.scrollTop) el.scrollTop = saved.scrollTop;
+    return () => {
+      place.selection = {
+        length: el.value.length,
+        start: el.selectionStart,
+        end: el.selectionEnd,
+        direction: el.selectionDirection,
+        scrollTop: el.scrollTop,
+      };
+    };
+  }, [place, sessionId]);
+
+  useLayoutEffect(() => {
     if (!sessionId) return;
     const onKey = (event: KeyboardEvent) => {
       if (!isComposerTypeToFocus(event) || event.defaultPrevented) return;
-      if (isEditableKeyTarget(event.target)) return;
+      if (event.target instanceof HTMLElement && event.target.isContentEditable) return;
+      if (event.target instanceof Element && keepsComposerKey(event.target, event.key)) return;
       const el = field.current;
       if (!el || event.target === el) return;
       event.preventDefault();
-      const next = `${valueRef.current}${event.key}`;
-      setValue(next);
-      caretRef.current = next.length;
-      setCaret(next.length);
-      el.focus();
-      const place = () => el.setSelectionRange(next.length, next.length);
-      queueMicrotask(place);
-      requestAnimationFrame(place);
+      const next = applyPaste({
+        value: valueRef.current,
+        selectionStart: el.selectionStart,
+        selectionEnd: el.selectionEnd,
+      }, event.key);
+      valueRef.current = next.value;
+      caretRef.current = next.caret;
+      setValue(next.value);
+      setCaret(next.caret);
+      el.focus({ preventScroll: true });
+      queueMicrotask(() => {
+        if (field.current === el && valueRef.current === next.value && caretRef.current === next.caret) {
+          el.setSelectionRange(next.caret, next.caret);
+        }
+      });
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
@@ -643,24 +701,62 @@ export const Composer = memo(function Composer({
     return () => observer.disconnect();
   }, [sessionId]);
 
-  const addFiles = async (files: Array<File | DroppedFile>) => {
-    if (files.length === 0) return;
-    const next: ChatImage[] = [];
-    for (const item of files) {
-      const dropped = item instanceof File
-        ? droppedFromPickerFile(item, window.workhorse?.pathForFile(item) || undefined)
-        : item;
-      const image = dropped.attachment ?? (dropped.file ? await readChatAttachment(dropped.file, dropped.sourcePath) : null);
-      if (!image) continue;
-      next.push({
-        ...image,
-        ...(dropped.folder ? { folder: dropped.folder } : {}),
-        ...(dropped.folderPath ? { folderPath: dropped.folderPath } : {}),
-      });
+  const stillHere = () => Boolean(field.current && attachmentOwner.current === intake);
+  const stageFiles = async (files: Promise<Array<File | DroppedFile>> | File[]) => {
+    intake.count++;
+    setWaitingFor(intake);
+    try {
+      const rows = await files;
+      if (stillHere()) await addFiles(rows);
+    } catch { attachFailed(); }
+    finally {
+      if (--intake.count === 0 && stillHere()) setWaitingFor(undefined);
     }
-    if (next.length === 0) return;
-    for (const folderPath of folderPathsFromAttachments(next)) linkSessionFolder(folderPath);
-    setImages((current) => [...current, ...next].slice(0, MAX_IMAGES));
+  };
+  const attachFailed = () => {
+    if (stillHere()) setAttachNotice("Could not attach the selection. Check the path and permissions, then try again.");
+  };
+
+  const addFiles = async (files: Array<File | DroppedFile>) => {
+    if (!stillHere()) return;
+    const next: ChatImage[] = [];
+    const issues = new Set<string>();
+    const disk: string[] = [];
+    const rows: DroppedFile[] = [];
+    for (const item of files) {
+      if (!(item instanceof File)) { rows.push(item); continue; }
+      const path = window.workhorse?.pathForFile?.(item) || undefined;
+      if (path && window.workhorse?.listDropFiles && !item.size) disk.push(path);
+      else rows.push(droppedFromPickerFile(item, path));
+    }
+    if (disk.length) {
+      try { rows.push(...await droppedFromDiskPaths(disk)); }
+      catch { issues.add("Could not read the selected paths."); }
+    }
+    for (const dropped of rows) {
+      if (!stillHere()) return;
+      if (dropped.notice) { issues.add(dropped.notice); continue; }
+      try {
+        const image = dropped.attachment ?? (dropped.file ? await readChatAttachment(dropped.file, dropped.sourcePath) : null);
+        if (!image) { issues.add("Some files were too large or unsupported."); continue; }
+        next.push({
+          ...image,
+          ...(dropped.folder ? { folder: dropped.folder } : {}),
+          ...(dropped.folderPath ? { folderPath: dropped.folderPath } : {}),
+        });
+      } catch { issues.add("Could not read one or more files. Check file permissions."); }
+    }
+    if (!stillHere()) return;
+    const merged = mergeAttachments(imagesRef.current, next);
+    if (merged.limited) issues.add(`Only ${MAX_IMAGES} items fit. Check the attached names.`);
+    if (next.length) {
+      for (const folderPath of folderPathsFromAttachments(merged.items.filter(item => next.includes(item)))) {
+        linkSessionFolder(folderPath, sessionId);
+      }
+      imagesRef.current = merged.items;
+      setImages(merged.items);
+    } else if (!issues.size) { attachFailed(); return; }
+    setAttachNotice([...issues].join(" "));
   };
 
   const pickCrewMode = (mode: CrewMode) => {
@@ -672,44 +768,39 @@ export const Composer = memo(function Composer({
     setPlusOpen(false);
     const pick = window.workhorse?.pickAttach;
     if (pick) {
-      const paths = await pick();
-      if (paths.length === 0) return;
-      const dropped = await droppedFromDiskPaths(paths);
-      if (dropped.length > 0) void addFiles(dropped);
+      try {
+        const paths = await pick();
+        if (!paths.length || !stillHere()) return;
+        await stageFiles(droppedFromDiskPaths(paths));
+      } catch { attachFailed(); }
       return;
     }
     filePicker.current?.click();
   };
 
-  useEffect(() => {
+  const pauseDictation = () => {
+    if (!dictationRef.current) return;
+    dictationRef.current = false;
+    void window.workhorse?.micDictateStop?.().catch(() => {});
+  };
+
+  const cancelMic = () => {
     micEpoch.current += 1;
     startingMicRef.current = false;
-    setPlusOpen(false);
-    setSpawnOpen(false);
-    setPreserveVoiceDraft(false);
     recordingRef.current = false;
-    dictationRef.current = false;
-    voiceLockRef.current = beginVoiceDraft("");
-    voiceCaretMovedRef.current = false;
-    setRecording(false);
-    setListenStatus("");
-    setListenLevel(0);
-    void window.workhorse?.micDictateStop?.();
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      /* closed */
-    }
+    pauseDictation();
+    stopRecognition(recognitionRef.current);
     recognitionRef.current = null;
-    try {
-      recorderRef.current?.stop();
-    } catch {
-      /* closed */
-    }
+    discardAudio(recorderRef.current);
     recorderRef.current = null;
-    streamRef.current?.getTracks().forEach((track) => track.stop());
+    chunksRef.current = [];
+    releaseTracks(streamRef.current);
     streamRef.current = null;
-  }, [sessionId]);
+  };
+
+  // The next chat mounts with new refs. Release this chat's devices *before*
+  // another composer can start using the same native dictation helper.
+  useLayoutEffect(() => cancelMic, [sessionId]);
 
   const openSpawnPicker = () => {
     setPlusOpen(false);
@@ -788,7 +879,7 @@ export const Composer = memo(function Composer({
       if (!dataTransferLooksLikeFiles(event.dataTransfer)) return;
       event.preventDefault();
       hover(false);
-      void collectDroppedFiles(event.dataTransfer).then((files) => addFiles(files));
+      void stageFiles(collectDroppedFiles(event.dataTransfer));
     };
     root.addEventListener("dragover", onDragOver);
     root.addEventListener("dragleave", onDragLeave);
@@ -798,14 +889,23 @@ export const Composer = memo(function Composer({
       root.removeEventListener("dragleave", onDragLeave);
       root.removeEventListener("drop", onDrop);
     };
-  }, [dropRoot]);
+  }, [dropRoot, sessionId]);
 
   const editQueuedPrompt = (id: string) => {
     if (!sessionId) return;
+    if (valueRef.current || imagesRef.current.length || intake.count || recordingRef.current ||
+        startingMicRef.current || dictationRef.current) {
+      setAttachNotice("Finish or clear your draft before editing a queued prompt.");
+      return;
+    }
     const item = queue.find((row) => row.id === id);
     if (!item) return;
     const text = item.text;
     const nextImages = item.images ?? [];
+    lastQueue.current = null;
+    valueRef.current = text;
+    imagesRef.current = nextImages;
+    setAttachNotice("");
     setValue(text);
     setImages(nextImages);
     setComposerDraft(sessionId, text, nextImages, true);
@@ -818,7 +918,7 @@ export const Composer = memo(function Composer({
   };
 
   const releaseMic = () => {
-    streamRef.current?.getTracks().forEach((track) => track.stop());
+    releaseTracks(streamRef.current);
     streamRef.current = null;
   };
 
@@ -864,21 +964,14 @@ export const Composer = memo(function Composer({
       return;
     }
     micEpoch.current += 1;
+    const epoch = micEpoch.current;
+    startingMicRef.current = false;
     recordingRef.current = false;
-    dictationRef.current = false;
+    pauseDictation();
     setRecording(false);
     setListenLevel(0);
-    void window.workhorse?.micDictateStop?.();
-    const rec = recognitionRef.current;
+    stopRecognition(recognitionRef.current);
     recognitionRef.current = null;
-    if (rec) {
-      rec.onend = null;
-      try {
-        rec.stop();
-      } catch {
-        /* already stopped */
-      }
-    }
     const recorder = recorderRef.current;
     recorderRef.current = null;
     const chunks = chunksRef.current;
@@ -889,29 +982,67 @@ export const Composer = memo(function Composer({
     voiceCaretMovedRef.current = false;
     finalSpeechRef.current = "";
     if (sessionId) setComposerDraft(sessionId, current, imagesRef.current, true);
-    if (recorder && recorder.state !== "inactive") {
-      await new Promise<void>((resolve) => {
-        recorder.onstop = () => resolve();
-        try {
-          recorder.stop();
-        } catch {
-          resolve();
-        }
-      });
-    }
+    const finished = recorder ? finishAudio(recorder) : undefined;
     releaseMic();
-    if (chunks.length === 0) return;
+    if (!recorder || !finished) return;
+    const ok = await finished;
+    if (epoch !== micEpoch.current) return;
+    if (!ok) {
+      setListenStatus("Recording did not finish. Try the microphone again.");
+      return;
+    }
     const transcribe = window.workhorse?.micTranscribeLocal;
-    if (!transcribe) return;
-    const blob = new Blob(chunks, { type: recorder?.mimeType || "audio/webm" });
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    const result = await transcribe({
-      audioBase64: bytesToBase64(bytes),
-      mimeType: blob.type || "audio/webm",
-    });
-    if (result.ok && result.text.trim()) {
-      applyVoiceHypothesis(result.text);
-      setPreserveVoiceDraft(true);
+    if (!chunks.length || !transcribe) return;
+    try {
+      const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (epoch !== micEpoch.current) return;
+      const result = await transcribe({
+        audioBase64: bytesToBase64(bytes),
+        mimeType: blob.type,
+      });
+      if (epoch !== micEpoch.current) return;
+      if (result.ok && result.text.trim()) {
+        applyVoiceHypothesis(result.text);
+        setPreserveVoiceDraft(true);
+      } else {
+        setListenStatus("No transcript returned. Try the microphone again.");
+      }
+    } catch {
+      if (epoch === micEpoch.current) setListenStatus("Transcription failed. Try the microphone again.");
+    }
+  };
+
+  const chooseMic = async (device: { id: string; name: string }) => {
+    setMicMenuOpen(false);
+    setMicChanging(true);
+    const epoch = micEpoch.current;
+    const listening = () => epoch === micEpoch.current && dictationRef.current && recordingRef.current;
+    try {
+      const saved = await window.workhorse?.micChooseDevice?.(device.id);
+      if (!saved) {
+        setListenStatus("Could not save the microphone choice.");
+        return;
+      }
+      setMicDeviceId(device.id);
+      setMicDeviceName(device.name);
+      if (!listening()) return;
+      const draft = field.current?.value ?? valueRef.current;
+      valueRef.current = draft;
+      voiceLockRef.current = beginVoiceDraft(draft, field.current?.selectionStart ?? draft.length);
+      voiceCaretMovedRef.current = false;
+      finalSpeechRef.current = "";
+      const failure = await restartDictation(window.workhorse!, device.id, listening);
+      if (failure && listening()) {
+        await stopMic();
+        setListenStatus(failure);
+      }
+    } catch {
+      if (epoch !== micEpoch.current) return;
+      if (listening()) await stopMic();
+      setListenStatus("Could not switch microphones. Try again.");
+    } finally {
+      setMicChanging(false);
     }
   };
 
@@ -930,7 +1061,7 @@ export const Composer = memo(function Composer({
 
   useEffect(() => {
     return window.workhorse?.onMicDictation?.((event) => {
-      if (!dictationRef.current && !recordingRef.current) return;
+      if (!dictationRef.current) return;
       if (event.type === "ready") {
         if (event.device) setMicDeviceName(event.device);
         if (event.deviceId) setMicDeviceId(event.deviceId);
@@ -949,13 +1080,10 @@ export const Composer = memo(function Composer({
         return;
       }
       if (event.type === "error") {
-        micEpoch.current += 1;
-        recordingRef.current = false;
-        dictationRef.current = false;
+        cancelMic();
         setRecording(false);
         setListenLevel(0);
         setListenStatus(event.message);
-        void window.workhorse?.micDictateStop?.();
         if (event.openSettings) {
           const fallback = /Win/.test(navigator.platform) ? WINDOWS_SPEECH_PRIVACY_URL : MAC_SPEECH_PRIVACY_URL;
           void window.workhorse?.openExternal?.(event.settingsUrl || fallback);
@@ -967,6 +1095,7 @@ export const Composer = memo(function Composer({
   const startMic = async () => {
     if (recordingRef.current || startingMicRef.current) return;
     startingMicRef.current = true;
+    micEpoch.current += 1;
     const epoch = micEpoch.current;
     try {
       const access = await window.workhorse?.micRequestAccess?.();
@@ -990,10 +1119,7 @@ export const Composer = memo(function Composer({
         setListenLevel(0.08);
         dictationRef.current = true;
         const started = await dictate();
-        if (epoch !== micEpoch.current) {
-          if (started.ok) void window.workhorse?.micDictateStop?.();
-          return;
-        }
+        if (epoch !== micEpoch.current) return;
         if (started.ok) {
           recordingRef.current = true;
           setRecording(true);
@@ -1015,7 +1141,7 @@ export const Composer = memo(function Composer({
         return;
       }
       if (epoch !== micEpoch.current) {
-        stream.getTracks().forEach((track) => track.stop());
+        releaseTracks(stream);
         return;
       }
       streamRef.current = stream;
@@ -1032,7 +1158,7 @@ export const Composer = memo(function Composer({
         rec.interimResults = true;
         rec.lang = navigator.language || "en-US";
         rec.onerror = (event) => {
-          if (!recordingRef.current || !osSpeechGaveUp(event.error)) return;
+          if (epoch !== micEpoch.current || !recordingRef.current || !osSpeechGaveUp(event.error)) return;
           const detail =
             event.error === "network"
               ? "The speech service did not answer."
@@ -1067,19 +1193,11 @@ export const Composer = memo(function Composer({
           () => rec.start(),
           async () => {
             recognitionRef.current = null;
-            rec.onend = null;
-            rec.onresult = null;
-            try {
-              rec.stop();
-            } catch {
-              /* start never began */
-            }
+            stopRecognition(rec);
             return resolveGrantedLocalSpeechHost();
           },
         );
-        if (engine === "os") return;
-        recognitionRef.current = null;
-        rec.onend = null;
+        if (epoch !== micEpoch.current || engine === "os") return;
         if (engine !== "local-compute") {
           recordingRef.current = false;
           setRecording(false);
@@ -1093,36 +1211,48 @@ export const Composer = memo(function Composer({
           ? "audio/webm"
           : "";
       const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-      chunksRef.current = [];
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunksRef.current.push(event.data);
-      };
       recorderRef.current = recorder;
+      chunksRef.current = collectAudio(recorder);
       recorder.start(250);
+    } catch {
+      if (epoch !== micEpoch.current) return;
+      cancelMic();
+      setRecording(false);
+      setListenLevel(0);
+      setListenStatus("Could not start recording. Check your microphone and try again.");
     } finally {
-      startingMicRef.current = false;
+      if (epoch === micEpoch.current) startingMicRef.current = false;
     }
   };
 
   const submit = (text = value, mode?: "queue" | "steer", queueId?: string) => {
+    if (intake.count) return;
+    if (images.length > MAX_IMAGES) { setAttachNotice("Too many attachments. Remove some before sending."); return; }
     const spoken = recordingRef.current ? (field.current?.value ?? valueRef.current) : text;
     if (recordingRef.current || dictationRef.current || startingMicRef.current) void stopMic();
     if (!spoken.trim() && images.length === 0) return;
+    let refused = false;
     send(spoken, {
+      sessionId,
+      onRefusal: message => { refused = true; setAttachNotice(message); },
       images,
       steer: running && mode === "steer",
       ...(mode === "queue" && queueId ? { queueId } : {}),
     });
+    if (refused) return;
     valueRef.current = "";
+    imagesRef.current = [];
     caretRef.current = 0;
     setValue("");
     setCaret(0);
     setImages([]);
+    setAttachNotice("");
     setPreserveVoiceDraft(false);
     if (sessionId) setComposerDraft(sessionId, "", [], true);
   };
 
   pressEnterRef.current = (alt, meta, highlight) => {
+    if (intake.count) return;
     const draft = valueRef.current;
     const caret = caretRef.current;
     const token = slashTokenAtCaret(draft, caret);
@@ -1148,9 +1278,11 @@ export const Composer = memo(function Composer({
       const steerSitting = () => {
         if (!pending) return;
         const rows = queueRef.current;
-        const item = rows.find((row) => row.id === pending.id)
-          ?? [...rows].reverse().find((row) => row.text.trim() === pending.text.trim());
-        if (item) steerQueued(item.id);
+        const item = rows.find((row) => row.id === pending.id);
+        if (item) {
+          const reason = steerQueued(item.id);
+          if (reason) setAttachNotice(reason);
+        }
       };
       if (pending && queueRef.current.some((row) => row.id === pending.id)) steerSitting();
       else requestAnimationFrame(steerSitting);
@@ -1158,7 +1290,7 @@ export const Composer = memo(function Composer({
     }
     if (action === "queue" && draft.trim()) {
       const id = uid("q");
-      lastQueue.current = { id, at: Date.now(), text: draft };
+      lastQueue.current = { id, at: Date.now() };
       submit(draft, "queue", id);
       return;
     }
@@ -1278,7 +1410,10 @@ export const Composer = memo(function Composer({
                   Edit
                 </button>
                 {running ? (
-                  <button type="button" className="prompt-queue-steer" onClick={() => steerQueued(item.id)}>
+                  <button type="button" className="prompt-queue-steer" onClick={() => {
+                    const reason = steerQueued(item.id);
+                    if (reason) setAttachNotice(reason);
+                  }}>
                     Steer
                   </button>
                 ) : null}
@@ -1289,6 +1424,13 @@ export const Composer = memo(function Composer({
             ))}
           </ul>
         )}
+        {readingFiles && <div className="composer-attach-notice" role="status">Reading attachments… Your draft will stay here.</div>}
+        {!readingFiles && attachNotice && (
+          <div className="composer-attach-notice" role="status">
+            <span>{attachNotice}</span>
+            <button type="button" onClick={() => setAttachNotice("")}>Dismiss</button>
+          </div>
+        )}
         {(images.length > 0 || (session?.folders ?? []).length > 0) && (
           <ul className="composer-thumbs">
             {groupAttachments(images).map((group) => {
@@ -1296,9 +1438,9 @@ export const Composer = memo(function Composer({
                 const folderPath =
                   group.files.find((item) => item.directory)?.sourcePath ||
                   group.files.find((item) => item.folderPath)?.folderPath;
-                const linked = folderPath ? session?.folders?.find((folder) => folder.path === folderPath) : undefined;
+                const linked = folderPath ? session?.folders?.find((folder) => folderKey(folder.path) === folderKey(folderPath)) : undefined;
                 return (
-                  <li key={`folder:${group.name}`} className="composer-thumb file folder">
+                  <li key={`folder:${group.key}`} className="composer-thumb file folder">
                     <span className="composer-file" title={folderPath ? `${group.name} · ${folderPath}` : `${group.name} · ${folderChipLabel(group.files)}`}>
                       {group.name}
                       <em>{folderChipLabel(group.files)}</em>
@@ -1309,7 +1451,7 @@ export const Composer = memo(function Composer({
                       onClick={() => {
                         if (linked) unlinkSessionFolder(linked.id);
                         setImages((current) =>
-                          current.filter((item) => (item.folder || folderNameFromPath(item.name)) !== group.name),
+                          current.filter((item) => !group.files.some((file) => file.id === item.id)),
                         );
                       }}
                     >
@@ -1377,7 +1519,7 @@ export const Composer = memo(function Composer({
               );
             })}
             {(session?.folders ?? [])
-              .filter((folder) => !folderPathsFromAttachments(images).includes(folder.path))
+              .filter((folder) => !folderPathsFromAttachments(images).some(path => folderKey(path) === folderKey(folder.path)))
               .map((folder) => (
                 <li key={`linked:${folder.id}`} className="composer-thumb file folder">
                   <span className="composer-file" title={folder.path}>
@@ -1439,6 +1581,7 @@ export const Composer = memo(function Composer({
         <textarea
           ref={field}
           data-composer-field="true"
+          onFocus={() => { place.region = "draft"; }}
           rows={1}
           value={shown}
           placeholder={composerFieldPlaceholder({
@@ -1466,7 +1609,7 @@ export const Composer = memo(function Composer({
               setCaret(next.caret);
               window.requestAnimationFrame(() => el.setSelectionRange(next.caret, next.caret));
             }
-            void addFiles(files);
+            void stageFiles(files);
           }}
           onScroll={(event) => {
             if (paintRef.current) paintRef.current.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
@@ -1521,6 +1664,7 @@ export const Composer = memo(function Composer({
             setSlashTip(null);
           }}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
               event.preventDefault();
               const delta = event.key === "ArrowDown" ? 1 : -1;
@@ -1553,6 +1697,7 @@ export const Composer = memo(function Composer({
             }
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
+              if (event.repeat) return;
               caretRef.current = event.currentTarget.selectionStart ?? caretRef.current;
               pressEnterRef.current(event.altKey, event.metaKey);
             }
@@ -1583,11 +1728,9 @@ export const Composer = memo(function Composer({
                 setDismissedSlash(slashKey);
                 return;
               }
-              setValue("");
-              caretRef.current = 0;
-              setCaret(0);
-              setImages([]);
-              if (sessionId) setComposerDraft(sessionId, "", [], true);
+              event.preventDefault();
+              if (sessionId) setComposerDraft(sessionId, valueRef.current, imagesRef.current, true);
+              wrap.current?.closest(".session-col")?.querySelector<HTMLElement>(".transcript")?.focus({ preventScroll: true });
             }
           }}
         />
@@ -1598,7 +1741,7 @@ export const Composer = memo(function Composer({
           type="file"
           multiple
           onChange={(event) => {
-            void addFiles([...event.target.files ?? []]);
+            void stageFiles([...event.target.files ?? []]);
             event.target.value = "";
           }}
         />
@@ -1880,6 +2023,7 @@ export const Composer = memo(function Composer({
           <button
             className="composer-mic-device"
             type="button"
+            disabled={micChanging}
             aria-label="Choose microphone"
             aria-haspopup="menu"
             aria-expanded={micMenuOpen}
@@ -1892,13 +2036,20 @@ export const Composer = memo(function Composer({
               }
               setMicMenuOpen(true);
               void window.workhorse?.micListDevices?.().then((listed) => {
-                if (!listed?.ok) return;
+                if (!listed?.ok) {
+                  setMicMenuOpen(false);
+                  setListenStatus(listed?.reason || "Could not list microphones.");
+                  return;
+                }
                 setMicDevices(listed.devices);
                 const selected = listed.devices.find((device) => device.id === listed.selected);
                 if (selected) {
                   setMicDeviceId(selected.id);
                   setMicDeviceName(selected.name);
                 }
+              }).catch(() => {
+                setMicMenuOpen(false);
+                setListenStatus("Could not list microphones.");
               });
             }}
           >
@@ -1919,19 +2070,7 @@ export const Composer = memo(function Composer({
                   type="button"
                   role="menuitemradio"
                   aria-checked={micDeviceId ? device.id === micDeviceId : device.name === micDeviceName}
-                  onClick={() => {
-                    setMicMenuOpen(false);
-                    setMicDeviceId(device.id);
-                    setMicDeviceName(device.name);
-                    void window.workhorse?.micChooseDevice?.(device.id);
-                    if (!recordingRef.current) return;
-                    const draft = field.current?.value ?? valueRef.current;
-                    valueRef.current = draft;
-                    voiceLockRef.current = beginVoiceDraft(draft, field.current?.selectionStart ?? draft.length);
-                    voiceCaretMovedRef.current = false;
-                    finalSpeechRef.current = "";
-                    void window.workhorse?.micDictateStop?.().then(() => window.workhorse?.micDictateStart?.(device.id));
-                  }}
+                  onClick={() => void chooseMic(device)}
                 >
                   {device.name}
                 </button>
@@ -1942,6 +2081,7 @@ export const Composer = memo(function Composer({
         <button
           className={`composer-mic${recording ? " recording" : ""}`}
           type="button"
+          disabled={micChanging && !recording}
           aria-label={recording ? "Stop listening" : "Listen"}
           aria-pressed={recording}
           title={recording ? "Stop listening" : "Listen"}

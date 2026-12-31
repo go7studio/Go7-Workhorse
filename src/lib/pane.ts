@@ -21,3 +21,10 @@ export function evenPaneWidth(
   if (!Number.isFinite(room) || room <= 0) return limits.fallback;
   return clampPaneWidth(room / 2, limits);
 }
+
+/** Keep at least one minimum pane for chat when the window has room for both. */
+export function fitBrowserWidth(room: number, preferred: number | null): number {
+  const desired = preferred ?? evenPaneWidth(room);
+  const available = Number.isFinite(room) && room > 0 ? room - BROWSER_PANE.min : BROWSER_PANE.max;
+  return clampPaneWidth(Math.min(desired, available), BROWSER_PANE);
+}

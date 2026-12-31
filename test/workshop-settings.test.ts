@@ -103,7 +103,8 @@ test("the block installs, removes, and updates through the workshop bridge", () 
   assert.match(block, /dropWorkshopPackFromChats/);
   assert.match(block, /Add a Local Compute host under Settings → LLMs first\./);
   // Confirm needs a host and at least one checked source.
-  assert.match(block, /disabled=\{busy \|\| !hostId \|\| checked\.length === 0\}/);
+  assert.match(block, /!hosts\.some\(host => host\.id === hostId\) \|\| checked\.length === 0/);
+  assert.match(block, /checked\.some\(id => !pack\.sources\.some\(source => source\.id === id\)\)/);
 });
 
 test("the block persists through updateWorkshop with sources, and Detach never opens on confirm", () => {
@@ -212,8 +213,8 @@ test("Workshop is a chat basic beside Review and Terminal", () => {
   assert.match(pane, /has-workshop/);
   assert.match(pane, /WORKSHOP_PANE/);
   assert.match(pane, /Resize workshop pane/);
-  assert.match(pane, /setTerminalOpen\(false\);\s+setWorkshopOpen\(false\);/);
-  assert.match(pane, /setFileOut\(false\);\s*setExtraEdits\(\[\]\);\s*setTerminalOpen\(false\);\s*setWorkshopOpen\(false\);\s*setWorkshopOut\(false\);/);
+  assert.match(pane, /paneOwner\.current = session\?\.id;\s*switchBrowserOwner\(session\?\.id\);/);
+  assert.match(pane, /setFileOut\(false\);\s*setExtraEdits\(\[\]\);\s*setWorkshopOpen\(false\);\s*setWorkshopOut\(false\);/);
 
   const css = deskCss();
   assert.match(css, /\.session\.has-workshop/);

@@ -343,7 +343,9 @@ test("the desk joins Cursor ledger events after a turn and on leftover refresh",
   const features = readFileSync(path.join(ROOT, "docs", "FEATURES.md"), "utf8");
   const plan = readFileSync(path.join(ROOT, "electron", "cursor-plan.ts"), "utf8");
   assert.match(preload, /cursor:ledger-events/);
-  assert.match(main, /fetchCursorLedgerEvents/);
+  const meter = readFileSync(path.join(ROOT, "electron", "meter-job.ts"), "utf8");
+  assert.match(main, /ipcMain\.handle\("cursor:ledger-events"[\s\S]{0,260}runDeskJob\(meterEntry, \{\s*type: "cursorLedger"/);
+  assert.match(meter, /case "cursorLedger": return fetchCursorLedgerEvents\(\{ startDate: job\.startDate, endDate: job\.endDate \}\)/);
   assert.match(plan, /GetCurrentPeriodUsage/);
   assert.match(plan, /GetFilteredUsageEvents/);
   assert.match(store, /joinCursorLedgerEvents/);

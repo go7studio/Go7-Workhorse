@@ -146,7 +146,7 @@ function record(value: unknown): LooseRecord | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as LooseRecord) : null;
 }
 
-function cloneState<T>(value: T): T {
+export function cloneForSettings<T>(value: T): T {
   // Settings is the only subtree these callers mutate. Cloning the chats as
   // well walked every transcript on the main process — about 1.4 seconds
   // each time a live desk saved — and nothing in this file reads a message.
@@ -240,7 +240,7 @@ function hydrateMcpRow(row: LooseRecord, vault: CredentialStore): void {
 
 /** Return a clone safe to write to workhorse-state.json. */
 export function protectStateCredentials<T extends LooseRecord>(state: T, vault: CredentialStore): T {
-  const next = cloneState(state);
+  const next = cloneForSettings(state);
   const settings = record(next.settings);
   const llms = record(settings?.llms);
   const custom = record(llms?.custom);
@@ -285,7 +285,7 @@ export function protectStateCredentials<T extends LooseRecord>(state: T, vault: 
 }
 
 function redactStateCredentials<T extends LooseRecord>(state: T): T {
-  const next = cloneState(state);
+  const next = cloneForSettings(state);
   const settings = record(next.settings);
   const llms = record(settings?.llms);
   const custom = record(llms?.custom);
@@ -326,7 +326,7 @@ export function protectStateCredentialsForSave<T extends LooseRecord>(state: T, 
 
 /** Return a clone hydrated for the renderer; legacy plaintext remains migratable. */
 export function hydrateStateCredentials<T extends LooseRecord>(state: T, vault: CredentialStore): T {
-  const next = cloneState(state);
+  const next = cloneForSettings(state);
   const settings = record(next.settings);
   const llms = record(settings?.llms);
   const custom = record(llms?.custom);

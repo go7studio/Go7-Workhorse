@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { imageSrc } from "../lib/images";
 import { pathToMediaUrl } from "../lib/media-display";
 import { useStoreSelector } from "../lib/store";
-import type { ChatImage } from "../lib/types";
+import type { ChatImage, ChatMessage } from "../lib/types";
 
 type ToolName = "box" | "circle" | "arrow" | "draw" | "text" | "delete";
 type TextFont = "sans" | "serif" | "mono";
@@ -82,6 +82,46 @@ const TOOLS: ToolName[] = ["box", "circle", "arrow", "draw", "text", "delete"];
 
 export function isMediaNote(image: ChatImage): boolean {
   return Boolean(image.text?.startsWith("Direct attention:"));
+}
+
+// Many tiles can share one long transcript. Cache only the notes by
+// immutable message list, so closing a chat releases its index too.
+const historyNotes = new WeakMap<ChatMessage[], Map<string, ChatImage>>();
+export function latestMediaNote(image: ChatImage, messages: ChatMessage[], drafts: ChatImage[] = []) {
+  const target = (image.mediaPath ?? image.sourcePath)?.trim();
+  const key = target ? "path:" + target : "name:" + image.name;
+  // The most recent unsent correction takes precedence over a sent note.
+  for (let i = drafts.length - 1; i >= 0; i--) {
+    const note = drafts[i]!;
+    if (isMediaNote(note) && (target ? (note.mediaPath ?? note.sourcePath)?.trim() === target : note.name === image.name)) return note;
+  }
+  let index = historyNotes.get(messages);
+  if (!index) {
+    index = new Map();
+    for (const message of messages) {
+      if (!message.images) continue;
+      for (const note of message.images) {
+        if (!isMediaNote(note)) continue;
+        index.set("name:" + note.name, note);
+        const path = (note.mediaPath ?? note.sourcePath)?.trim();
+        if (path) index.set("path:" + path, note);
+      }
+    }
+    historyNotes.set(messages, index);
+  }
+  return index.get(key);
+}
+
+function waitForSeek(media: HTMLVideoElement, timeout: number): Promise<void> {
+  return new Promise(resolve => {
+    const done = () => {
+      window.clearTimeout(timer);
+      media.removeEventListener("seeked", done);
+      resolve();
+    };
+    const timer = window.setTimeout(done, timeout);
+    media.addEventListener("seeked", done, { once: true });
+  });
 }
 
 /** Exact rendered box of an `object-fit: contain` media element inside its layout box. */
@@ -407,14 +447,7 @@ export function MediaFocus({
     if (saved) return saved;
     const session = store.sessions.find((item) => item.id === store.activeSessionId);
     if (!session) return undefined;
-    const pool = [
-      ...(session.composerImages ?? []),
-      ...session.messages.flatMap((message) => message.images ?? []),
-    ];
-    const targetPath = (image.mediaPath ?? image.sourcePath)?.trim();
-    return [...pool].reverse().find((item) =>
-      isMediaNote(item) && (targetPath ? (item.mediaPath ?? item.sourcePath)?.trim() === targetPath : item.name === image.name),
-    );
+    return latestMediaNote(image, session.messages, session.composerImages);
   });
   const [open, setOpen] = useState(initialOpen);
   const [annotateOn, setAnnotateOn] = useState(false);
@@ -450,7 +483,13 @@ export function MediaFocus({
   const [film, setFilm] = useState<string[]>([]);
   const grab = useRef({ x: 0, start: 0, end: 0 });
 
+  const capture = useRef(0);
+  const [finishing, setFinishing] = useState(false);
+  useEffect(() => () => { capture.current++; }, [src]);
   const close = () => {
+    capture.current++;
+    setFinishing(false);
+    setFilm([]);
     setOpen(false);
     onClose?.();
   };
@@ -533,11 +572,8 @@ export function MediaFocus({
       for (let index = 0; index < FILM_FRAMES; index += 1) {
         if (cancel) return;
         node.currentTime = (length * (index + 0.5)) / FILM_FRAMES;
-        await new Promise<void>((resolve) => {
-          const done = () => resolve();
-          node.addEventListener("seeked", done, { once: true });
-          window.setTimeout(done, 250);
-        });
+        await waitForSeek(node, 250);
+        if (cancel) return;
         if (!node.videoWidth || !shotCtx) continue;
         shotCtx.drawImage(node, 0, 0, 96, 54);
         try {
@@ -548,10 +584,12 @@ export function MediaFocus({
       }
       if (!cancel && urls.length) setFilm(urls);
     };
-    node.onloadedmetadata = () => void sample();
+    node.onloadedmetadata = () => void sample().catch(() => {});
     return () => {
       cancel = true;
-      node.src = "";
+      node.onloadedmetadata = null;
+      node.removeAttribute("src");
+      node.load();
     };
   }, [open, video, src]);
 
@@ -568,9 +606,11 @@ export function MediaFocus({
     }).ImageDecoder;
     if (!Decoder) return;
     let cancel = false;
+    const request = new AbortController();
     const run = async () => {
-      const response = await fetch(src);
+      const response = await fetch(src, { signal: request.signal });
       const bytes = new Uint8Array(await response.arrayBuffer());
+      if (cancel) return;
       const decoder = new Decoder({ data: bytes, type: "image/gif" });
       try {
         await decoder.tracks.ready;
@@ -589,8 +629,12 @@ export function MediaFocus({
           const canvas = document.createElement("canvas");
           canvas.width = 96;
           canvas.height = 54;
-          canvas.getContext("2d")?.drawImage(frame, 0, 0, 96, 54);
-          frame.close?.();
+          try {
+            if (cancel) return;
+            canvas.getContext("2d")?.drawImage(frame, 0, 0, 96, 54);
+          } finally {
+            frame.close?.();
+          }
           urls.push(canvas.toDataURL("image/jpeg", 0.7));
         }
         if (cancel || !urls.length) return;
@@ -601,9 +645,10 @@ export function MediaFocus({
         decoder.close?.();
       }
     };
-    void run();
+    void run().catch(() => {});
     return () => {
       cancel = true;
+      request.abort();
     };
   }, [open, video, gif, src]);
 
@@ -754,13 +799,20 @@ export function MediaFocus({
   };
 
   const finish = async () => {
+    if (finishing) return;
+    const ticket = ++capture.current;
+    setFinishing(true);
     const pending = note.trim();
     const live = (pending || marks.length) && (!video || end > start)
       ? [{ id: "pending", text: pending, start, end, color: SPAN_COLORS[spans.length % SPAN_COLORS.length], marks, heard: [...heard] }]
       : [];
-    const written = [...spans, ...live];
+    const written = editing
+      ? spans.map(span => span.id === editing && live[0]
+        ? { ...live[0], id: span.id, color: span.color } : span)
+      : [...spans, ...live];
     const leave = () => {
       close();
+      setEditing(null);
       setSpans([]);
       setNote("");
       setMarks([]);
@@ -821,11 +873,8 @@ export function MediaFocus({
               media.pause();
               if (Math.abs(media.currentTime - span.start) > 0.08) {
                 media.currentTime = span.start;
-                await new Promise<void>((resolve) => {
-                  const done = () => resolve();
-                  media.addEventListener("seeked", done, { once: true });
-                  window.setTimeout(done, 500);
-                });
+                await waitForSeek(media, 500);
+                if (ticket !== capture.current) return;
               }
             }
             ctx.drawImage(media, 0, 0, width, height);
@@ -857,6 +906,7 @@ export function MediaFocus({
     } catch {
       frame = undefined;
     }
+    if (ticket !== capture.current) return;
     const step = doneStep(written.length, Boolean(frame));
     if (step === "send-frame" && frame) onDrop?.("", frame);
     if (step === "send-text") {
@@ -1145,7 +1195,15 @@ export function MediaFocus({
                         {timed ? <em>{preciseClock(span.start)}–{preciseClock(span.end)}</em> : null}
                         <span>{span.text}</span>
                       </button>
-                      <button type="button" aria-label={`Remove note ${index + 1}`} onClick={() => setSpans((current) => current.filter((item) => item.id !== span.id))}>×</button>
+                      <button type="button" aria-label={`Remove note ${index + 1}`} onClick={() => {
+                        setSpans(current => current.filter(item => item.id !== span.id));
+                        if (editing === span.id) {
+                          setEditing(null);
+                          setNote("");
+                          setMarks([]);
+                          setTextPop(null);
+                        }
+                      }}>×</button>
                     </li>
                   ))}
                 </ol>
@@ -1220,8 +1278,8 @@ export function MediaFocus({
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
               />
-              <button type="submit">{editing ? "Save" : "Add note"}</button>
-              <button type="button" className="media-focus-done" onClick={() => void finish()}>Done</button>
+              <button type="submit" disabled={finishing || !note.trim() || (video && end <= start)}>{editing ? "Save" : "Add note"}</button>
+              <button type="button" className="media-focus-done" disabled={finishing} onClick={() => void finish()}>{finishing ? "Saving…" : "Done"}</button>
             </form>
           </div>
         </div>

@@ -25,14 +25,6 @@ export function FileViewer({
   const created = file.kind === "created";
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  useEffect(() => {
     const onRewind = (event: Event) => {
       const paths = (event as CustomEvent<string[]>).detail;
       if (!Array.isArray(paths) || !paths.some((item) => sameEditPath(item, file.path))) return;
@@ -129,7 +121,15 @@ export function FileViewer({
   const showDiffStat = Boolean(!viewOnly && diff && (diff.added > 0 || diff.deleted > 0));
 
   return (
-    <section className={docked ? "file-viewer docked" : "file-review file-viewer"}>
+    <section className={docked ? "file-viewer docked" : "file-review file-viewer"}
+      tabIndex={-1}
+      onKeyDown={event => {
+        if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing ||
+            !event.currentTarget.getClientRects().length) return;
+        event.stopPropagation();
+        event.preventDefault();
+        onClose();
+      }}>
       <header className="file-review-tabs">
         <div className="file-review-meta">
           <strong>{shownName}</strong>

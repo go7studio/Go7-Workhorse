@@ -369,8 +369,11 @@ test("the store seats a worker from the parent, not from the call", () => {
     /if \(from\.hidden\) \{[\s\S]{0,2600}?reason: sandboxSourceNote\(\{/,
     "site 2: the same rule on workhorse_request_permission, past the standing grant",
   );
-  // The elevate enqueue still exists below that guard, for the visible chat.
-  assert.match(store, /if \(from\.hidden\) \{[\s\S]{0,3400}?const need = classified\.need;[\s\S]{0,600}?kind: "elevate",/);
+  const action = store.slice(store.indexOf('if (action === "request-permission")'), store.indexOf('if (action === "request-vendor")'));
+  const visible = action.slice(action.indexOf("const need = classified.need;"));
+  assert.match(action, /if \(from\.hidden\) \{[\s\S]*?reason: sandboxSourceNote\(\{[\s\S]*?return;\s*\}\s*const need = classified\.need;/);
+  assert.match(visible, /elevatePeerReply\.current\.set\(requestId, result => window\.workhorse\?\.replyPeerAsk/);
+  assert.match(visible, /enqueuePermission\(current\.pending, \{\s*id: requestId,\s*sessionId: from\.id,\s*provider: from\.provider,[\s\S]*?kind: "elevate",\s*elevate: need,/);
 });
 
 test("the rules text tells a coordinator not to pass permission or sandbox", async () => {

@@ -6,6 +6,8 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { looksLikePaneMedia, paneMediaKind, paneMediaTitle } from "../src/lib/pane-media";
+import { openPaneMedia, readPaneMedia, clearPaneMedia } from "../src/ui/pane-media";
+import * as browser from "../src/ui/pane-browser";
 import { FileOpenProvider } from "../src/ui/FileOpen";
 import { MessageBody } from "../src/ui/MessageBody";
 
@@ -53,7 +55,9 @@ test("the browser pane plays the same path the chip opens", () => {
   assert.match(body, /openPaneMedia\(part\.text, \{ cwd, vendorSessionId \}\)/);
   assert.match(pane, /browser\.activeId === "media"/);
   assert.match(pane, /<PaneMedia \/>/);
-  assert.match(pane, /closeBrowserPage\("media"\)/);
+  assert.match(pane, /onClick=\{pressHeaderBrowser\}/);
+  assert.match(pane, /subscribeBrowserClose\(/);
+  assert.match(pane, /if \(id === "media"\) clearPaneMedia\(\)/);
   assert.match(bridge, /raw\.action === "open-clip"/);
   assert.match(bridge, /raw\.action === "select-chat"/);
   assert.match(store, /action === "open-clip"/);
@@ -61,4 +65,32 @@ test("the browser pane plays the same path the chip opens", () => {
   const player = readFileSync(path.join(ROOT, "src", "ui", "PaneMedia.tsx"), "utf8");
   assert.match(player, /pane-media-kind/);
   assert.match(player, /\scontrols\b/);
+});
+
+test("hide keeps the current clip and only closing its tab releases it", () => {
+  const closed: string[] = [];
+  const detach = browser.subscribeBrowserClose(id => {
+    closed.push(id);
+    if (id === "media") clearPaneMedia();
+  });
+  try {
+    browser.openNewBrowserTab();
+    const other = browser.browserDebugSnap().activeId;
+    const clip = openPaneMedia(CLIP);
+    assert.equal(clip?.kind, "video");
+    assert.equal(browser.browserDebugSnap().activeId, "media");
+    assert.equal(browser.pressHeaderBrowser(), false);
+    assert.equal(readPaneMedia(), clip);
+    assert.deepEqual(closed, []);
+    assert.equal(browser.pressHeaderBrowser(), true);
+    assert.equal(browser.browserDebugSnap().activeId, "media");
+    browser.closeBrowserPage("media");
+    assert.deepEqual(closed, ["media"]);
+    assert.equal(readPaneMedia(), null);
+    assert.equal(browser.browserDebugSnap().activeId, other);
+  } finally {
+    detach();
+    clearPaneMedia();
+    browser.closeBrowser();
+  }
 });

@@ -1359,7 +1359,7 @@ export function missionRowStatus(
   row: DeskLineupRow,
   child: Pick<Session, "id" | "status" | "agentRun"> | undefined,
 ): DeskLineupRowStatus {
-  const childRuns = child?.status === "running" || child?.agentRun?.status === "running";
+  const childRuns = child?.status === "needs-input" || child?.status === "running" || child?.agentRun?.status === "running";
   if (childRuns) return "running";
   const run = child?.agentRun?.status;
   // A run that has stopped wins over a stale row, so the parent does not keep
@@ -1369,11 +1369,18 @@ export function missionRowStatus(
   return row.status;
 }
 
+export function currentMissionRows(lineup: DeskLineup | undefined) {
+  const pass = lineup?.mission;
+  if (!lineup || !pass) return lineup?.rows ?? [];
+  return lineup.rows.filter(row => (!row.missionId || row.missionId === pass.id) &&
+    (row.iteration == null || row.iteration === pass.iteration));
+}
+
 export function missionState(
   lineup: DeskLineup | undefined,
   children: Array<Pick<Session, "id" | "status" | "agentRun">> = [],
 ): MissionState | undefined {
-  const rows = lineup?.rows ?? [];
+  const rows = currentMissionRows(lineup);
   if (rows.length === 0) return undefined;
   const byId = new Map(children.map((child) => [child.id, child]));
   const counts = { live: 0, done: 0, failed: 0, timedOut: 0, cancelled: 0, interrupted: 0, unknown: 0 };
@@ -1390,7 +1397,9 @@ export function missionState(
   const many = rows.length > 1;
   let word: string | undefined;
   let tone: MissionState["tone"];
-  if (counts.live > 0) {
+  if (rows.some(row => byId.get(row.childId)?.status === "needs-input")) {
+    word = "Needs you";
+  } else if (counts.live > 0) {
     word = "Working…";
   } else if (counts.failed > 0) {
     word = many ? `${counts.failed} failed` : "Failed";

@@ -1,3 +1,4 @@
+import { cloneForSettings } from "./credential-store";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -163,7 +164,7 @@ export function hydrateDetectedCustomCredentials<T extends LooseState>(
   detected: CustomLoginDetectResult,
 ): T {
   if (!detected.connected || !detected.config.apiKey.trim()) return state;
-  const next = structuredClone(state);
+  const next = cloneForSettings(state);
   const settings = asRecord(next.settings);
   const llms = asRecord(settings.llms);
   const rows = [asRecord(llms.custom)];
@@ -242,7 +243,7 @@ export function openClawKeyForBaseUrl(baseUrl: string, input: CustomLoginDetectI
 
 /** When the OS vault cannot decrypt, reuse OpenClaw/env keys already on this machine. */
 export function fillEmptyCustomBotKeys<T extends LooseState>(state: T, input: CustomLoginDetectInput = {}): T {
-  const next = structuredClone(state);
+  const next = cloneForSettings(state);
   const settings = asRecord(next.settings);
   const llms = asRecord(settings.llms);
   const rows = [asRecord(llms.custom)];

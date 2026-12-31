@@ -1,3 +1,4 @@
+import { useDelivery } from "../lib/permission-delivery";
 import { memo, useEffect, useMemo, useRef } from "react";
 import { useStoreSelector } from "../lib/store";
 import { sameWatchDesk, selectWatchDesk } from "../lib/store-select";
@@ -69,6 +70,8 @@ export const WatchBanners = memo(function WatchBanners({
       ? null
       : store.pending.find((item) => item.kind === "vendor" && (!session || item.sessionId === session.id));
 
+  const delivery = useDelivery(vendorAsk);
+  const sending = delivery === "sending";
   const showHold = Boolean(hold) && !setupOpen;
   if (setupOpen || (!showHold && !vendorAsk)) return null;
   return (
@@ -79,11 +82,13 @@ export const WatchBanners = memo(function WatchBanners({
             <strong>{vendorAskTitle(vendorAsk.vendor)}</strong>
             <span>{vendorAsk.detail}</span>
           </div>
+          {sending && <span role="status">Sending decision…</span>}
+          {delivery === "failed" && <span role="alert">Couldn’t confirm delivery. Choose again to retry.</span>}
           <div className="actions">
-            <button className="tiny deny" type="button" onClick={() => store.answerPermission(vendorAsk.id, "deny")}>
+            <button className="tiny deny" type="button" disabled={sending} onClick={() => store.answerPermission(vendorAsk.id, "deny")}>
               Deny
             </button>
-            <button className="primary" type="button" onClick={() => store.answerPermission(vendorAsk.id, "session")}>
+            <button className="primary" type="button" disabled={sending} onClick={() => store.answerPermission(vendorAsk.id, "session")}>
               {vendorAsk.vendor.status === "disabled"
                 ? `Turn ${vendorAsk.vendor.name} on`
                 : `Allow ${vendorAsk.vendor.name} this chat`}

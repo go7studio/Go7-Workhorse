@@ -44,7 +44,7 @@ export function workerSidebarLabel(session: Session, botName?: string): string {
   const mode = shortModeLabel(session.mode);
   const cancelled = session.agentRun?.status === "cancelled" ? "Cancelled" : "";
   const done =
-    session.agentRun?.status === "completed" && session.agentRun.executionOwner !== "parent" ? "Done" : "";
+    session.agentRun?.status === "completed" && session.agentRun.executionOwner !== "parent" && !crewTurnInFlight(session) ? "Done" : "";
   return [name, effort, mode, cancelled, done].filter(Boolean).join(" · ");
 }
 
@@ -91,7 +91,10 @@ export function ChatRow({
   const [moveSide, setMoveSide] = useState<"right" | "left">("right");
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(session.title);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<false | "chat" | "workers">(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const exportAttempt = useRef(0);
   const root = useRef<HTMLDivElement>(null);
   const moreBtn = useRef<HTMLButtonElement>(null);
   const menuBox = useRef<HTMLDivElement>(null);
@@ -135,7 +138,13 @@ export function ChatRow({
   }, [menu, confirmDelete]);
 
   useEffect(() => {
-    if (!menu) setMoveOpen(false);
+    if (!menu) {
+      exportAttempt.current++;
+      setExporting(false);
+      setMoveOpen(false);
+      setConfirmDelete(false);
+      setExportError("");
+    }
   }, [menu]);
 
   useLayoutEffect(() => {
@@ -180,7 +189,8 @@ export function ChatRow({
   useEffect(() => {
     if (renaming) {
       setDraft(session.title);
-      requestAnimationFrame(() => field.current?.select());
+      const frame = requestAnimationFrame(() => field.current?.select());
+      return () => cancelAnimationFrame(frame);
     }
   }, [renaming, session.title]);
 
@@ -189,6 +199,29 @@ export function ChatRow({
     setRenaming(false);
   };
 
+  const exportChat = async () => {
+    const attempt = ++exportAttempt.current;
+    setExporting(true);
+    setExportError("");
+    try {
+      const result = await desk.actions.exportSession(session.id);
+      if (attempt !== exportAttempt.current) return;
+      if (result.ok || result.canceled) setMenu(false);
+      else setExportError(result.message || "Could not export chat. Try again.");
+    } catch {
+      if (attempt === exportAttempt.current) setExportError("Could not export chat. Try again.");
+    } finally {
+      if (attempt === exportAttempt.current) setExporting(false);
+    }
+  };
+
+  let last: Session["messages"][number] | undefined;
+  if (menu) {
+    for (let i = session.messages.length - 1; i >= 0; i--) {
+      const message = session.messages[i]!;
+      if (message.role === "user" || message.role === "assistant") { last = message; break; }
+    }
+  }
   const clockLive = vendorTurnWorking(session) || Boolean(mission?.running);
   noteSidebarLive(session.id, clockLive);
   const talkedAt = sidebarTalkedAt(session);
@@ -320,10 +353,9 @@ export function ChatRow({
             </button>
             <button
               type="button"
+              disabled={!last}
+              title={last ? undefined : "Send a message before forking this chat."}
               onClick={() => {
-                const last = [...session.messages]
-                  .reverse()
-                  .find((message) => message.role === "user" || message.role === "assistant");
                 setMenu(false);
                 if (last) desk.actions.forkFrom(last.id, session.id);
               }}
@@ -365,13 +397,12 @@ export function ChatRow({
             </div>
             <button
               type="button"
-              onClick={() => {
-                setMenu(false);
-                void desk.actions.exportSession(session.id);
-              }}
+              disabled={exporting}
+              onClick={() => void exportChat()}
             >
-              Export chat
+              {exporting ? "Exporting…" : "Export chat"}
             </button>
+            {exportError && <p role="alert" className="row-meta">{exportError}</p>}
             <button
               type="button"
               onClick={() => {
@@ -386,14 +417,15 @@ export function ChatRow({
                 className="danger"
                 type="button"
                 onClick={() => {
+                  if (confirmDelete !== "workers") { setConfirmDelete("workers"); return; }
                   desk.actions.deleteWorkers(session.id);
                   setMenu(false);
                 }}
               >
-                Delete workers
+                {confirmDelete === "workers" ? "Delete workers for good" : "Delete workers"}
               </button>
             ) : null}
-            {confirmDelete ? (
+            {confirmDelete === "chat" ? (
               <button
                 className="danger"
                 type="button"
@@ -405,7 +437,7 @@ export function ChatRow({
                 Delete for good
               </button>
             ) : (
-              <button className="danger" type="button" onClick={() => setConfirmDelete(true)}>
+              <button className="danger" type="button" onClick={() => setConfirmDelete("chat")}>
                 Delete
               </button>
             )}

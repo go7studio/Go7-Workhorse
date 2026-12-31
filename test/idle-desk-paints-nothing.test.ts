@@ -174,3 +174,11 @@ test("an answer that lands as the deadline passes is still an answer", async () 
     rmSync(inbox, { recursive: true, force: true });
   }
 });
+
+test("a settled mission does not reschedule the crew chip on every composer render", () => {
+  const composer = readFileSync(path.join(ROOT, "src", "ui", "Composer.tsx"), "utf8");
+  // React compares array dependencies by identity. The width effect and the
+  // exit animation both consume this array, even with the window covered.
+  const binding = composer.match(/const crewModes = ([^;]+);/)?.[1];
+  assert.match(binding ?? "", /useMemo\(\(\) => orderedCrewModes\(session\?\.crewModes\), \[session\?\.crewModes\]\)/);
+});

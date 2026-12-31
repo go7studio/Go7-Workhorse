@@ -132,6 +132,10 @@ async function ensureManagedWorktreeNow(
     if (!containedPath(managedRoot, target)) return { ok: false, message: "Worktree target escaped the managed root." };
     fs.mkdirSync(managedRoot, { recursive: true });
 
+    const pending = holdingPath(managedRoot, session);
+    if (!absent(pending)) {
+      return { ok: false, message: `A previous cleanup kept this worker's folder at ${pending}. Recover it before opening a replacement.` };
+    }
     if (fs.existsSync(target)) {
       const existingRoot = path.resolve(await git(["-C", target, "rev-parse", "--show-toplevel"]));
       if (!sameFilesystemPath(existingRoot, target)) {
@@ -295,7 +299,7 @@ function headIsReachable(repo: string, target: string): boolean {
  * git's own line is written for somebody at a terminal.
  */
 function worktreeIsDirty(target: string): { held: string; paths: string[]; unknown: boolean } {
-  const status = gitSync(["-C", target, "status", "--porcelain"]);
+  const status = gitSync(["-C", target, "status", "--porcelain", "--untracked-files=all"]);
   if (!status.ok) return { held: "", paths: [], unknown: true };
   const rows = status.out.split("\n").map((row) => row.trimEnd()).filter(Boolean);
   if (rows.length === 0) return { held: "", paths: [], unknown: false };
@@ -1684,6 +1688,67 @@ function registrationDir(target: string, home: string): string | null {
 }
 
 /**
+ * An automatic sweep first moves the checkout somewhere no trash sweep
+ * visits. Until the second inspection succeeds the registration stays live.
+ * A crash or a failed rollback leaves an identifiable folder for recovery.
+ */
+function holdingPath(managedRoot: string, name: string): string {
+  return path.join(canonicalPath(managedRoot) + ".pending", name);
+}
+
+function absent(file: string): boolean {
+  try {
+    fs.lstatSync(file);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+function directoryId(dir: string): string {
+  const stat = fs.lstatSync(dir, { bigint: true });
+  if (!stat.isDirectory() || !stat.ino) throw new Error("Cannot verify directory identity");
+  return `${stat.dev}:${stat.ino}`;
+}
+
+function checkoutId(target: string, repo: string): string | null {
+  try {
+    const registration = registrationDir(target, repo);
+    const link = path.join(target, ".git");
+    if (!registration || !fs.lstatSync(link).isFile()) return null;
+    const back = fs.readFileSync(path.join(registration, "gitdir"), "utf8").trim();
+    if (!back || !sameFilesystemPath(path.resolve(registration, back), link)) return null;
+    return directoryId(target) + "/" + directoryId(registration);
+  } catch {
+    return null;
+  }
+}
+
+type CleanCheckout = { id: string; head: string; deadline: number; cancelled?: () => boolean };
+
+function inspectCheckout(target: string, repo: string, options: DropOptions): CleanCheckout | null {
+  const id = checkoutId(target, repo);
+  if (!id) return null;
+  const head = gitSync(["-C", target, "rev-parse", "--verify", "HEAD^{commit}"]);
+  if (!head.ok || !head.out) return null;
+  return { id, head: head.out, deadline: options.deadline, cancelled: options.cancelled };
+}
+
+function stillClean(target: string, repo: string, expected: CleanCheckout): boolean {
+  if (Date.now() > expected.deadline || expected.cancelled?.() || checkoutId(target, repo) !== expected.id) return false;
+  // An assume-unchanged or skip-worktree bit can hide local edits even from
+  // porcelain status. Only ordinary tracked entries qualify for cleanup.
+  const tracked = gitSync(["-C", target, "ls-files", "-v", "-z"]);
+  if (!tracked.ok || tracked.out.split("\0").some(entry => entry && !entry.startsWith("H "))) return false;
+  const ignored = ignoredWorkAtRisk(target);
+  if (ignored.unknown || ignored.paths.length) return false;
+  const status = gitSync(["-C", target, "status", "--porcelain=v2", "--branch", "--untracked-files=all", "--ignore-submodules=none"]);
+  const lines = status.out.split("\n");
+  return status.ok && lines.includes("# branch.oid " + expected.head) && lines.every(line => line.startsWith("# ")) &&
+    Date.now() <= expected.deadline && !expected.cancelled?.() && checkoutId(target, repo) === expected.id;
+}
+
+/**
  * Let a folder go in one step nothing can cut short.
  *
  * `git worktree remove` deletes file by file, and the sweep ran it under a
@@ -1706,9 +1771,10 @@ function releaseWorktree(
   managedRoot: string,
   force: boolean,
   admitted?: () => boolean,
+  expected?: CleanCheckout,
 ): { ok: true } | { ok: false; reason: string } {
-  if (!force) {
-    const status = gitSync(["-C", target, "status", "--porcelain", "--ignore-submodules=none"]);
+  if (!force && !expected) {
+    const status = gitSync(["-C", target, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"]);
     if (!status.ok) return { ok: false, reason: "git could not say what it holds, so nothing can vouch for its contents" };
     if (status.out) return { ok: false, reason: "it holds modified or untracked files" };
   }
@@ -1722,13 +1788,45 @@ function releaseWorktree(
     return { ok: false, reason: "the desk could not make a place to set it aside" };
   }
   if (admitted && !admitted()) return { ok: false, reason: "the active desk changed during inspection" };
-  const moved = gitSync(["-C", repo, "worktree", "move", target, aside]);
-  if (fs.existsSync(target) || !fs.existsSync(aside)) {
+  const destination = expected ? holdingPath(managedRoot, path.basename(target)) : aside;
+  if (expected) {
+    try {
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      if (!fs.lstatSync(path.dirname(destination)).isDirectory() || !absent(destination) || !home || !registration ||
+          !sameFilesystemPath(home, repo) || !stillClean(target, repo, expected) || !admitted?.()) {
+        return { ok: false, reason: "the checkout changed or could not be verified before moving" };
+      }
+    } catch {
+      return { ok: false, reason: "the holding directory is unavailable" };
+    }
+  }
+  const moved = gitSync(["-C", repo, "worktree", "move", target, destination]);
+  if (fs.existsSync(target) || !fs.existsSync(destination)) {
     return { ok: false, reason: moved.out.replace(/^fatal:\s*/i, "").split("\n")[0] || "git declined to move it" };
+  }
+  if (expected) {
+    try {
+      if (!moved.ok || !stillClean(destination, repo, expected) || !fs.lstatSync(trash).isDirectory() || !absent(aside)) {
+        throw new Error("Unverified move");
+      }
+      fs.renameSync(destination, aside);
+    } catch {
+      // Never delete an uncertain move. Restore only this exact checkout
+      // and never move over a replacement created while Git was running.
+      if (absent(target) && checkoutId(destination, repo) === expected.id) {
+        gitSync(["-C", repo, "worktree", "move", destination, target]);
+        if (checkoutId(target, repo) === expected.id) return { ok: false, reason: "the checkout changed during cleanup and was restored" };
+      }
+      return { ok: false, reason: `the checkout needs inspection at ${destination}` };
+    }
   }
   if (registration) {
     try {
-      fs.rmSync(registration, { recursive: true });
+      // Git moved this registration to the holding path. A newer checkout
+      // can reuse its name, so only remove the same directory we inspected.
+      if (!expected || directoryId(aside) + "/" + directoryId(registration) === expected.id) {
+        fs.rmSync(registration, { recursive: true });
+      }
     } catch {
       /* git lists it as prunable, and its own gc drops it */
     }
@@ -1788,6 +1886,7 @@ type DropOptions = {
   resumable: boolean;
   sessionName: string;
   cleanOnly?: boolean;
+  cancelled?: () => boolean;
   admitted?: () => boolean;
 };
 
@@ -1797,6 +1896,8 @@ function dropManagedWorktree(
 ): { dropped: boolean; reason: string; rescued?: string } {
   const repo = owningRepo(target);
   if (repo) {
+    const expected = options.cleanOnly ? inspectCheckout(target, repo, options) : null;
+    if (options.cleanOnly && !expected) return { dropped: false, reason: "the checkout identity could not be verified" };
     const status = worktreeIsDirty(target);
     if (status.unknown) {
       return { dropped: false, reason: "git could not say what it holds, so nothing can vouch for its contents" };
@@ -1857,7 +1958,9 @@ function dropManagedWorktree(
     // Git refuses a dirty folder without --force. Only a folder the rescue
     // just proved it holds byte for byte, and read again unchanged, is given
     // it, and only once nothing but rebuildable caches is left beside it.
-    const released = releaseWorktree(repo, target, options.managedRoot, Boolean(rescued && status.held), options.admitted);
+    const released = releaseWorktree(
+      repo, target, options.managedRoot, Boolean(rescued && status.held), options.admitted, expected ?? undefined,
+    );
     if (released.ok) return { dropped: true, reason: "", ...(rescued ? { rescued } : {}) };
     return { dropped: false, reason: released.reason, ...(rescued ? { rescued } : {}) };
   }
@@ -2017,6 +2120,7 @@ export function pruneOrphanWorktrees(
     };
     const outcome = dropManagedWorktree(target, {
       admitted: options.cleanOnly ? admitted : undefined,
+      cancelled: options.cancelled,
       cleanOnly: options.cleanOnly,
       managedRoot,
       tempRoot: options.tempRoot ?? os.tmpdir(),

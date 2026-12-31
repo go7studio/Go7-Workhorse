@@ -255,3 +255,15 @@ test("opening and closing the browser never animates the transcript column", () 
     assert.match(reduced?.declarations ?? "", /animation:\s*none/);
   }
 });
+
+test("an empty desk shows the Workshop rail only when explicitly opened", () => {
+  assert.equal(rail(), "");
+  pane.selectBrowserPage("workshop");
+  assert.match(rail(), /No packs are on\./);
+  pane.openNewBrowserTab();
+  pane.closeBrowserPage("workshop");
+  assert.match(rail(), /New tab/);
+  assert.doesNotMatch(rail(), /No packs are on\./);
+  pane.closeBrowser();
+  assert.equal(rail(), "");
+});

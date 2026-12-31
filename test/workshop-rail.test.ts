@@ -563,7 +563,7 @@ test("the browser opens onto an even share of the room beside the sidebar", () =
 
 test("rail source exposes Manage on collapsed/expanded; empty hides the rail; sheet is Manage packs", () => {
   const rail = readFileSync(path.join(ROOT, "src", "ui", "WorkshopRail.tsx"), "utf8");
-  assert.match(rail, /if \(!browser\.workshop && browser\.pages\.length === 0\) return null/);
+  assert.match(rail, /if \(on\.length === 0 && browser\.pages\.length === 0 && !browser\.workshop\) return null/);
   assert.doesNotMatch(rail, /workshop-rail-add-packs/);
   assert.doesNotMatch(rail, /workshop-rail-turn-on/);
   assert.doesNotMatch(rail, /Add packs/);
@@ -639,7 +639,7 @@ test("ADV A–F: all-Off honesty, Remove confirm, Available name, sheet Detach h
   const rail = readFileSync(path.join(ROOT, "src", "ui", "WorkshopRail.tsx"), "utf8");
   const block = readFileSync(path.join(ROOT, "src", "ui", "WorkshopBlock.tsx"), "utf8");
   // A: nothing On → rail hidden; Install / Turn on live in Settings → Workshop.
-  assert.match(rail, /if \(!browser\.workshop && browser\.pages\.length === 0\) return null/);
+  assert.match(rail, /setBrowserHost\(on\.length > 0 \|\| browser\.pages\.length > 0 \|\| browser\.workshop\)/);
   assert.doesNotMatch(rail, /workshop-rail-turn-on/);
   assert.doesNotMatch(rail, /workshopList/);
   assert.doesNotMatch(rail, /zeroInstalled/);

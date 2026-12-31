@@ -6256,6 +6256,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             }
             if (action === "browser-add") {
               const kind = (payload.name || "").trim();
+              if (kind === "probe" && window.workhorse?.development) {
+                const { tabProbe } = await import("../ui/tab-probe");
+                const result = tabProbe(payload.message, latest.activeSessionId, Boolean(latest.panel || latest.sheet));
+                await replyAsk({ text: JSON.stringify(result) });
+                return;
+              }
               if (kind === "start") {
                 openNewBrowserTab();
                 await replyAsk({ text: JSON.stringify({ ok: true, opened: "start", ...browserDebugSnap() }) });

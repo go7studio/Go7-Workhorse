@@ -1,0 +1,104 @@
+# Verifying a change to the desk
+
+Start with the job someone is trying to finish. Write down the visible result,
+the effect that proves it happened and what should survive a restart. A button
+label or a successful bridge reply alone cannot establish all three.
+
+## Repeatable checks
+
+Use a clean checkout with its own dependencies. Record the commit, build
+channel, OS, Node version, window size, focus, power state and fixture size.
+Keep profiles, private traces and recordings outside the repository.
+
+| Check | How to run | Evidence |
+| --- | --- | --- |
+| Deterministic effects | `node --import tsx --test --test-concurrency=1 --test-timeout=120000 test/desk-effects.test.ts test/context-window-choice.test.ts test/pane-page.test.ts test/process-hygiene.test.ts test/workshop-rail.test.ts test/support-surfaces.test.ts` | Queue ordering and release, one-shot commands, ACP requests, browser teardown, tab state, search results and child exits |
+| Synthetic workload | `node --import tsx test/desk-soak.ts > desk-soak.json` | Five raw repeats at two sizes. Real local Node children and in-memory ACP peers. No vendor calls |
+| Packaged Windows Dev | Run the PowerShell example below | A timeline of tab operations, DOM state, listener count and per-process samples |
+| Full regression | `npm run build` then `npm test` | Check type errors, test counts, skips, timeouts and remaining TODOs. CI runs the suite on Windows, macOS and Linux |
+
+### Installed desk
+
+Use the Dev build from the revision under test. Select an idle test chat with no
+open panes. Leave the desk alone during the check. Use PowerShell 7 and choose
+an unused report path. The script checks the installation, listener PID,
+executable and window title. It refuses a pre-existing pane. It never needs a
+token in a command line.
+
+```powershell
+./scripts/verify-desk.ps1 -OutputPath ./tabs.json -Cycles 5 -Tabs 12
+./scripts/verify-desk.ps1 -OutputPath ./hardware.json -Cycles 10 -Tabs 24 -Hardware -CoolDownSeconds 30
+```
+
+An optional `-OtherChat` takes a second idle test chat's exact ID. This exercises
+a real selection change with three open start pages. It should restore the first
+chat. As with manual navigation, leaving a chat can flush its draft. Use chats
+intended for verification. Do not use a busy desk for this test.
+
+The authenticated `browser-add` probe on Dev runs the same open, select and
+close functions used by the tab strip. It checks the committed React tree,
+including tab order and selection, Browser pressed state, the address field,
+add and close controls, keyboard ownership and whether a full strip reveals the
+active tab. The check permits a bounded exit animation. It cannot prove hit
+testing, keyboard event dispatch or an actual frame reaching the monitor.
+
+When recording an occluded Dev window, a `browser-add` request with name
+`probe` and message `record` allows Chromium to paint in the background for
+20 seconds. This does not start a recorder. Capture only the Dev window and
+inspect the recording for movement, clipping, focus changes and the final
+state. Recordings can contain private content. Exclude capture and its entire
+20-second interval from measurements. Check the sidebar version and the
+installed package separately.
+
+### Reading a run
+
+- `commitMs` covers the synchronous action and the probe's layout reads.
+  `roundTripMs` includes local HTTP, IPC and the client. `settledMs` includes
+  retries at 80 ms intervals for a closing pane. A chat switch includes the
+  existing 40 ms sampling timer, which can be throttled in the background.
+- Match each process by PID and start time. Sum private bytes for the desk.
+  Shared pages can appear in more than one working set. Divide the CPU-time
+  difference by elapsed wall time and logical processor count for machine
+  share. Discard intervals with changed membership or report churn separately.
+- Hardware mode samples cumulative Windows transfer counters, including pipe
+  traffic. These do not measure physical disk writes. The largest sampled GPU
+  engine value is a snapshot. Zero does not rule out bursts. Check the engine
+  count for missing counters. External vendor processes are outside this list.
+- Compare a fixed history with a separate growing-history workload. Report the
+  first, peak, repeated closed and cooled samples. A high-water mark alone
+  cannot diagnose a leak. Investigate increasing retained objects, listeners,
+  resources or closed-state memory across several runs.
+- The synthetic workload times normalization, indexing, two searches, roster
+  projection and preparing save data in memory. It uses identity hooks for
+  attachment and secret processing. Disk durability, rendering and model
+  inference require independent checks. The real child fixture measures host
+  teardown separately from exit observation. Compare queue keys, live slots,
+  PIDs, process trees and restored session identity independently.
+- Use the same machine and visibility state for before and after. Alternate
+  builds where possible. Keep at least five repetitions and report the median,
+  upper tail, failures and raw data. Do not turn a noisy timing delta into a
+  CI threshold. Use the work-count budgets in [Performance](PERFORMANCE.md).
+
+## Review checklist for a feature
+
+The following checks include scenarios which still require independent
+interaction and persistence tests. A green tab run does not cover them.
+
+| Task | Visible result | Independent proof and failure case |
+| --- | --- | --- |
+| Create, rename, move, archive and restore a chat | Correct sidebar row and project, one selection | Read the owning project and reopen after a save. A refused move leaves the old owner intact |
+| Type, switch twice, reopen and send | Same draft, caret and attachments, one user turn | Compare draft storage and one outbound request. A remount must never resend a delivered Enter |
+| Change model, effort, context or sandbox | Show requested and confirmed choices separately when they differ | Inspect launch options or ACP traffic and the restored choice. Exercise A → B → A, delayed acknowledgment, unsupported choices and rejection |
+| Read older messages while output streams | First visible turn stays anchored. Latest returns to the tail | Track the turn ID and offset through image loads, changes to the composer height and older history loading |
+| Approve, deny or stop | Only the relevant chat changes | Inspect a single matching protocol reply and late events. Check cancellation during startup and while awaiting permission |
+| Open, select and close a pane | Active tab in view, header and content agree | Read the backing resource after close. For web content, a closed page must no longer answer a snapshot request |
+| Hide and stop a terminal | A hidden running job remains discoverable | Reattach to the same shell. Explicit stop must end its owned tree and report failure if it survives |
+| Change settings, quit and reopen | The saved value returns | Read a fresh persisted copy and inspect the next runtime request. Include a write failure and quit before debounce |
+| Run multiple providers | Independent usage, permissions and cancellation | Check identity, budgets and surviving sibling processes. Include a declined or disconnected provider |
+
+Use a new marker for each action. Scope the match to the active chat and verify
+that an unrelated chat did not change. Exercise pointer and keyboard routes,
+including Space, Enter, Escape, Tab, IME composition and focus return. Test
+the minimum window, normal width, display scaling and reduced motion. Capture
+the first failed postcondition, the last known good state and the smallest
+reproduction. Never publish prompts, credentials or private profile files.

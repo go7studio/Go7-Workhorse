@@ -245,6 +245,8 @@ export function isRetryablePeerAskTransport(error: unknown): boolean {
 }
 
 export type BridgeRecord = {
+  install?: "development" | "release";
+  name?: string;
   url: string;
   token: string;
   inbox: string;
@@ -308,10 +310,11 @@ function defaultBridgeRecordIo(): BridgeRecordIo {
 
 export function writeBridgeRecord(
   statePath: string,
-  info: { url: string; token: string },
+  info: Omit<BridgeRecord, "inbox">,
   io: BridgeRecordIo = defaultBridgeRecordIo(),
 ): BridgeRecord {
   const record: BridgeRecord = {
+    ...(info.install && { install: info.install, name: info.name }),
     url: info.url,
     token: info.token,
     inbox: inboxDirFor(statePath),
@@ -335,6 +338,7 @@ export function readBridgeRecord(statePath?: string): BridgeRecord | null {
     const raw = JSON.parse(fs.readFileSync(bridgeRecordPath(dest), "utf8")) as Partial<BridgeRecord>;
     if (!raw.url || !raw.token) return null;
     return {
+      ...(raw.install === "development" || raw.install === "release" ? { install: raw.install, name: raw.name } : {}),
       url: raw.url,
       token: raw.token,
       inbox: raw.inbox || inboxDirFor(dest),

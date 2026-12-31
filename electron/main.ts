@@ -1112,7 +1112,8 @@ function createWindow() {
     event.preventDefault();
   });
   win.once("ready-to-show", () => {
-    win.show();
+    if (development && process.env.WORKHORSE_QUIET === "1") win.showInactive();
+    else win.show();
     syncPerfBackgrounded();
   });
   win.on("focus", syncPerfBackgrounded);
@@ -1457,6 +1458,21 @@ app.whenReady().then(async () => {
   const handlePeerAsk = async (ask: PeerAsk) => {
     const win = liveDeskWindow();
     if (!win || win.webContents.isDestroyed()) return { error: "Workhorse window is closed" };
+    // An occluded Chromium window can keep presenting the last frame throughout
+    // a successful tab check. Allow a short capture on the installed Dev desk.
+    // Ordinary measurements must keep the normal background policy.
+    if (ask.mode === "bots" && ask.action === "browser-add" && ask.name === "probe" &&
+        ask.message === "record" && isInstalledDevExe() && runtimeIdentity.install === "development") {
+      const contents = win.webContents;
+      if (win.isMinimized()) return { error: "The Dev window is minimized." };
+      if (contents.getBackgroundThrottling()) {
+        contents.setBackgroundThrottling(false);
+        setTimeout(() => {
+          if (!contents.isDestroyed()) contents.setBackgroundThrottling(true);
+        }, 20_000).unref();
+      }
+      return { text: JSON.stringify({ ok: true }) };
+    }
     if (ask.action === "viewer") return viewerHost.handle(ask);
     if (ask.action === "open-media") {
       const file = ask.message.trim();
@@ -1615,7 +1631,9 @@ app.whenReady().then(async () => {
   void startWorkhorseBridge(handlePeerAsk)
     .then((bridge) => {
       linkBridgeListening = true;
-      const record = writeBridgeRecord(statePath(), { url: bridge.url, token: bridge.token });
+      const record = writeBridgeRecord(statePath(), {
+        url: bridge.url, token: bridge.token, install: runtimeIdentity.install, name: runtimeIdentity.name,
+      });
       watchPeerInbox(record.inbox, handlePeerAsk);
       process.env.WORKHORSE_BRIDGE_URL = bridge.url;
       process.env.WORKHORSE_BRIDGE_TOKEN = bridge.token;

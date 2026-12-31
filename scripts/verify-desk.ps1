@@ -1,0 +1,164 @@
+# Windows only. Run against the installed Dev desk with an empty pane.
+# The report contains counters and timings, never chat identifiers or text.
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory)][string] $OutputPath,
+  [ValidateRange(1,100)][int] $Cycles = 5,
+  [ValidateRange(3,32)][int] $Tabs = 12,
+  [ValidateRange(0,120)][int] $CoolDownSeconds = 5,
+  [switch] $Hardware,
+  [string] $OtherChat = ""
+)
+$ErrorActionPreference = 'Stop'
+if (Test-Path -LiteralPath $OutputPath) { throw 'Choose a new output file.' }
+$exe = "$env:LOCALAPPDATA\Programs\Go7 Workhorse Dev\Go7 Workhorse.exe"
+$version = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
+$record = Get-Content -Raw -LiteralPath "$env:APPDATA\Go7 Workhorse Dev\workhorse-bridge.json" | ConvertFrom-Json
+if ($record.install -ne 'development' -or $record.url -notmatch '^http://127\.0\.0\.1:\d+$' -or !$record.token) {
+  throw 'Expected a local Dev bridge.'
+}
+$listener = Get-NetTCPConnection -State Listen -LocalPort ([uri]$record.url).Port -LocalAddress '127.0.0.1'
+$main = Get-Process -Id $listener.OwningProcess
+if ($main.Path -ne $exe -or $main.MainWindowTitle -ne 'Workhorse DEV') { throw 'Wrong desk.' }
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$window = Add-Type -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);' -Name "WindowState" -Namespace "WorkhorseCheck" -PassThru
+$samples = [Collections.Generic.List[object]]::new()
+$steps = [Collections.Generic.List[object]]::new()
+$owned = [Collections.Generic.List[string]]::new()
+
+function Invoke-DeskAction($Body) {
+  $result = Invoke-RestMethod -Uri "$($record.url)/bots" -Method Post -ContentType 'application/json' -TimeoutSec 8 -MaximumRedirection 0 -Headers @{
+    Authorization = "Bearer $($record.token)"
+  } -Body ($Body | ConvertTo-Json -Compress)
+  $reply = $result.text | ConvertFrom-Json
+  if (!$reply.ok) { throw "Dev refused action. $($reply.reason)" }
+  return $reply
+}
+function Read-TabState([string] $Command = 'read') {
+  return Invoke-DeskAction @{ action='browser-add'; name='probe'; message=$Command }
+}
+function Add-ResourceSample($Phase) {
+  $procs = @(Get-Process -Name 'Go7 Workhorse' | Where-Object Path -eq $exe)
+  if ($main.HasExited) { throw 'Dev restarted.' }
+  $rows = foreach ($proc in $procs) {
+    [ordered]@{
+      pid=$proc.Id; started=$proc.StartTime.ToUniversalTime().Ticks.ToString()
+      cpuMs=[math]::Round($proc.CPU * 1000, 2); handles=$proc.HandleCount
+      threads=$proc.Threads.Count; privateBytes=$proc.PrivateMemorySize64; workingSet=$proc.WorkingSet64
+    }
+  }
+  $sample = [ordered]@{
+    phase=$Phase; ms=$clock.ElapsedMilliseconds; cycle=$cycle
+    minimized=$window::IsIconic($main.MainWindowHandle); processes=@($rows)
+  }
+  if ($Hardware) {
+    # Windows engine percentages are independent. A sum can exceed 100.
+    $pidFilter = ($procs.Id | ForEach-Object { "ProcessId=$_" }) -join ' OR '
+    $info = @(Get-CimInstance Win32_Process -Filter $pidFilter -Property ProcessId,ReadTransferCount,WriteTransferCount)
+    $sample.readBytes = ($info | Measure-Object ReadTransferCount -Sum).Sum
+    $sample.writeBytes = ($info | Measure-Object WriteTransferCount -Sum).Sum
+    $engines = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -match '^pid_(\d+)_' -and [int]$Matches[1] -in $procs.Id })
+    $sample.gpuEngineCount = $engines.Count
+    $sample.busiestGpuEnginePct = ($engines | Measure-Object UtilizationPercentage -Maximum).Maximum
+  }
+  $samples.Add($sample)
+}
+function Test-TabChange($Command, $ExpectedIndex) {
+  $start = $clock.Elapsed.TotalMilliseconds
+  $state = Read-TabState $Command
+  $commit = $state.commitMs
+  $elapsed = $clock.Elapsed.TotalMilliseconds - $start
+  if ($state.session -ne $initial.session) { throw 'Chat changed during check.' }
+  if ($Command -eq 'open') { $owned.Add($state.activeId) }
+  if ($Command.StartsWith('close ')) { [void]$owned.Remove($Command.Substring(6)) }
+  # The last pane animates out. Bound the wait and report it separately.
+  while ($state.rendered -ne $owned.Count -and $clock.Elapsed.TotalMilliseconds - $start -lt 2500) {
+    Start-Sleep -Milliseconds 80
+    $state = Read-TabState
+  }
+  $steps.Add([ordered]@{
+    action=$Command.Split(' ')[0]; cycle=$cycle; count=$owned.Count; nodes=$state.nodes
+    roundTripMs=[math]::Round($elapsed,2); settledMs=[math]::Round($clock.Elapsed.TotalMilliseconds-$start,2)
+    commitMs=[math]::Round($commit,2); listeners=$state.listeners
+    visibility=$state.visibility; focused=$state.focused
+    viewportWidth=$state.viewportWidth; activeWidth=$state.activeWidth; activeVisible=$state.activeVisible
+  })
+  if (($state.pages -join ',') -ne ($owned -join ',') -or $state.rendered -ne $owned.Count -or
+      $state.closeControls -ne $owned.Count -or $state.listeners -ne $initial.listeners -or
+      $state.selected.Count -ne [int]($owned.Count -gt 0) -or $state.addControls -ne [int]($owned.Count -gt 0) -or
+      $state.addressVisible -ne ($owned.Count -gt 0) -or $state.headerPressed -ne ($owned.Count -gt 0) -or
+      !$state.protectedKeys) { throw "Tab state and DOM disagree after $Command." }
+  if ($owned.Count -and ($state.selected[0] -ne $ExpectedIndex -or $state.activeId -ne $owned[$ExpectedIndex])) {
+    throw "Unexpected active tab after $Command."
+  }
+}
+function Select-TestChat($Chat) {
+  $start = $clock.Elapsed.TotalMilliseconds
+  $reply = Invoke-DeskAction @{ action='select-chat'; chat=$Chat; name='fast' }
+  $state = Read-TabState
+  if ($state.session -ne $reply.sessionId -or $null -eq $reply.samples[0].gap) { throw 'Chat did not render.' }
+  if ($reply.sessionId -ne $Chat -and $Chat -eq $initial.session) { throw 'Original chat could not be restored.' }
+  $steps.Add([ordered]@{
+    action='switch'; cycle=$cycle; count=$state.pages.Count; gap=$reply.samples[0].gap
+    landed=$reply.settled; roundTripMs=[math]::Round($clock.Elapsed.TotalMilliseconds-$start,2)
+  })
+  return $state
+}
+
+$initial = Read-TabState
+if ($initial.pages.Count -or $initial.rendered -or !$initial.session) { throw 'Select an idle chat with no tabs open.' }
+$cycle = 0
+$passed = $false
+$switched = $false
+try {
+  Add-ResourceSample idle
+  for ($cycle=1; $cycle -le $Cycles; $cycle++) {
+    for ($i=0; $i -lt $Tabs; $i++) { Test-TabChange open $i }
+    # Check visibility after the opening animation and column resize, separately from commit time.
+    $deadline = $clock.ElapsedMilliseconds + 2500
+    do {
+      Start-Sleep -Milliseconds 100
+      $full = Read-TabState
+    } until (($full.viewportWidth -gt 120 -and $full.activeVisible -and $full.activeWidth -ge 76) -or $clock.ElapsedMilliseconds -gt $deadline)
+    if (!$full.activeVisible -or $full.activeWidth -lt 76) { throw 'Selected tab is clipped or squeezed.' }
+    Add-ResourceSample full
+    Test-TabChange "select $($owned[0])" 0
+    Test-TabChange "close $($owned[1])" 0
+    Test-TabChange "close $($owned[0])" 0
+    Test-TabChange "select $($owned[-1])" ($owned.Count-1)
+    while ($owned.Count) { Test-TabChange "close $($owned[-1])" ($owned.Count-2) }
+    Add-ResourceSample closed
+  }
+  if ($OtherChat) {
+    $cycle = $Cycles
+    for ($i=0; $i -lt 3; $i++) { Test-TabChange open $i }
+    $switched = $true
+    $other = Select-TestChat $OtherChat
+    if ($other.session -eq $initial.session) { throw 'Choose a different chat.' }
+    if ($other.pages.Count) { throw "Chat switch left $($other.pages.Count) start tabs behind." }
+    $owned.Clear()
+    $back = Select-TestChat $initial.session
+    $switched = $false
+    if ($back.session -ne $initial.session -or $back.pages.Count) { throw 'Chat did not return cleanly.' }
+  }
+  if ($CoolDownSeconds) { Start-Sleep -Seconds $CoolDownSeconds }
+  Add-ResourceSample cooldown
+  $passed = $true
+} finally {
+  try {
+    if ($owned.Count -or $switched) {
+      $remaining = Read-TabState
+      foreach ($id in $owned) {
+        if ($id -in $remaining.pages) { $null = Read-TabState "close $id" }
+      }
+      if ($switched) { $null = Select-TestChat $initial.session }
+    }
+  } finally {
+    [ordered]@{
+      version=$version; mainPid=$main.Id; logicalProcessors=[Environment]::ProcessorCount
+      cycles=$Cycles; tabs=$Tabs; passed=$passed; durationMs=$clock.ElapsedMilliseconds
+      samples=$samples; steps=$steps
+    } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $OutputPath -Encoding utf8
+  }
+}

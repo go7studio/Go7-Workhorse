@@ -251,7 +251,9 @@ export function stopOwnedProcess(child: ChildProcess): Promise<StopResult> {
   entry.failure = undefined;
   entry.stopping = stopOwnedTree(entry).then(result => {
     entry.stopping = undefined;
-    if (result.ok) {
+    // An exited root with no observable descendants cannot be retried.
+    // Preserve the warning for the caller, never signal a reused PID.
+    if (result.ok || result.unverifiedExit) {
       if (tracked.get(pid) === entry) forgetProcessGroup(pid);
     } else {
       entry.failure = result.message;

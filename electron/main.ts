@@ -2289,7 +2289,7 @@ app.whenReady().then(async () => {
         root: typeof record.root === "string" ? record.root : "",
       },
       path.join(app.getPath("userData"), "worktrees"),
-    ));
+    )).catch(error => ({ ok: false, message: error instanceof Error ? error.message : "Could not prepare the workspace." }));
   });
 
   /*

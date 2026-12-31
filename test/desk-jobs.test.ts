@@ -78,3 +78,14 @@ test("concurrent discovery shares work, invalidation detaches old reads and a fa
   await assert.rejects(reads.read(["fail"]));
   assert.equal(await reads.read(["a"]), 4);
 });
+
+test("an unresponsive maintenance job refuses the open and still owns the directory", async () => {
+  const guard = new SweepGuard(15);
+  let finish!: () => void;
+  const run = guard.start(() => new Promise<void>(resolve => { finish = resolve; }));
+  await assert.rejects(guard.open(async () => assert.fail("overlap")), /maintenance is still running/);
+  assert.equal(await guard.start(async () => "next"), undefined);
+  finish();
+  await run;
+  assert.equal(await guard.open(async () => "available"), "available");
+});

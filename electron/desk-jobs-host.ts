@@ -58,6 +58,7 @@ export function runDeskJob<T extends DeskJob | MeterJob>(entry: string, job: T, 
 export class SweepGuard {
   private running?: { stop: Int32Array; done: Promise<unknown> };
   private opening = 0;
+  constructor(private readonly openWaitMs = 5000) {}
 
   async start<T>(job: (stop: Int32Array) => Promise<T>): Promise<T | undefined> {
     if (this.opening || this.running) return;
@@ -77,7 +78,17 @@ export class SweepGuard {
     try {
       this.cancel();
       // A move might have already begun. Acknowledge its result before reusing the path.
-      await this.running?.done.catch(() => undefined);
+      if (this.running) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            this.running.done.catch(() => undefined),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error("Workspace maintenance is still running. Try opening again shortly.")), this.openWaitMs);
+            }),
+          ]);
+        } finally { clearTimeout(timer); }
+      }
       return await ensure();
     } finally { this.opening--; }
   }

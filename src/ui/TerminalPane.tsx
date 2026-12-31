@@ -66,7 +66,7 @@ export function TerminalPane({
     setMessage("Stopping shell and child processes…");
     const result = await window.workhorse?.terminalStop?.(sessionId).catch(() => undefined);
     if (generation.current !== current) return;
-    setStatus(result?.ok ? "ended" : "failed");
+    setStatus(result?.ok || result?.unverifiedExit ? "ended" : "failed");
     setMessage(result?.ok ? "Shell stopped." : result?.message || "Could not confirm exit. Retry stop.");
   };
 

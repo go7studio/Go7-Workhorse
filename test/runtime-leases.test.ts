@@ -246,3 +246,15 @@ test("terminal acknowledges a real shell and child only after both exits", { tim
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test("a shell exiting during a failed snapshot reports a warning without offering a futile retry", async () => {
+  const child = { pid: 10, exitCode: null as number | null };
+  const result = await stopping({ child: child as ChildProcess }, {
+    windows: true, graceMs: 0, verifyMs: 0,
+    sample: async () => { child.exitCode = 0; throw new Error("no sample"); },
+    alive: () => true, stopWindows: async () => assert.fail("reused PID"), signal: () => assert.fail(),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.unverifiedExit, true);
+  assert.match(result.message ?? "", /Could not verify/);
+});

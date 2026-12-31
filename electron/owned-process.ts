@@ -3,7 +3,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { deskHelperEnv } from "./desk-path";
 
-export type StopResult = { ok: boolean; message?: string };
+export type StopResult = { ok: boolean; message?: string; unverifiedExit?: boolean };
 export type ProcessSample = {
   pid: number;
   ppid: number;
@@ -157,7 +157,7 @@ export async function stopBatch(requests: StopRequest[], io: StopDependencies): 
       pending.delete(item);
       item.resolve(members
         ? { ok: true }
-        : { ok: false, message: "Shell or runtime exited. Could not verify its child processes." });
+        : { ok: false, unverifiedExit: true, message: "Shell or runtime exited. Could not verify its child processes." });
     }
     if (!pending.size) return;
     const elapsed = performance.now() - start;

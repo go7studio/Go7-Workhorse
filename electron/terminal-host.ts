@@ -103,7 +103,9 @@ export class TerminalHost {
     if (slot.stopping) return slot.stopping;
     slot.stopping = stopOwnedProcess(slot.child).then(result => {
       slot.stopping = undefined;
-      if (result.ok) {
+      // An exited root with no observable descendants cannot be retried.
+      // Preserve the warning for the caller, never signal a reused PID.
+      if (result.ok || result.unverifiedExit) {
         if (this.slots.get(sessionId) === slot) this.slots.delete(sessionId);
       } else {
         slot.failure = result.message;

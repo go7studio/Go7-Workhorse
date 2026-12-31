@@ -225,10 +225,13 @@ try {
     $other = Select-TestChat $OtherChat
     if ($other.session -eq $initial.session) { throw 'Choose a different chat.' }
     if ($other.pages.Count) { throw "Chat switch left $($other.pages.Count) start tabs behind." }
-    $owned.Clear()
     $back = Select-TestChat $initial.session
     $switched = $false
-    if ($back.session -ne $initial.session -or $back.pages.Count) { throw 'Chat did not return cleanly.' }
+    if ($back.session -cne $initial.session -or $back.activeId -cne $owned[-1] -or
+        ($back.pages -join ',') -cne ($owned -join ',')) { throw 'Chat tab order or selection did not survive.' }
+    $null = Read-TabState 'close-all'
+    $owned.Clear()
+    if ((Read-TabState).pages.Count) { throw 'Restored tabs did not close.' }
   }
   if ($Settings) {
     $sections=@('profile','llms','skills','workshop','bot-knowledge','routing','learning','usage','watch')
@@ -248,7 +251,7 @@ try {
           do {
             $correct=switch ($section) {
               'skills' { $view.skillScan -ceq 'ready' -and $view.skillRows -gt 0 }
-              'usage' { $view.usageCards -gt 0 -and $view.usageFacts -gt 0 }
+              'usage' { $view.usageCards -gt 0 -and $view.usageValues -eq $view.usageCards }
               'watch' { $view.runtimePanel }
             }
             if ($correct -or $view.skillScan -eq 'failed') { break }
@@ -264,6 +267,18 @@ try {
           settledMs=[math]::Round($clock.Elapsed.TotalMilliseconds-$begin,2)
         })
         if (!$correct) { throw "Settings content or selection mismatch for $section." }
+        if ($WaitForContent -and $section -eq 'usage') {
+          foreach ($command in 'usage-detail','usage-overview') {
+            $null=Invoke-DeskAction @{action='browser-add';name='probe';message=$command;chat=$initial.session}
+            $screen=Invoke-DeskAction @{action='browser-add';name='probe';message='inspect'}
+            $steps.Add([ordered]@{action=$command; usageCards=$screen.usageCards; usageValues=$screen.usageValues; usageFacts=$screen.usageFacts})
+            if ($screen.section -ne 'usage' -or $screen.session -cne $initial.session -or !$screen.back -or
+                ($command -eq 'usage-detail' -and ($screen.usageFacts -ne 5 -or $screen.usageCards)) -or
+                ($command -eq 'usage-overview' -and ($screen.usageValues -ne $view.usageCards -or $screen.usageFacts))) {
+              throw 'Unexpected Usage detail or overview.'
+            }
+          }
+        }
       }
       $rejected=$false
       try { $null=Invoke-DeskAction @{action='open-settings';name='invalid-section'} }
@@ -288,10 +303,12 @@ try {
   try {
     if ($owned.Count -or $switched) {
       $remaining = Read-TabState
-      foreach ($id in $owned) {
-        if ($id -in $remaining.pages) { $null = Read-TabState "close $id" }
+      if ($switched -and $remaining.session -ceq $OtherChat) { $remaining = Select-TestChat $initial.session }
+      if ($remaining.session -ceq $initial.session) {
+        foreach ($id in $owned) {
+          if ($id -cin $remaining.pages) { $null = Read-TabState "close $id" }
+        }
       }
-      if ($switched) { $null = Select-TestChat $initial.session }
     }
   } finally {
     [ordered]@{

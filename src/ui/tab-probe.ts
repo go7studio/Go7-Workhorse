@@ -127,7 +127,7 @@ export function inspectDesk(state: import("../lib/types").AppState) {
   const field = document.querySelector<HTMLTextAreaElement>("[data-composer-field]");
   return {
     ok: true, session: chat?.id, panel: state.panel, section: state.settingsSection,
-    search: search?.getAttribute("data-search"), results: search?.querySelectorAll("button").length,
+    search: search?.getAttribute("data-search"), results: search?.querySelectorAll("button[data-result]").length,
     turns: turns.length, visibleIndex: current ? chat?.messages.findIndex(m => m.id === current.dataset.turnId) : undefined,
     offset: current ? Math.round(current.getBoundingClientRect().top - top) : undefined,
     hit: Boolean(hit && hit.height && hit.top < bottom && hit.bottom > top),
@@ -142,7 +142,8 @@ export function inspectDesk(state: import("../lib/types").AppState) {
     skillScan: settings?.querySelector(".skills-list")?.getAttribute("data-scan"),
     skillRows: settings?.querySelectorAll(".skills-list .skill-open").length,
     usageCards: settings?.querySelectorAll(".usage-brain").length,
-    usageFacts: settings?.querySelectorAll(".usage-fact").length,
+    usageValues: [...(settings?.querySelectorAll(".usage-brain em") ?? [])].filter(el => el.textContent?.trim()).length,
+    usageFacts: [...(settings?.querySelectorAll(".usage-fact strong") ?? [])].filter(el => el.textContent?.trim()).length,
     runtimeRows: document.querySelectorAll("[data-runtime-id]").length,
     folderLabelsDistinct: new Set([...document.querySelectorAll(".composer-thumb.folder .composer-file")].map(el => el.firstChild?.textContent)).size,
     tabs: tabs.length, selected: tabs.findIndex(el => el.getAttribute("aria-selected") === "true"),

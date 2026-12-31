@@ -45,3 +45,9 @@ export function steerQueueItem(
   if (reason === undefined) drop(session.id);
   return reason;
 }
+
+/** Keep the original diagram or other explicit context across both delivery
+ * paths. A rebuilt join must always use its freshly generated prompt. */
+export function queuedDelivery(item: QueuedPrompt) {
+  return { images: item.images, vendorText: item.joinAttempt == null ? item.vendorText : undefined };
+}

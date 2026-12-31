@@ -77,6 +77,8 @@ export const ChatSearch = memo(function ChatSearch() {
     if (pending.current || !window.workhorse?.searchOlder) return;
     const ids = read().sessions.filter(s => !s.hidden && !s.linkBridge && s.transcriptOffloaded).map(s => s.id);
     const request = ++sequence.current;
+    // The button becomes disabled, then disappears. Keep refinements in search.
+    input.current?.focus();
     pending.current = true;
     setArchive({ query });
     void window.workhorse.searchOlder(query, ids).catch(() => null).then(response => {
@@ -144,9 +146,12 @@ export const ChatSearch = memo(function ChatSearch() {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             const button = event.target as HTMLElement;
             if (event.key === "Escape") { clear(); input.current?.focus(); }
-            else if (event.key === "ArrowUp") ((button.previousElementSibling as HTMLElement) ?? input.current)?.focus();
-            else if (event.key === "ArrowDown") (button.nextElementSibling as HTMLElement)?.focus();
-            else if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key !== " " &&
+            else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+              const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>("button:enabled")];
+              const index = buttons.indexOf(button);
+              if (event.key === "ArrowUp") (buttons[index - 1] ?? input.current)?.focus();
+              else buttons[index + 1]?.focus();
+            } else if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key !== " " &&
                 (event.key === "Backspace" || event.key.length === 1)) {
               // Refining a search from its results must never edit the chat draft.
               const next = event.key === "Backspace" ? Array.from(value).slice(0, -1).join("") : value + event.key;

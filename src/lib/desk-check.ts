@@ -3,7 +3,7 @@ import type { ChatMessage } from "./types";
 
 /** Dev checks call the mounted actions. No pointer, synthesized key events,
  * arbitrary script, arbitrary file access or retrieval of result text. */
-type Command = "history-draft" | "history-select" | "history-clear" | "history-search" | "history-open" | "history-home" | "history-latest" | "setup-show" | "setup-hide";
+type Command = "history-draft" | "history-select" | "history-clear" | "history-search" | "history-open" | "history-home" | "history-latest" | "setup-show" | "setup-hide" | "usage-detail" | "usage-overview";
 type Action = (command: Command) => boolean;
 const mounted = new Set<Action>();
 

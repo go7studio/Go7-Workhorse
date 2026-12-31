@@ -6,7 +6,7 @@ import { readPanePage } from "../src/lib/browser-access";
 import * as width from "../src/lib/pane";
 import * as pane from "../src/ui/pane-browser";
 import { openPaneWebPage } from "../src/ui/PaneWebPage";
-import { rememberCommand, terminalDraft } from "../src/ui/TerminalPane";
+import { pendingCommand, rememberCommand, terminalDraft } from "../src/ui/TerminalPane";
 import { WorkshopRail } from "../src/ui/WorkshopRail";
 
 const rail = () => renderToStaticMarkup(createElement(WorkshopRail));
@@ -226,4 +226,19 @@ test("terminal commands only return to the same folder and chat and are bounded"
   assert.equal(terminalDraft("first", "one"), "");
   rememberCommand("31", "one", "");
   assert.equal(terminalDraft("31", "one"), "");
+});
+
+test("a rejected write can recover across a hidden shell, unless the draft changed", () => {
+  const fail = pendingCommand("shell", "cwd", "  command");
+  assert.equal(terminalDraft("shell", "cwd"), "");
+  rememberCommand("other", "cwd", "second");
+  fail();
+  assert.equal(terminalDraft("shell", "cwd"), "  command");
+  assert.equal(terminalDraft("shell", "elsewhere"), "");
+  const stale = pendingCommand("shell", "cwd", "outdated");
+  rememberCommand("shell", "cwd", "typed");
+  rememberCommand("shell", "cwd", "");
+  stale();
+  assert.equal(terminalDraft("shell", "cwd"), "");
+  assert.equal(terminalDraft("other", "cwd"), "second");
 });

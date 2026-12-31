@@ -30,7 +30,7 @@ import { StoreContext, StoreRuntimeContext, useStoreSelector } from "./store-con
 export { useStore, useStoreReader, useStoreSelector } from "./store-context";
 import { ClosedTurns } from "./turn-usage";
 import { pauseStoppedGoal } from "./goal";
-import { canApplyWatch, localCommandRefusal, steerQueueItem, type ReturnedPrompt } from "./send-ownership";
+import { canApplyWatch, localCommandRefusal, steerQueueItem, queuedDelivery, type ReturnedPrompt } from "./send-ownership";
 import { commandContinuesToVendor, commandsForSession, filterPalette, insertSlashCommand, matchCommand, slashTokenAtCaret } from "./commands";
 import { driveComposer } from "./composer-drive";
 import {
@@ -4267,6 +4267,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         steer: options?.steer,
         hideUser,
         restoreText: originalText,
+        vendorText: suppliedVendor || undefined,
       };
       setWatchHolds(list => [...list, pendingHold]);
       return false;
@@ -5210,7 +5211,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
           const started = sendRef.current(promptText, {
             fromQueue: true,
-            images: item.images,
+            ...queuedDelivery(item),
             sessionId: session.id,
             joinAttempt: item.joinAttempt,
             hideUser: item.hideUser === true,
@@ -5318,7 +5319,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const sessionId = stateRef.current.activeSessionId;
       const session = stateRef.current.sessions.find((item) => item.id === sessionId);
       return steerQueueItem(session, id, (item, owner, onRefusal) => {
-        send(item.text, { sessionId: owner, images: item.images, steer: true, onRefusal });
+        send(item.text, { sessionId: owner, ...queuedDelivery(item), steer: true, onRefusal });
       }, owner => {
         setState(current => {
           const sessions = dropQueuedPrompt(current.sessions, owner, id);
@@ -6386,7 +6387,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               if (kind === "probe" && window.workhorse?.development) {
                 const { tabProbe, streamProbe, inspectDesk } = await import("../ui/tab-probe");
                 const operation = payload.message ?? "";
-                if (/^(history-(seed|search|open|home|latest|draft|select|clear)|setup-(show|hide)|window-(256|500)|runtime-(read|pin|unpin|release))$/.test(operation)) {
+                if (/^(history-(seed|search|open|home|latest|draft|select|clear)|setup-(show|hide)|usage-(detail|overview)|window-(256|500)|runtime-(read|pin|unpin|release))$/.test(operation)) {
                   const chat = latest.sessions.find(s => s.id === latest.activeSessionId);
                   const project = latest.projects.find(p => p.id === chat?.projectId);
                   if (!chat || chat.id !== payload.chat || chat.parentId || chat.status !== "idle" ||
@@ -12402,6 +12403,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         images: hold.images,
         replaceUserId: hold.replaceUserId,
         steer: hold.steer,
+        vendorText: hold.vendorText,
         permit: true,
         hideUser: hold.hideUser,
       });

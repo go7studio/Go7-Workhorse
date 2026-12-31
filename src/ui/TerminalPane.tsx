@@ -9,10 +9,24 @@ export function terminalDraft(id: string, cwd: string) {
   const row = commands.get(id);
   return row?.cwd === cwd ? row.value : "";
 }
+const restored = new Set<(id: string, cwd: string, value: string) => void>();
 export function rememberCommand(id: string, cwd: string, value: string) {
+  const row = { cwd, value };
   commands.delete(id);
-  if (value) commands.set(id, { cwd, value });
+  commands.set(id, row);
   if (commands.size > 32) commands.delete(commands.keys().next().value!);
+  return row;
+}
+
+/** The cleared entry is a ticket for this write only. Even typing and
+ * erasing a new command invalidates it. A failure never runs anything. */
+export function pendingCommand(id: string, cwd: string, value: string) {
+  const ticket = rememberCommand(id, cwd, "");
+  return () => {
+    if (commands.get(id) !== ticket) return;
+    rememberCommand(id, cwd, value);
+    for (const notify of restored) notify(id, cwd, value);
+  };
 }
 
 export function TerminalPane({
@@ -33,6 +47,16 @@ export function TerminalPane({
   const [status, setStatus] = useState<"starting" | "ready" | "stopping" | "failed" | "ended">("starting");
   const generation = useRef(0);
   const scroller = useRef<HTMLPreElement>(null);
+
+  useEffect(() => {
+    if (initialCommand) return;
+    const notify = (id: string, folder: string, value: string) => {
+      if (sessionId === id && cwd === folder) setCommand(value);
+    };
+    restored.add(notify);
+    setCommand(terminalDraft(sessionId, cwd));
+    return () => { restored.delete(notify); };
+  }, [sessionId, cwd, initialCommand]);
 
   useEffect(() => {
     let active = true;
@@ -90,15 +114,11 @@ export function TerminalPane({
     setOutput((current) => `${current}> ${text}\n`.slice(-MAX_OUTPUT));
     const current = generation.current;
     setCommand("");
-    if (!initialCommand) rememberCommand(sessionId, cwd, "");
+    const restore = initialCommand ? undefined : pendingCommand(sessionId, cwd, command);
     const failed = () => {
-      // A write failure must not replace a newer command.
+      restore?.();
       if (generation.current !== current) return;
       setMessage("Could not write to terminal. Check the shell before retrying.");
-      if (!initialCommand && !terminalDraft(sessionId, cwd)) {
-        rememberCommand(sessionId, cwd, text);
-        setCommand(text);
-      }
     };
     const result = window.workhorse?.terminalWrite?.(sessionId, text);
     if (!result) failed();

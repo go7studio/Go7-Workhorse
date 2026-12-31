@@ -131,8 +131,8 @@ try {
     }
     if ($state.status -eq 'running' -or $state.count -gt 0) { $started = $true }
     if ($state.status -eq 'needs-input') { throw 'Review the pending request. No approval was granted.' }
-    if ($state.status -ne 'running' -and $started -and $null -eq $ended) { $ended=$timer.ElapsedMilliseconds }
-    if ($null -ne $ended -and $timer.ElapsedMilliseconds - $ended -ge 6000) { break }
+    if ($state.status -ne 'running' -and $started -and $null -eq $ended) { $ended=$row.ms }
+    if ($null -ne $ended -and $row.ms - $ended -ge 6000) { break }
     if (!$started -and $timer.ElapsedMilliseconds -gt 10000) { throw 'No turn started.' }
     Start-Sleep -Milliseconds $(if ($timer.Elapsed.TotalSeconds -gt 25 -and !$state.streamed) { 1200 } else { 160 })
   } while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds)
@@ -156,18 +156,19 @@ try {
   }
   if ($Steer) {
     $redirect.exactlyOnce=(@($chat.messages | Where-Object { $_.role -eq 'user' -and $_.text -ceq $prompt }).Count -eq 1)
-    $redirect.cleanAnswer=($answer.Contains('BREAD-CHECK') -and !$answer.Contains('HERB-CHECK'))
+    $redirect.cleanAnswer=($answer -match '^\s*[*_# ]*47\b' -and $answer.Contains('BREAD-CHECK') -and !$answer.Contains('HERB-CHECK'))
     if (!$redirect.exactlyOnce -or !$redirect.cleanAnswer) { throw 'Duplicate or incorrect replacement turn.' }
   }
   if ($ReadTool) {
     $opened = Invoke-StreamCheck @{action='select-chat';name='worked';chat=$new.sessionId}
     $shown = Get-StreamSample
     $proof = [ordered]@{
+      separated=($answer -notmatch ('[.!?]' + [regex]::Escape($value)))
       answerMatches=$answer.Contains($value); unchanged=([IO.File]::ReadAllText($path) -ceq $value)
       toolCount=$shown.tools; rendered=$shown.renderedTools; finished=$shown.finishedTools
       selected=($opened.sessionId -ceq $new.sessionId -and $shown.session -ceq $new.sessionId)
     }
-    if (!$proof.answerMatches -or !$proof.unchanged -or !$proof.selected -or !$proof.toolCount -or
+    if (!$proof.separated -or !$proof.answerMatches -or !$proof.unchanged -or !$proof.selected -or !$proof.toolCount -or
         !$proof.rendered -or $proof.finished -ne $proof.toolCount) { throw 'Tool read or disclosure failed.' }
   }
   if (!$checks.expected -or !$checks.model -or !$checks.terminal -or !$checks.cooldown -or

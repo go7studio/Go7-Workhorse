@@ -1618,7 +1618,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const grokChunkTextModes = useRef<Record<string, "delta" | undefined>>({});
   const grokThoughtQueue = useRef<Record<string, string>>({});
   const grokThoughtTextModes = useRef<Record<string, "delta" | undefined>>({});
-  const grokUsagePending = useRef<Record<string, UsageDraft[]>>({});
+  const grokUsagePending = useRef<Record<string, (UsageDraft & { workerRunId?: string })[]>>({});
   const grokContextSeen = useRef<Record<string, number>>({});
   const turnIdleTimer = useRef<Record<string, number>>({});
   const verifyingRunRef = useRef<Set<string>>(new Set());
@@ -4288,7 +4288,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           recordUsage({
             ...leftoverSettled,
             contextUsed: occupancyForSession(session, leftoverSettled, grokContextSeen.current[session.id]),
-          });
+          }, leftover?.[0]?.workerRunId);
         }
       }
       delete grokUsagePending.current[session.id];
@@ -5359,7 +5359,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setEditMessageId(last?.id ?? null);
   }, []);
 
-  const recordUsage = useCallback((draft: UsageDraft) => {
+  const recordUsage = useCallback((draft: UsageDraft, workerRunId?: string) => {
     // Cursor estimates when ACP omits a bill. Grok/Claude/Codex stay unknown.
     if (draft.source === "estimate" && draft.provider !== "cursor") return;
     const model = normalizeModelId(draft.provider, draft.model);
@@ -5396,6 +5396,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
     setState((current) => {
       const sessionId = draft.sessionId ?? current.activeSessionId ?? undefined;
+      // A worker can receive request bills, repeated turn totals and gauges.
+      // Its meter must use the same settled turn as the usage history.
+      const sessions = workerRunId && draft.sessionId && draft.source !== "estimate"
+        ? bookWorkerUsage(current.sessions, draft.sessionId, {
+            freshInputTokens: inputTokens, outputTokens, cacheReadTokens,
+          }, workerRunId)
+        : current.sessions;
       return {
         ...current,
         usage: [
@@ -5420,8 +5427,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ],
         sessions:
           contextUsed === undefined
-            ? current.sessions
-            : current.sessions.map((item) =>
+            ? sessions
+            : sessions.map((item) =>
                 item.id === sessionId ? { ...item, contextUsed } : item,
               ),
       };
@@ -10613,13 +10620,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // should end with, so it queues too; the fold books zero from it.
         if (usageHasBilledTokens(incoming) || (incoming.source === "gauge" && (incoming.contextUsed !== undefined || incoming.costUsd !== undefined))) {
           const pending = grokUsagePending.current[event.sessionId] ?? [];
-          grokUsagePending.current[event.sessionId] = [...pending, incoming];
+          grokUsagePending.current[event.sessionId] = [...pending, { ...incoming, workerRunId: owner?.agentRun?.runId }];
         }
-        const liveSession = stateRef.current.sessions.find((item) => item.id === event.sessionId);
-        if (liveSession?.agentRun?.status === "running") {
-          // Summed from the committed run, not the snapshot this event read.
-          setState((current) => ({ ...current, sessions: bookWorkerUsage(current.sessions, event.sessionId, event) }));
-        }
+        const liveSession = owner;
         const occupancy = occupancyFromUsage(
           incoming,
           liveSession
@@ -10667,7 +10670,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           recordUsage({
             ...settled,
             contextUsed: occupancyForSession(session, settled, grokContextSeen.current[event.sessionId]),
-          });
+          }, pending?.[0]?.workerRunId);
         }
         const turn = learningTurns.current[event.sessionId];
         const assistantId = grokAssistantId.current[event.sessionId];
@@ -10992,7 +10995,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           recordUsage({
             ...settled,
             contextUsed: occupancyForSession(failedSession, settled, grokContextSeen.current[event.sessionId]),
-          });
+          }, pending?.[0]?.workerRunId);
         }
         const assistantId = grokAssistantId.current[event.sessionId];
         const turn = learningTurns.current[event.sessionId];

@@ -86,7 +86,14 @@ function Invoke-MissionCheck([Parameter(Mandatory)][string] $ParentId) {
       $pass.answer=[bool]($child.messages | Where-Object {
         $_.role -eq 'assistant' -and !$_.kind -and $_.text -match '\b47\b' -and $_.text -match 'BAKERY'
       })
+      $usage=@($state.usage | Where-Object { $_.sessionId -ceq $child.id -and $_.source -eq 'turn' })
+      $pass.meterMatches=($usage.Count -eq 1 -and $usage[0].provider -ceq $child.provider -and
+        $usage[0].model -ceq $child.model -and $usage[0].outputTokens -gt 0 -and
+        $child.agentRun.outputTokensTotal -eq $usage[0].outputTokens -and
+        $child.agentRun.cacheTokensTotal -eq $usage[0].cacheReadTokens -and
+        $child.agentRun.budgetBaseline -eq $usage[0].inputTokens)
       if (!$pass.stored -or !$pass.answer) { throw 'Parent, child, handoff or answer did not persist.' }
+      if (!$pass.meterMatches) { throw 'Expected one Grok turn and matching worker usage.' }
       $previous=$receipt.childSessionId
     }
     $passed=$true
